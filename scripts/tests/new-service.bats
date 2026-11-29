@@ -66,6 +66,16 @@ teardown() {
   head -1 "$DEST_ROOT/billing/items_store.py" | grep -q "this service owns it"
 }
 
+@test "a Java scaffold owns its // headed copies of the shared JVM module (B263)" {
+  run bash "$NS" java/spring-boot billing-svc "$DEST_ROOT/billing"
+  [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+  [ ! -e "$DEST_ROOT/billing/.golden-shared" ]
+  f="$DEST_ROOT/billing/src/main/java/lab/weyland/golden/shared/ItemStore.java"
+  [ -f "$f" ] && [ -f "$DEST_ROOT/billing/src/test/java/lab/weyland/golden/shared/ItemsBackendsIT.java" ]
+  ! grep -rq "edit the source, not this copy" "$DEST_ROOT/billing/src"
+  head -1 "$f" | grep -q '^// From the weyland golden path shared source golden-paths-shared/java/src/main/java/lab/weyland/golden/shared/ItemStore.java; this service owns it now\.$'
+}
+
 @test "a Node scaffold owns its // headed copies of the shared code too (B262)" {
   run bash "$NS" node/express orders-api "$DEST_ROOT/orders"
   [ "$status" -eq 0 ] || { echo "$output"; return 1; }

@@ -143,3 +143,56 @@ EOF
   grep -q '<testsuite name="node-fw">' "$SANDBOX/junit/integration-node/node-fw.xml"
   grep -q '</testsuite>' "$SANDBOX/junit/integration-node/node-fw.xml"
 }
+
+# ── jvm (B263) ──────────────────────────────────────────────────────────────────────────────────────────────────────
+jvm_path() { # jvm_path <lang>/<name> — a Maven golden path with an integration profile and *IT tests
+  mkdir -p "$SANDBOX/golden-paths/$1/src/test/java/x"
+  : > "$SANDBOX/golden-paths/$1/src/test/java/x/ItemsBackendsIT.java"
+  printf '<project><profiles><profile><id>integration</id></profile></profiles></project>\n' > "$SANDBOX/golden-paths/$1/pom.xml"
+}
+
+mvn_stub() { # mvn_stub <exit> — logs its args and writes one Failsafe report, as a real `mvn verify -Pintegration` does
+  cat > "$SANDBOX/bin/mvn" <<EOF
+#!/usr/bin/env bash
+echo "mvn \$*" >> "$STUB_LOG"
+mkdir -p target/failsafe-reports
+printf '<testsuite name="x.ItemsBackendsIT" tests="5"><testcase name="t"/></testsuite>\n' > target/failsafe-reports/TEST-x.ItemsBackendsIT.xml
+exit $1
+EOF
+  chmod +x "$SANDBOX/bin/mvn"
+}
+
+@test "jvm: each Maven path runs its integration profile, and its Failsafe reports land per source for Trunk" {
+  jvm_path java/fw
+  mvn_stub 0
+  run bash "$RUNNER" jvm
+  [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+  grep -qE '^mvn .*-Pintegration.* verify|^mvn .*verify.*-Pintegration' "$STUB_LOG"
+  [ -f "$SANDBOX/junit/integration-jvm/java-fw-TEST-x.ItemsBackendsIT.xml" ]
+  [[ "$output" == *"jvm OK (1 path(s))"* ]]
+}
+
+@test "jvm: a failing path is exit 1 and named, and its reports are still collected" {
+  jvm_path java/fw
+  mvn_stub 1
+  run bash "$RUNNER" jvm
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"FAILED: java/fw"* ]]
+  [ -f "$SANDBOX/junit/integration-jvm/java-fw-TEST-x.ItemsBackendsIT.xml" ]
+}
+
+@test "jvm: a path that ran but wrote no Failsafe report is a failure, never a pass" {
+  jvm_path java/fw
+  printf '#!/usr/bin/env bash\necho "mvn $*" >> "%s"\nexit 0\n' "$STUB_LOG" > "$SANDBOX/bin/mvn"; chmod +x "$SANDBOX/bin/mvn"
+  run bash "$RUNNER" jvm
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"java/fw (no integration report)"* ]]
+}
+
+@test "jvm: no path with *IT tests is exit 2: verifying nothing is not a pass" {
+  mkdir -p "$SANDBOX/golden-paths/java/fw"
+  mvn_stub 0
+  run bash "$RUNNER" jvm
+  [ "$status" -eq 2 ]
+  [[ "$output" == *"no integration tests found for jvm"* ]]
+}

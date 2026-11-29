@@ -46,9 +46,11 @@ spec:
               volumeMounts:
                 - { name: src, mountPath: /usr/src }
             - name: build-java
-              image: maven:3.9-eclipse-temurin-17
+              # JDK 21 (as CI's test-java): the golden paths need it. B263: also compiles golden-paths/java/spring-boot,
+              # whose classes bind the shared JVM module (golden-paths-shared/java/) for the analyzer.
+              image: maven:3.9-eclipse-temurin-21
               workingDir: /usr/src
-              command: ["sh", "-c", "mvn -q -B -f nodes/mother/lab/weyland-platform/k8s/flink/health-job/pom.xml compile && mvn -q -B -f nodes/mother/lab/weyland-platform/k8s/flink/sql-runner/pom.xml compile"]
+              command: ["sh", "-c", "mvn -q -B -f nodes/mother/lab/weyland-platform/k8s/flink/health-job/pom.xml compile && mvn -q -B -f nodes/mother/lab/weyland-platform/k8s/flink/sql-runner/pom.xml compile && mvn -q -B -f golden-paths/java/spring-boot/pom.xml test-compile"]
               volumeMounts:
                 - { name: src, mountPath: /usr/src }
             - name: coverage-python

@@ -184,4 +184,6 @@ whose tests pass (30, 100%) and whose image passes the same smoke.
 ## Next
 
 - **B160** — extend the suite to a second wave of languages (Angular, C#/.NET, PHP, Ruby, Elixir, Kotlin, Scala, C/C++, Clojure).
-- **B163** — deepen all 48 paths to deep contract v2: Python (B260, B261) and Node (B262) are done; the rest are B263-B270.
+- **B163** — deepen all 48 paths to deep contract v2: Python (B260, B261) and Node (B262) are done, and B263's Java batch
+  (Spring Boot, Quarkus, Micronaut: `golden-integration: jvm OK (3 path(s))` against real backends, 2026-11-29); the
+  rest are B263's Kotlin/Scala/Clojure batch and B264-B270.

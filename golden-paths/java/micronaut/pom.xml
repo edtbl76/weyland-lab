@@ -1,6 +1,8 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<!-- Golden path Java / Micronaut (B153). Compile-time DI, fast startup, GraalVM-capable. Contract:
-     /health /ready /metrics /hello. Surefire excludes selfcheck; `selfcheck` profile runs ONLY it. -->
+<!-- Golden path Java / Micronaut (B153; deep contract v2, B263). Compile-time DI, JVM mode. The golden-path contract
+     and deep contract v2. Surefire runs *Test (its default) and excludes selfcheck; the `integration` profile runs the
+     *IT tests (Failsafe) in the integration-jvm CI step; the `selfcheck` profile runs ONLY the deliberate failure.
+     Versions: owner-approved 2026-11-28. -->
 <project xmlns="http://maven.apache.org/POM/4.0.0"
          xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
          xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 http://maven.apache.org/xsd/maven-4.0.0.xsd">
@@ -9,7 +11,7 @@
   <parent>
     <groupId>io.micronaut.platform</groupId>
     <artifactId>micronaut-parent</artifactId>
-    <version>4.7.1</version>
+    <version>4.10.24</version>
   </parent>
 
   <groupId>lab.weyland.golden</groupId>
@@ -20,17 +22,45 @@
   <properties>
     <jdk.version>21</jdk.version>
     <release.version>21</release.version>
-    <micronaut.version>4.7.1</micronaut.version>
+    <micronaut.version>4.10.24</micronaut.version>
     <micronaut.runtime>netty</micronaut.runtime>
     <exec.mainClass>lab.weyland.golden.Application</exec.mainClass>
     <surefire-plugin.version>3.5.2</surefire-plugin.version>
   </properties>
 
+  <dependencyManagement>
+    <dependencies>
+      <!-- The approved AWS SDK release (2.59.1) for every SDK module: the Micronaut BOM pins the SDK's shared modules
+           to an older release, and s3 2.59.1 then fails at runtime (NoClassDefFoundError: endpoints.EndpointUrl). -->
+      <dependency>
+        <groupId>software.amazon.awssdk</groupId>
+        <artifactId>bom</artifactId>
+        <version>2.59.1</version>
+        <type>pom</type>
+        <scope>import</scope>
+      </dependency>
+    </dependencies>
+  </dependencyManagement>
   <dependencies>
     <dependency><groupId>io.micronaut</groupId><artifactId>micronaut-http-server-netty</artifactId><scope>compile</scope></dependency>
     <dependency><groupId>io.micronaut.serde</groupId><artifactId>micronaut-serde-jackson</artifactId><scope>compile</scope></dependency>
     <dependency><groupId>io.micronaut.micrometer</groupId><artifactId>micronaut-micrometer-registry-prometheus</artifactId><scope>compile</scope></dependency>
     <dependency><groupId>ch.qos.logback</groupId><artifactId>logback-classic</artifactId><scope>runtime</scope></dependency>
+    <!-- C2 validation; C11 OpenTelemetry server spans (both managed by the Micronaut BOM) -->
+    <dependency><groupId>io.micronaut.validation</groupId><artifactId>micronaut-validation</artifactId><scope>compile</scope></dependency>
+    <dependency><groupId>io.micronaut.tracing</groupId><artifactId>micronaut-tracing-opentelemetry-http</artifactId><scope>compile</scope></dependency>
+    <!-- C11: the tracing module creates spans; this sends them (OTLP/HTTP). Owner-approved 2026-11-28, BOM version. -->
+    <dependency><groupId>io.opentelemetry</groupId><artifactId>opentelemetry-exporter-otlp</artifactId><scope>compile</scope></dependency>
+    <!-- C10: the annotations the OpenAPI processor reads; compile-time only -->
+    <dependency><groupId>io.micronaut.openapi</groupId><artifactId>micronaut-openapi-annotations</artifactId><scope>provided</scope></dependency>
+    <!-- The integration tier's clients (the shared adapters, lab.weyland.golden.shared): provided, so they are compiled
+         against and on the test classpath but not in the app. A service that sets GOLDEN_DATABASE_URL moves the ones
+         it uses to the default scope. -->
+    <dependency><groupId>org.postgresql</groupId><artifactId>postgresql</artifactId><version>42.7.14</version><scope>provided</scope></dependency>
+    <dependency><groupId>io.lettuce</groupId><artifactId>lettuce-core</artifactId><version>6.9.0.RELEASE</version><scope>provided</scope></dependency>
+    <dependency><groupId>org.apache.kafka</groupId><artifactId>kafka-clients</artifactId><version>4.3.2</version><scope>provided</scope></dependency>
+    <dependency><groupId>software.amazon.awssdk</groupId><artifactId>s3</artifactId><version>2.59.1</version><scope>provided</scope></dependency>
+    <dependency><groupId>software.amazon.awssdk</groupId><artifactId>url-connection-client</artifactId><version>2.59.1</version><scope>provided</scope></dependency>
     <dependency><groupId>io.micronaut.test</groupId><artifactId>micronaut-test-junit5</artifactId><scope>test</scope></dependency>
     <dependency><groupId>io.micronaut</groupId><artifactId>micronaut-http-client</artifactId><scope>test</scope></dependency>
   </dependencies>
@@ -40,6 +70,31 @@
       <plugin>
         <groupId>io.micronaut.maven</groupId>
         <artifactId>micronaut-maven-plugin</artifactId>
+      </plugin>
+      <!-- Build-time annotation processors (owner-approved 2026-11-28, BOM versions), appended to the parent's
+           micronaut-inject-java: serde (typed records, C2), validation (C2), OpenAPI (C10, generates the document).
+           -parameters keeps parameter names (limit, id) for the 422's field names. -->
+      <plugin>
+        <groupId>org.apache.maven.plugins</groupId>
+        <artifactId>maven-compiler-plugin</artifactId>
+        <configuration>
+          <compilerArgs combine.children="append"><arg>-parameters</arg></compilerArgs>
+          <annotationProcessorPaths combine.children="append">
+            <path><groupId>io.micronaut.serde</groupId><artifactId>micronaut-serde-processor</artifactId><version>${micronaut.serialization.version}</version></path>
+            <path><groupId>io.micronaut.validation</groupId><artifactId>micronaut-validation-processor</artifactId><version>${micronaut.validation.version}</version></path>
+            <path><groupId>io.micronaut.openapi</groupId><artifactId>micronaut-openapi</artifactId><version>${micronaut.openapi.version}</version></path>
+          </annotationProcessorPaths>
+        </configuration>
+        <executions>
+          <!-- Test compilation must not write a second OpenAPI document: target/test-classes comes first on the test
+               classpath, so a document of the test controllers alone would shadow the real one. -->
+          <execution>
+            <id>default-testCompile</id>
+            <configuration>
+              <compilerArgs combine.children="append"><arg>-Amicronaut.openapi.enabled=false</arg></compilerArgs>
+            </configuration>
+          </execution>
+        </executions>
       </plugin>
       <plugin>
         <groupId>org.apache.maven.plugins</groupId>
@@ -53,6 +108,29 @@
   </build>
 
   <profiles>
+    <!-- The integration tier (integration-jvm CI step): `mvn verify -Pintegration` runs only the *IT tests, with
+         Failsafe, and skips the unit *Test classes. -->
+    <profile>
+      <id>integration</id>
+      <build>
+        <plugins>
+          <plugin>
+            <groupId>org.apache.maven.plugins</groupId>
+            <artifactId>maven-surefire-plugin</artifactId>
+            <version>${surefire-plugin.version}</version>
+            <configuration><skipTests>true</skipTests></configuration>
+          </plugin>
+          <plugin>
+            <groupId>org.apache.maven.plugins</groupId>
+            <artifactId>maven-failsafe-plugin</artifactId>
+            <version>${surefire-plugin.version}</version>
+            <executions>
+              <execution><goals><goal>integration-test</goal><goal>verify</goal></goals></execution>
+            </executions>
+          </plugin>
+        </plugins>
+      </build>
+    </profile>
     <profile>
       <id>selfcheck</id>
       <build>

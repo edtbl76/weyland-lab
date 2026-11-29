@@ -1,1 +1,1 @@
-sh smoke.sh
+java -cp smoke lab.weyland.golden.shared.V2Smoke java -jar quarkus-app/quarkus-run.jar

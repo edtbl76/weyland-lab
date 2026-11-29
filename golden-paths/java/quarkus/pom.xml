@@ -1,6 +1,8 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<!-- Golden path Java / Quarkus (B153). K8s-native, GraalVM-capable. Contract: /health /ready /metrics
-     /hello. Surefire excludes selfcheck; the `selfcheck` profile runs ONLY it (the java lane self-check). -->
+<!-- Golden path Java / Quarkus (B153; deep contract v2, B263). K8s-native, JVM mode. The golden-path contract and
+     deep contract v2. Surefire runs *Test (its default) and excludes selfcheck; the `integration` profile runs the *IT
+     tests (Failsafe) in the integration-jvm CI step; the `selfcheck`
+     profile runs ONLY the deliberate failure. Versions: owner-approved 2026-11-28. -->
 <project xmlns="http://maven.apache.org/POM/4.0.0"
          xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
          xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 http://maven.apache.org/xsd/maven-4.0.0.xsd">
@@ -15,7 +17,7 @@
     <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
     <quarkus.platform.group-id>io.quarkus.platform</quarkus.platform.group-id>
     <quarkus.platform.artifact-id>quarkus-bom</quarkus.platform.artifact-id>
-    <quarkus.platform.version>3.17.5</quarkus.platform.version>
+    <quarkus.platform.version>3.40.1.2</quarkus.platform.version>
     <surefire-plugin.version>3.5.2</surefire-plugin.version>
   </properties>
 
@@ -35,12 +37,31 @@
     <dependency><groupId>io.quarkus</groupId><artifactId>quarkus-rest</artifactId></dependency>
     <dependency><groupId>io.quarkus</groupId><artifactId>quarkus-rest-jackson</artifactId></dependency>
     <dependency><groupId>io.quarkus</groupId><artifactId>quarkus-micrometer-registry-prometheus</artifactId></dependency>
+    <!-- C2 Hibernate Validator; C10 smallrye-openapi; C11 OpenTelemetry (all managed by the Quarkus BOM) -->
+    <dependency><groupId>io.quarkus</groupId><artifactId>quarkus-hibernate-validator</artifactId></dependency>
+    <dependency><groupId>io.quarkus</groupId><artifactId>quarkus-smallrye-openapi</artifactId></dependency>
+    <dependency><groupId>io.quarkus</groupId><artifactId>quarkus-opentelemetry</artifactId></dependency>
+    <!-- The integration tier's clients (the shared adapters, lab.weyland.golden.shared): provided, so they are compiled
+         against and on the test classpath but not in the app. A service that sets GOLDEN_DATABASE_URL moves the ones
+         it uses to the default scope. -->
+    <dependency><groupId>org.postgresql</groupId><artifactId>postgresql</artifactId><version>42.7.14</version><scope>provided</scope></dependency>
+    <dependency><groupId>io.lettuce</groupId><artifactId>lettuce-core</artifactId><version>6.9.0.RELEASE</version><scope>provided</scope></dependency>
+    <dependency><groupId>org.apache.kafka</groupId><artifactId>kafka-clients</artifactId><version>4.3.2</version><scope>provided</scope></dependency>
+    <dependency><groupId>software.amazon.awssdk</groupId><artifactId>s3</artifactId><version>2.59.1</version><scope>provided</scope></dependency>
+    <dependency><groupId>software.amazon.awssdk</groupId><artifactId>url-connection-client</artifactId><version>2.59.1</version><scope>provided</scope></dependency>
     <dependency><groupId>io.quarkus</groupId><artifactId>quarkus-junit5</artifactId><scope>test</scope></dependency>
     <dependency><groupId>io.rest-assured</groupId><artifactId>rest-assured</artifactId><scope>test</scope></dependency>
   </dependencies>
 
   <build>
     <plugins>
+      <!-- -parameters: Hibernate Validator names a violated parameter by its Java name (limit, id), not arg0 -->
+      <plugin>
+        <groupId>org.apache.maven.plugins</groupId>
+        <artifactId>maven-compiler-plugin</artifactId>
+        <version>3.14.1</version>
+        <configuration><parameters>true</parameters></configuration>
+      </plugin>
       <plugin>
         <groupId>${quarkus.platform.group-id}</groupId>
         <artifactId>quarkus-maven-plugin</artifactId>
@@ -62,6 +83,29 @@
   </build>
 
   <profiles>
+    <!-- The integration tier (integration-jvm CI step): `mvn verify -Pintegration` runs only the *IT tests, with
+         Failsafe (the unit *Test classes are skipped). -->
+    <profile>
+      <id>integration</id>
+      <build>
+        <plugins>
+          <plugin>
+            <groupId>org.apache.maven.plugins</groupId>
+            <artifactId>maven-surefire-plugin</artifactId>
+            <version>${surefire-plugin.version}</version>
+            <configuration><skipTests>true</skipTests></configuration>
+          </plugin>
+          <plugin>
+            <groupId>org.apache.maven.plugins</groupId>
+            <artifactId>maven-failsafe-plugin</artifactId>
+            <version>${surefire-plugin.version}</version>
+            <executions>
+              <execution><goals><goal>integration-test</goal><goal>verify</goal></goals></execution>
+            </executions>
+          </plugin>
+        </plugins>
+      </build>
+    </profile>
     <profile>
       <id>selfcheck</id>
       <build>

@@ -23,14 +23,37 @@ junit="${LANG_JUNIT_DIR:-reports/junit}"
 case "$ecosystem" in
   python) dirs=("$root"/python/*/) pattern='integration/test_*.py' ;;
   node)   dirs=("$root"/node/*/)   pattern='integration/*.integration.js' ;;
-  *) echo "golden-integration: unknown ecosystem '$ecosystem' (known: python, node)" >&2; exit 2 ;;
+  # B263: the JVM paths share one Java module (lab.weyland.golden.shared); Java first, Kotlin/Scala/Clojure join later.
+  jvm)    dirs=("$root"/java/*/)   pattern='' ;;
+  *) echo "golden-integration: unknown ecosystem '$ecosystem' (known: python, node, jvm)" >&2; exit 2 ;;
 esac
+
+# has_tests <dir>: the path has integration tests for this ecosystem (JVM: any *IT.java under src/test, at any depth).
+has_tests() {
+  if [ "$ecosystem" = jvm ]; then
+    [ -n "$(find "$1/src/test" -name '*IT.java' -print 2>/dev/null)" ]
+  else
+    compgen -G "$1/$pattern" >/dev/null
+  fi
+}
 
 # run_python / run_node <dir> <junit file>: install the path's clients, then its integration tests. Exit 1 at the
 # install marks it "(client install)"; any other failure is the tests'.
 run_python() {
   (cd "$1" && pip install --quiet --no-cache-dir -r requirements-test.txt -r requirements-integration.txt) || return 10
   (cd "$1" && pytest -q -p no:cacheprovider integration --junitxml="$2")
+}
+
+# JVM (B263): each path's `integration` profile runs only its *IT tests (Failsafe); the clients are provided-scope
+# dependencies, on the test classpath. Every Failsafe report is copied out per source (Trunk reads <dir>/<source>/*.xml),
+# named after the path. A run that wrote no report verified nothing: 11, never a pass.
+run_jvm() {
+  local rc=0 reports
+  (cd "$1" && mvn -B -q -Pintegration verify) || rc=1
+  reports=("$1"/target/failsafe-reports/TEST-*.xml)
+  [ -f "${reports[0]}" ] || return 11
+  for r in "${reports[@]}"; do cp "$r" "${2%.xml}-$(basename "$r")"; done
+  return "$rc"
 }
 
 # Node (B262): the clients are devDependencies, so `npm ci` installs them from the lockfile. A path with a build
@@ -77,13 +100,14 @@ junit="$(cd "$junit/integration-$ecosystem" && pwd)"
 ran=0 failed=()
 for dir in "${dirs[@]}"; do
   dir="${dir%/}"
-  compgen -G "$dir/$pattern" >/dev/null || continue
+  has_tests "$dir" || continue
   path="${dir#"$root"/}" ran=$((ran + 1))
   echo "=== integration: $path ==="
   "run_$ecosystem" "$dir" "$junit/${path//\//-}.xml"
   case $? in
     0) ;;
     10) failed+=("$path (client install)") ;;
+    11) failed+=("$path (no integration report)") ;;
     *) failed+=("$path") ;;
   esac
 done

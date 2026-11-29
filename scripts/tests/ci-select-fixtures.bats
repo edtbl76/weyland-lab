@@ -402,6 +402,15 @@ YML
   [[ "$output" == *"FIXTURE_LANES='integration-python python'"* ]] || { echo "$output"; return 1; }
 }
 
+@test "--plan: a change to one Java golden path selects integration-jvm (B263)" {
+  plan_wp_integration "$STUB_DIR/wp.yml"
+  printf '  - name: test-java\n    when: [{event: [manual, cron], evaluate: \x27RUN_FIXTURES != "0"\x27}]\n    commands: [bash scripts/run-lang-tests.sh java]\n  - name: integration-jvm\n    when: [{event: [manual, cron], evaluate: \x27RUN_FIXTURES != "0"\x27}]\n    commands: [bash scripts/ci/golden-integration.sh jvm]\n' >> "$STUB_DIR/wp.yml"
+  SELECT_CHANGED_FILES='golden-paths/java/quarkus/pom.xml' SELECT_WOODPECKER_HEAD="$STUB_DIR/wp.yml" \
+    SELECT_LANG_ROOTS=$'javascript golden-paths/node/express\njava golden-paths/java/quarkus' CI_LANGS_FILE="$MANIFEST" run bash "$GUARD" --plan
+  [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+  [[ "$output" == *"FIXTURE_LANES='integration-jvm java'"* ]] || { echo "$output"; return 1; }
+}
+
 @test "--plan: an integration step for an ecosystem with no lane mapping stays the full matrix, never a silent skip" {
   plan_wp_integration "$STUB_DIR/wp.yml"
   printf '  - name: integration-go\n    when: [{event: [manual, cron], evaluate: \x27RUN_FIXTURES != "0"\x27}]\n    commands: [bash scripts/ci/golden-integration.sh go]\n' >> "$STUB_DIR/wp.yml"

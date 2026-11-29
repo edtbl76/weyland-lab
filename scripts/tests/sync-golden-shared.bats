@@ -96,3 +96,18 @@ teardown() { rm -rf "$ROOT"; }
   [ -f "$ROOT/golden-paths/python/a/mine.py" ]                    # never touches a file it did not generate
   [[ "$output" == *"removed orphan golden-paths/python/a/old_name.js"* ]] || { echo "$output"; return 1; }
 }
+
+@test "JVM copies are stamped in their own comment syntax: // for Java, Kotlin and Scala, ;; for Clojure (B263)" {
+  mkdir -p "$ROOT/golden-paths-shared/java/src/main/java/x" "$ROOT/golden-paths/java/svc"
+  printf 'package x;\n' > "$ROOT/golden-paths-shared/java/src/main/java/x/A.java"
+  printf 'package x\n' > "$ROOT/golden-paths-shared/java/src/main/java/x/B.kt"
+  printf 'package x\n' > "$ROOT/golden-paths-shared/java/src/main/java/x/C.scala"
+  printf '(ns x)\n' > "$ROOT/golden-paths-shared/java/src/main/java/x/d.clj"
+  : > "$ROOT/golden-paths/java/svc/.golden-shared"
+  run bash "$SYNC"
+  [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+  for f in A.java B.kt C.scala; do head -1 "$ROOT/golden-paths/java/svc/src/main/java/x/$f" | grep -q '^// GENERATED from golden-paths-shared/java/'; done
+  head -1 "$ROOT/golden-paths/java/svc/src/main/java/x/d.clj" | grep -q '^;; GENERATED from golden-paths-shared/java/'
+  run bash "$SYNC" --check
+  [ "$status" -eq 0 ]
+}

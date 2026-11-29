@@ -640,3 +640,30 @@ def test_changed_lines_reads_the_new_side_of_a_real_git_diff(tmp_path, monkeypat
     run("update-ref", "refs/remotes/origin/main", "HEAD")
     (tmp_path / "f.py").write_text("a\nB\nc\nd\ne\n")             # line 2 changed, line 5 added
     assert REAL_CHANGED_LINES(["f.py"]) == {"f.py": {2, 5}}
+
+
+# B263: golden-paths-shared/java/ has no build of its own; its byte-identical copies are compiled in
+# golden-paths/java/spring-boot, so the precheck (and sonar.java.binaries) bind it to that path's classes.
+def test_shared_java_binds_to_the_spring_paths_classes(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    shared = tmp_path / "golden-paths-shared/java/src/main/java/lab/weyland/golden/shared"
+    shared.mkdir(parents=True)
+    (shared / "Item.java").write_text("package lab.weyland.golden.shared;\n")
+    spring = tmp_path / "golden-paths/java/spring-boot"
+    (spring / "target/classes").mkdir(parents=True)
+    (spring / "target/test-classes").mkdir(parents=True)
+    (spring / "pom.xml").write_text("<project/>")
+    binaries, uncompiled = sa._java_class_dirs([str(shared / "Item.java")])
+    assert uncompiled == []
+    assert binaries == [[str(spring / "target/classes"), str(spring / "target/test-classes")]]
+
+
+def test_shared_java_is_uncompiled_until_the_spring_path_is_built(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    shared = tmp_path / "golden-paths-shared/java/src/main/java/x"
+    shared.mkdir(parents=True)
+    (shared / "A.java").write_text("package x;\n")
+    (tmp_path / "golden-paths/java/spring-boot").mkdir(parents=True)
+    (tmp_path / "golden-paths/java/spring-boot/pom.xml").write_text("<project/>")
+    binaries, uncompiled = sa._java_class_dirs([str(shared / "A.java")])
+    assert binaries == [] and uncompiled == ["golden-paths/java/spring-boot"]       # fail closed: never scanned blind

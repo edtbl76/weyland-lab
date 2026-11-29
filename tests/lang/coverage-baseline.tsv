@@ -26,3 +26,6 @@ python:nodes/mother/lab/weyland-platform/services/weyland-dagster/scripts	63
 python:nodes/mother/lab/weyland-platform/services/weyland-operator	45
 python:nodes/mother/lab/weyland-platform/services/weyland-tool-server	81
 python:scripts	69
+java:golden-paths/java/spring-boot	39.4
+java:golden-paths/java/quarkus	42.3
+java:golden-paths/java/micronaut	38.5

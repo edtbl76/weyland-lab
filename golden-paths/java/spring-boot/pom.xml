@@ -1,7 +1,8 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<!-- Golden path — Java / Spring Boot (B153). Blessed paved-road Spring Boot service conforming to the
-     golden-path contract: /health /ready /metrics /hello. Surefire excludes selfcheck; the
-     `selfcheck` profile runs ONLY it (the java lane self-check), matching the B88 fixture convention. -->
+<!-- Golden path — Java / Spring Boot (B153; deep contract v2, B263). Blessed paved-road Spring Boot service: the
+     golden-path contract (/health /ready /metrics /hello) and deep contract v2. Surefire excludes selfcheck and runs
+     *Test only (its default), so the *IT integration tests run only in the integration-jvm CI step; the `selfcheck`
+     profile runs ONLY the deliberate failure (the java lane self-check). Versions: owner-approved 2026-11-28. -->
 <project xmlns="http://maven.apache.org/POM/4.0.0"
          xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
          xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 http://maven.apache.org/xsd/maven-4.0.0.xsd">
@@ -10,7 +11,7 @@
   <parent>
     <groupId>org.springframework.boot</groupId>
     <artifactId>spring-boot-starter-parent</artifactId>
-    <version>3.4.1</version>
+    <version>3.5.16</version>
     <relativePath/>
   </parent>
 
@@ -23,6 +24,19 @@
     <java.version>21</java.version>
   </properties>
 
+  <dependencyManagement>
+    <dependencies>
+      <!-- C11: aligns the OpenTelemetry Spring Boot starter's modules (one release, 2.33.1) -->
+      <dependency>
+        <groupId>io.opentelemetry.instrumentation</groupId>
+        <artifactId>opentelemetry-instrumentation-bom</artifactId>
+        <version>2.33.1</version>
+        <type>pom</type>
+        <scope>import</scope>
+      </dependency>
+    </dependencies>
+  </dependencyManagement>
+
   <dependencies>
     <dependency>
       <groupId>org.springframework.boot</groupId>
@@ -31,6 +45,55 @@
     <dependency>
       <groupId>io.micrometer</groupId>
       <artifactId>micrometer-registry-prometheus</artifactId>
+    </dependency>
+    <!-- C2 Bean Validation -->
+    <dependency>
+      <groupId>org.springframework.boot</groupId>
+      <artifactId>spring-boot-starter-validation</artifactId>
+    </dependency>
+    <!-- C10 the OpenAPI document, native, at /openapi.json (2.10 is the line built against Boot 3.5) -->
+    <dependency>
+      <groupId>org.springdoc</groupId>
+      <artifactId>springdoc-openapi-starter-webmvc-api</artifactId>
+      <version>2.10.0</version>
+    </dependency>
+    <!-- C11 OTel: a server span per request; off unless OTEL_EXPORTER_OTLP_ENDPOINT is set (App.tracingProperties) -->
+    <dependency>
+      <groupId>io.opentelemetry.instrumentation</groupId>
+      <artifactId>opentelemetry-spring-boot-starter</artifactId>
+    </dependency>
+    <!-- The integration tier's clients (the shared adapters, lab.weyland.golden.shared): provided, so they are compiled
+         against and on the test classpath but never in the image. A service that sets GOLDEN_DATABASE_URL moves the
+         ones it uses to the default scope. -->
+    <dependency>
+      <groupId>org.postgresql</groupId>
+      <artifactId>postgresql</artifactId>
+      <version>42.7.14</version>
+      <scope>provided</scope>
+    </dependency>
+    <dependency>
+      <groupId>io.lettuce</groupId>
+      <artifactId>lettuce-core</artifactId>
+      <version>6.9.0.RELEASE</version>
+      <scope>provided</scope>
+    </dependency>
+    <dependency>
+      <groupId>org.apache.kafka</groupId>
+      <artifactId>kafka-clients</artifactId>
+      <version>4.3.2</version>
+      <scope>provided</scope>
+    </dependency>
+    <dependency>
+      <groupId>software.amazon.awssdk</groupId>
+      <artifactId>s3</artifactId>
+      <version>2.59.1</version>
+      <scope>provided</scope>
+    </dependency>
+    <dependency>
+      <groupId>software.amazon.awssdk</groupId>
+      <artifactId>url-connection-client</artifactId>
+      <version>2.59.1</version>
+      <scope>provided</scope>
     </dependency>
     <dependency>
       <groupId>org.springframework.boot</groupId>
@@ -44,6 +107,13 @@
       <plugin>
         <groupId>org.springframework.boot</groupId>
         <artifactId>spring-boot-maven-plugin</artifactId>
+        <configuration>
+          <!-- The repackager bundles `provided` dependencies (Spring Boot does, by design), so the integration clients
+               and everything they pull in would ship in the image. These groups are exactly theirs: on 2026-11-28 none
+               of them supplied a runtime artifact (57 provided-only artifacts, disjoint from the 115 runtime ones).
+               The Dockerfile fails the build if a client is packaged anyway. -->
+          <excludeGroupIds>at.yawk.lz4,com.github.luben,io.lettuce,io.netty,io.projectreactor,org.apache.httpcomponents.client5,org.apache.httpcomponents.core5,org.apache.kafka,org.checkerframework,org.postgresql,org.reactivestreams,org.xerial.snappy,redis.clients.authentication,software.amazon.awssdk</excludeGroupIds>
+        </configuration>
       </plugin>
       <plugin>
         <groupId>org.apache.maven.plugins</groupId>
@@ -58,6 +128,27 @@
   </build>
 
   <profiles>
+    <!-- The integration tier (integration-jvm CI step): `mvn verify -Pintegration` runs only the *IT tests, with
+         Failsafe (Spring Boot's parent points it at target/classes), and skips the unit *Test classes. -->
+    <profile>
+      <id>integration</id>
+      <build>
+        <plugins>
+          <plugin>
+            <groupId>org.apache.maven.plugins</groupId>
+            <artifactId>maven-surefire-plugin</artifactId>
+            <configuration><skipTests>true</skipTests></configuration>
+          </plugin>
+          <plugin>
+            <groupId>org.apache.maven.plugins</groupId>
+            <artifactId>maven-failsafe-plugin</artifactId>
+            <executions>
+              <execution><goals><goal>integration-test</goal><goal>verify</goal></goals></execution>
+            </executions>
+          </plugin>
+        </plugins>
+      </build>
+    </profile>
     <!-- The java lane self-check runs `mvn -Pselfcheck test`: invert the exclusion to run ONLY the
          deliberately-failing test under selfcheck/, proving the lane propagates failure. -->
     <profile>

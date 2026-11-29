@@ -121,7 +121,7 @@ JWKS would be a mock; a later "auth tier" item. **Never mock a backend and count
 |---|---|---|---|---|---|
 | Python | 4 | psycopg 3 | redis-py | confluent-kafka | boto3 |
 | Node | 3 | pg | ioredis | kafkajs | @aws-sdk/client-s3 |
-| JVM (Java, Kotlin, Scala, Clojure) | 7 | JDBC (pgjdbc) / Doobie for http4s / next.jdbc | Lettuce | kafka-clients | AWS SDK v2 |
+| JVM (Java, Kotlin, Scala, Clojure) | 7 | pgjdbc (one shared Java module for all four languages: ADR-0021) | Lettuce | kafka-clients | AWS SDK v2 |
 | Go | 4 | pgx | go-redis | franz-go | minio-go |
 | Rust | 3 | sqlx | redis-rs | rdkafka | aws-sdk-s3 |
 | .NET | 1 | Npgsql | StackExchange.Redis | Confluent.Kafka | AWSSDK.S3 |
@@ -202,6 +202,22 @@ weight (Python first, the long tail last); the clients (10-11) come after the se
   step, so a change to one golden path skipped its integration tier (now selected; an unmapped ecosystem runs the
   full matrix); and node's bare-`<testcase>` JUnit (Trunk counts 0, pipeline #592) is now wrapped in the integration
   tier too (`scripts/lib/junit.sh`, shared with the lang lanes).
+- **B263, Java batch (spring-boot, quarkus, micronaut), 2026-11-29:** the three on v2 (31/31/30 tests; first committed
+  coverage baselines 39.4/42.3/38.5: JaCoCo counts the shared adapters, which only the integration tier exercises), image
+  smoke OK, integration 6/6 each against real backends (`integration-jvm`), scaffolds OK. One shared Java module for the
+  whole JVM ecosystem (owner, 2026-11-28; ADR-0021), `golden-paths-shared/java/`, JDK plus the four clients only; each
+  path's `mvn verify -Pintegration` runs its `*IT` tests. Frameworks bumped within their major (Boot 3.5.16, Quarkus
+  3.40.1.2, Micronaut 4.10.24; owner-approved). Pitfalls met and fixed: Spring Boot's repackager bundles `provided`
+  dependencies (57 client jars in the image until excluded; each Dockerfile now fails on a packaged client, proven to
+  fire); JAX-RS turns an unconvertible query value into a bare 404 (Quarkus binds numeric parameters as validated
+  strings for the 422); Quarkus REST's built-in mapper for Jackson's `MismatchedInputException` outranks a superclass
+  mapper; `DriverManager` cannot see a driver another classloader registered (the shared store connects through
+  `org.postgresql.Driver`); Micronaut 4 ignores `application.yml` without snakeyaml (not one key had applied, tracing
+  included: moved to properties); the Micronaut BOM pins older AWS SDK modules (the SDK's own BOM aligns them);
+  micronaut-openapi on test compilation writes a second document that shadows the real one. Idiom notes: Micronaut serde
+  and Fastify's Ajv coerce a scalar into a string (`tags: [1]` binds as `"1"`); Micronaut serde does not name the
+  property on a shape mismatch, so that 422 names `body`; on SIGTERM a JVM exits 143 after draining (Node and Python
+  exit 0). Kotlin, Scala and Clojure follow as B263's second batch.
 
 ## Risks
 

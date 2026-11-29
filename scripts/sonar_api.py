@@ -366,8 +366,18 @@ def precheck(files: list) -> int:
 BINARIES_DIR = ".precheck-binaries"
 
 
+# B263: the shared JVM module has no build of its own. Its byte-identical synced copies are compiled in this golden
+# path (test-java compiles it in CI), so a shared .java file binds to that path's classes; sonar-project.properties
+# lists the same directories in sonar.java.binaries.
+SHARED_JAVA = os.path.join("golden-paths-shared", "java")
+SHARED_JAVA_BUILT_IN = os.path.join("golden-paths", "java", "spring-boot")
+
+
 def _maven_module(path: str):
-    """The nearest directory at or above `path` that holds a pom.xml, or None."""
+    """The nearest directory at or above `path` that holds a pom.xml, or None (shared Java: SHARED_JAVA_BUILT_IN)."""
+    rel = os.path.relpath(os.path.abspath(path))
+    if rel == SHARED_JAVA or rel.startswith(SHARED_JAVA + os.sep):
+        return os.path.abspath(SHARED_JAVA_BUILT_IN)
     d = os.path.dirname(os.path.abspath(path))
     while True:
         if os.path.isfile(os.path.join(d, "pom.xml")):

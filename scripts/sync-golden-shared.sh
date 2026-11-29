@@ -19,8 +19,15 @@ mode="${1:-write}"
 shared="$root/golden-paths-shared"
 drift=0 copies=0
 
-# The header is a comment in the copy's own language: `#` is not a comment in JavaScript/TypeScript (B262).
-comment_for() { case "$1" in *.js|*.cjs|*.mjs|*.ts) echo '//' ;; *) echo '#' ;; esac; }
+# The header is a comment in the copy's own language: `#` is not a comment in JavaScript/TypeScript (B262) or on
+# the JVM (B263: Java, Kotlin, Scala use //, Clojure ;;).
+comment_for() {
+  case "$1" in
+    *.js|*.cjs|*.mjs|*.ts|*.java|*.kt|*.kts|*.scala) echo '//' ;;
+    *.clj|*.cljc) echo ';;' ;;
+    *) echo '#' ;;
+  esac
+}
 
 expected() { # expected <lang> <relative file>: the copy's exact content
   printf '%s GENERATED from golden-paths-shared/%s/%s by scripts/sync-golden-shared.sh: edit the source, not this copy.\n' \
@@ -59,7 +66,7 @@ for langdir in "$shared"/*/; do
     # Orphans (B262): a copy whose header names a source that no longer exists (renamed or removed). Only a file
     # this script generated (its first line is the header) is ever considered; a hand-written file is never touched.
     while IFS= read -r copy; do
-      src="$(head -n 1 -- "$copy" 2>/dev/null | sed -nE 's~^(#|//) GENERATED from golden-paths-shared/'"$lang"'/([^ ]+) by scripts/sync-golden-shared\.sh: edit the source, not this copy\.$~\2~p')"
+      src="$(head -n 1 -- "$copy" 2>/dev/null | sed -nE 's~^(#|//|;;) GENERATED from golden-paths-shared/'"$lang"'/([^ ]+) by scripts/sync-golden-shared\.sh: edit the source, not this copy\.$~\2~p')"
       [ -n "$src" ] && [ ! -f "$shared/$lang/$src" ] || continue
       if [ "$mode" = --check ]; then
         echo "ORPHAN: ${copy#"$root"/} names golden-paths-shared/$lang/$src, which no longer exists (run scripts/sync-golden-shared.sh)" >&2
