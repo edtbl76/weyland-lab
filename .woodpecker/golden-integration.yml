@@ -105,6 +105,15 @@ steps:
       GOLDEN_S3_ENDPOINT: http://minio:9000
       GOLDEN_S3_ACCESS_KEY: golden
       GOLDEN_S3_SECRET_KEY: golden-secret
+    # Gradle/sbt/Leiningen plus a test JVM need more than the namespace default (2Gi): CI #755's integration-kotlin was
+    # OOM-killed at 2.05 GB (exit 137). Explicit, as for the other heavy steps; this workflow runs on timberback.
+    backend_options:
+      kubernetes:
+        resources:
+          requests:
+            memory: 1Gi
+          limits:
+            memory: 3Gi
     commands:
       - bash scripts/ci/golden-integration.sh kotlin
 
@@ -120,6 +129,15 @@ steps:
       GOLDEN_S3_ENDPOINT: http://minio:9000
       GOLDEN_S3_ACCESS_KEY: golden
       GOLDEN_S3_SECRET_KEY: golden-secret
+    # Gradle/sbt/Leiningen plus a test JVM need more than the namespace default (2Gi): CI #755's integration-kotlin was
+    # OOM-killed at 2.05 GB (exit 137). Explicit, as for the other heavy steps; this workflow runs on timberback.
+    backend_options:
+      kubernetes:
+        resources:
+          requests:
+            memory: 1Gi
+          limits:
+            memory: 3Gi
     commands:
       - bash scripts/ci/golden-integration.sh scala
 
@@ -135,6 +153,15 @@ steps:
       GOLDEN_S3_ENDPOINT: http://minio:9000
       GOLDEN_S3_ACCESS_KEY: golden
       GOLDEN_S3_SECRET_KEY: golden-secret
+    # Gradle/sbt/Leiningen plus a test JVM need more than the namespace default (2Gi): CI #755's integration-kotlin was
+    # OOM-killed at 2.05 GB (exit 137). Explicit, as for the other heavy steps; this workflow runs on timberback.
+    backend_options:
+      kubernetes:
+        resources:
+          requests:
+            memory: 1Gi
+          limits:
+            memory: 3Gi
     commands:
       - mkdir -p ~/.lein && echo '{:user {:plugins [[test2junit "1.4.4"]]}}' > ~/.lein/profiles.clj
       - bash scripts/ci/golden-integration.sh clojure
