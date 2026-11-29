@@ -111,3 +111,28 @@ teardown() { rm -rf "$ROOT"; }
   run bash "$SYNC" --check
   [ "$status" -eq 0 ]
 }
+
+@test "the shared JVM module (java/) also syncs into the Kotlin, Scala and Clojure paths that opt in (B263)" {
+  mkdir -p "$ROOT/golden-paths-shared/java/src/main/java/x" "$ROOT/golden-paths/kotlin/ktor" "$ROOT/golden-paths/scala/http4s" "$ROOT/golden-paths/clojure/ring"
+  printf 'package x;\n' > "$ROOT/golden-paths-shared/java/src/main/java/x/A.java"
+  : > "$ROOT/golden-paths/kotlin/ktor/.golden-shared"; : > "$ROOT/golden-paths/scala/http4s/.golden-shared"
+  run bash "$SYNC"
+  [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+  [ -f "$ROOT/golden-paths/kotlin/ktor/src/main/java/x/A.java" ] && [ -f "$ROOT/golden-paths/scala/http4s/src/main/java/x/A.java" ]
+  [ ! -e "$ROOT/golden-paths/clojure/ring/src/main/java/x/A.java" ]          # not opted in
+  run bash "$SYNC" --check
+  [ "$status" -eq 0 ]
+}
+
+@test "a marker that lists a path skips it: the copy is neither written nor required (B263)" {
+  mkdir -p "$ROOT/golden-paths-shared/java/src/main/java/x" "$ROOT/golden-paths-shared/java/src/test/java/x" "$ROOT/golden-paths/scala/http4s"
+  printf 'package x;\n' > "$ROOT/golden-paths-shared/java/src/main/java/x/A.java"
+  printf 'package x;\n' > "$ROOT/golden-paths-shared/java/src/test/java/x/AIT.java"
+  printf '# munit, not JUnit 5: its own backend test\nsrc/test/java/\n' > "$ROOT/golden-paths/scala/http4s/.golden-shared"
+  run bash "$SYNC"
+  [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+  [ -f "$ROOT/golden-paths/scala/http4s/src/main/java/x/A.java" ]
+  [ ! -e "$ROOT/golden-paths/scala/http4s/src/test/java/x/AIT.java" ]
+  run bash "$SYNC" --check
+  [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+}

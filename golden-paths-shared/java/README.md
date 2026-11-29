@@ -2,8 +2,9 @@
 
 The SOURCE of the framework-neutral parts of deep contract v2 for the JVM paths. Owner decision 2026-11-28: one shared
 Java module for the whole JVM ecosystem (Java, Kotlin, Scala, Clojure, which all compile Java source natively), not a
-module per language. Each path holding a `.golden-shared` marker gets a synced copy, headed `// GENERATED ...`
-(ADR-0020): edit here, then run `bash /home/edwardmangini/IdeaProjects/weyland/scripts/sync-golden-shared.sh`; the
+module per language. It syncs into every Java, Kotlin, Scala and Clojure path holding a `.golden-shared` marker,
+each copy headed `// GENERATED ...` (ADR-0020). A marker may list paths to skip, one per line: Scala (munit) and
+Clojure (clojure.test) skip `src/test/java/` and test the same adapters in their own framework. Edit here, then run `bash /home/edwardmangini/IdeaProjects/weyland/scripts/sync-golden-shared.sh`; the
 `repo-guards` CI step runs it with `--check` and fails on a drifted or orphaned copy.
 
 | File (`src/main/java/lab/weyland/golden/shared/`) | What |

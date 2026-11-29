@@ -64,7 +64,7 @@ steps:
   # B262: the Node paths (express, fastify, nestjs) against the same sidecars. node:24-slim, not -alpine: the runner is
   # bash. The clients (pg, ioredis, kafkajs, @aws-sdk/client-s3) are each path's devDependencies, installed by npm ci.
   - name: integration-node
-    when: [{event: [manual, cron], evaluate: 'SMOKE_ONLY != "smoke" && RUN_FIXTURES != "0" && (FIXTURE_LANES == "" || (" " + FIXTURE_LANES + " ") contains " integration-node " || (" " + FIXTURE_LANES + " ") contains " integration-jvm ")'}]
+    when: [{event: [manual, cron], evaluate: 'SMOKE_ONLY != "smoke" && RUN_FIXTURES != "0" && (FIXTURE_LANES == "" || (" " + FIXTURE_LANES + " ") contains " integration-node " || (" " + FIXTURE_LANES + " ") contains " integration-jvm " || (" " + FIXTURE_LANES + " ") contains " integration-kotlin " || (" " + FIXTURE_LANES + " ") contains " integration-scala " || (" " + FIXTURE_LANES + " ") contains " integration-clojure ")'}]
     image: node:24-slim
     environment:
       LANG_JUNIT_DIR: reports/junit
@@ -92,6 +92,52 @@ steps:
       GOLDEN_S3_SECRET_KEY: golden-secret
     commands:
       - bash scripts/ci/golden-integration.sh jvm
+
+  # B263 batch 2: the shared Java module in Kotlin/Ktor (the integrationTest task: *IT), the test-kotlin lane's image.
+  - name: integration-kotlin
+    when: [{event: [manual, cron], evaluate: 'SMOKE_ONLY != "smoke" && RUN_FIXTURES != "0" && (FIXTURE_LANES == "" || (" " + FIXTURE_LANES + " ") contains " integration-kotlin ")'}]
+    image: gradle:8.10-jdk21
+    environment:
+      LANG_JUNIT_DIR: reports/junit
+      GOLDEN_DATABASE_URL: postgresql://postgres:golden@postgres:5432/golden
+      GOLDEN_VALKEY_URL: redis://valkey:6379/0
+      GOLDEN_KAFKA_BOOTSTRAP: redpanda:9092
+      GOLDEN_S3_ENDPOINT: http://minio:9000
+      GOLDEN_S3_ACCESS_KEY: golden
+      GOLDEN_S3_SECRET_KEY: golden-secret
+    commands:
+      - bash scripts/ci/golden-integration.sh kotlin
+
+  # B263 batch 2: Scala/http4s (sbt -Dintegration=true test: the *IT suites), the test-scala lane's image.
+  - name: integration-scala
+    when: [{event: [manual, cron], evaluate: 'SMOKE_ONLY != "smoke" && RUN_FIXTURES != "0" && (FIXTURE_LANES == "" || (" " + FIXTURE_LANES + " ") contains " integration-scala ")'}]
+    image: sbtscala/scala-sbt:eclipse-temurin-21.0.12_8_1.13.0_3.8.4
+    environment:
+      LANG_JUNIT_DIR: reports/junit
+      GOLDEN_DATABASE_URL: postgresql://postgres:golden@postgres:5432/golden
+      GOLDEN_VALKEY_URL: redis://valkey:6379/0
+      GOLDEN_KAFKA_BOOTSTRAP: redpanda:9092
+      GOLDEN_S3_ENDPOINT: http://minio:9000
+      GOLDEN_S3_ACCESS_KEY: golden
+      GOLDEN_S3_SECRET_KEY: golden-secret
+    commands:
+      - bash scripts/ci/golden-integration.sh scala
+
+  # B263 batch 2: Clojure Ring + Compojure (the integration profile through test2junit, owner-approved 1.4.4, as test-clojure loads it).
+  - name: integration-clojure
+    when: [{event: [manual, cron], evaluate: 'SMOKE_ONLY != "smoke" && RUN_FIXTURES != "0" && (FIXTURE_LANES == "" || (" " + FIXTURE_LANES + " ") contains " integration-clojure ")'}]
+    image: clojure:temurin-21-lein
+    environment:
+      LANG_JUNIT_DIR: reports/junit
+      GOLDEN_DATABASE_URL: postgresql://postgres:golden@postgres:5432/golden
+      GOLDEN_VALKEY_URL: redis://valkey:6379/0
+      GOLDEN_KAFKA_BOOTSTRAP: redpanda:9092
+      GOLDEN_S3_ENDPOINT: http://minio:9000
+      GOLDEN_S3_ACCESS_KEY: golden
+      GOLDEN_S3_SECRET_KEY: golden-secret
+    commands:
+      - mkdir -p ~/.lein && echo '{:user {:plugins [[test2junit "1.4.4"]]}}' > ~/.lein/profiles.clj
+      - bash scripts/ci/golden-integration.sh clojure
 
   - name: trunk-upload
     image: alpine:3.20

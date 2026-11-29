@@ -50,14 +50,21 @@ Chosen option: **one shared Java module** (owner, 2026-11-28: "One shared Java m
 tier (31/31/30 tests), its image smoke, and the integration tier against real Postgres, Valkey, Redpanda and MinIO
 (`golden-integration: jvm OK (3 path(s))`, 6/6 each).
 
+**Proved by B263's second batch** (2026-11-29): Kotlin/Ktor, Scala/http4s and Clojure Ring + Compojure compile and use
+the same module through Gradle, sbt and Leiningen; each passes its unit tier (21/29/20/20), its image smoke, and the
+integration tier against real backends (`golden-integration: kotlin OK (1 path(s))`, `scala OK (1)`, `clojure OK (2)`,
+6/6 each). Scala and Clojure skip the shared JUnit test (the marker's skip list) and cover the same cases in munit and
+clojure.test; the two Clojure paths also share a Clojure layer (`golden-paths-shared/clojure/`), since they differ only
+in routing.
+
 ### Consequences
 
 * Good, because one set of adapters is fixed once and proven once per path against real backends.
 * Good, because Scala and Clojure need no extra persistence library or approval.
 * Bad, because the Scala and Clojure paths show the JVM-wide client, not their language's preferred one (Doobie,
   next.jdbc); a service that wants those adds them.
-* Neutral: `sync-golden-shared.sh` syncs `golden-paths-shared/<lang>/` into `golden-paths/<lang>/*`, so the second batch
-  extends it to sync `java/` into the Kotlin, Scala and Clojure paths too.
+* Neutral: `sync-golden-shared.sh` syncs `java/` into the Java, Kotlin, Scala and Clojure paths (an ecosystem's
+  target languages), and a path's marker can skip files its test framework cannot run.
 
 **Revisit when:** a JVM framework's own persistence integration is the idiom being taught (the module stays available).
 

@@ -76,6 +76,16 @@ teardown() {
   head -1 "$f" | grep -q '^// From the weyland golden path shared source golden-paths-shared/java/src/main/java/lab/weyland/golden/shared/ItemStore.java; this service owns it now\.$'
 }
 
+@test "a Clojure scaffold owns both shared sources: the ;; headed golden.v2 and the // headed Java module (B263)" {
+  run bash "$NS" clojure/ring orders-svc "$DEST_ROOT/orders"
+  [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+  [ ! -e "$DEST_ROOT/orders/.golden-shared" ]
+  [ ! -e "$DEST_ROOT/orders/src/test/java" ]                     # the ring path skips the JUnit test
+  ! grep -rq "edit the source, not this copy" "$DEST_ROOT/orders/src" "$DEST_ROOT/orders/test"
+  head -1 "$DEST_ROOT/orders/src/golden/v2.clj" | grep -q '^;; From the weyland golden path shared source golden-paths-shared/clojure/src/golden/v2.clj; this service owns it now\.$'
+  head -1 "$DEST_ROOT/orders/src/main/java/lab/weyland/golden/shared/Settings.java" | grep -q '^// From the weyland golden path shared source golden-paths-shared/java/'
+}
+
 @test "a Node scaffold owns its // headed copies of the shared code too (B262)" {
   run bash "$NS" node/express orders-api "$DEST_ROOT/orders"
   [ "$status" -eq 0 ] || { echo "$output"; return 1; }

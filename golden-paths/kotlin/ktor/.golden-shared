@@ -1,0 +1,1 @@
+# Ktor runs JUnit 5: it keeps the shared backend test (src/test/java/...ItemsBackendsIT.java).

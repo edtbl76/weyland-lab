@@ -25,13 +25,20 @@ case "$ecosystem" in
   node)   dirs=("$root"/node/*/)   pattern='integration/*.integration.js' ;;
   # B263: the JVM paths share one Java module (lab.weyland.golden.shared); Java first, Kotlin/Scala/Clojure join later.
   jvm)    dirs=("$root"/java/*/)   pattern='' ;;
-  *) echo "golden-integration: unknown ecosystem '$ecosystem' (known: python, node, jvm)" >&2; exit 2 ;;
+  # B263 batch 2: the same shared Java module in Kotlin (Gradle), Scala (sbt) and Clojure (Leiningen); each needs its
+  # own build tool, so each is its own step (and image) in CI.
+  kotlin|scala|clojure) dirs=("$root"/"$ecosystem"/*/) pattern='' ;;
+  *) echo "golden-integration: unknown ecosystem '$ecosystem' (known: python, node, jvm, kotlin, scala, clojure)" >&2; exit 2 ;;
 esac
 
 # has_tests <dir>: the path has integration tests for this ecosystem (JVM: any *IT.java under src/test, at any depth).
 has_tests() {
-  if [ "$ecosystem" = jvm ]; then
+  if [ "$ecosystem" = jvm ] || [ "$ecosystem" = kotlin ]; then
     [ -n "$(find "$1/src/test" -name '*IT.java' -print 2>/dev/null)" ]
+  elif [ "$ecosystem" = scala ]; then
+    [ -n "$(find "$1/src/test" -name '*IT.scala' -print 2>/dev/null)" ]
+  elif [ "$ecosystem" = clojure ]; then
+    [ -n "$(find "$1/test" -name '*_it_test.clj' -print 2>/dev/null)" ]
   else
     compgen -G "$1/$pattern" >/dev/null
   fi
@@ -49,10 +56,50 @@ run_python() {
 # named after the path. A run that wrote no report verified nothing: 11, never a pass.
 run_jvm() {
   local rc=0 reports
+  rm -rf -- "${1:?}/target/failsafe-reports"
   (cd "$1" && mvn -B -q -Pintegration verify) || rc=1
   reports=("$1"/target/failsafe-reports/TEST-*.xml)
   [ -f "${reports[0]}" ] || return 11
   for r in "${reports[@]}"; do cp "$r" "${2%.xml}-$(basename "$r")"; done
+  return "$rc"
+}
+
+# collect_reports <dir> <report glob> <junit file>: copy each JUnit report out per source, named after the path; 11
+# when there is none (the tool ran but verified nothing). Each run_* clears its report directory first: sbt and
+# test2junit keep earlier runs' reports, which would otherwise upload as if this run had produced them.
+collect_reports() {
+  local reports
+  # shellcheck disable=SC2206  # the glob is the point
+  reports=($1/$2)
+  [ -f "${reports[0]}" ] || return 11
+  for r in "${reports[@]}"; do cp "$r" "${3%.xml}-$(basename "$r")"; done
+}
+
+# Kotlin (Gradle): the integrationTest task runs only the *IT tests; the unit `test` task excludes them.
+run_kotlin() {
+  local rc=0
+  rm -rf -- "${1:?}/build/test-results/integrationTest"
+  (cd "$1" && gradle --no-daemon -q integrationTest) || rc=1
+  collect_reports "$1" 'build/test-results/integrationTest/TEST-*.xml' "$2" || return 11
+  return "$rc"
+}
+
+# Scala (sbt): -Dintegration=true makes the build's test filter run only the *IT suites.
+run_scala() {
+  local rc=0
+  rm -rf -- "${1:?}/target/test-reports"
+  (cd "$1" && sbt -batch -Dintegration=true test) || rc=1
+  collect_reports "$1" 'target/test-reports/TEST-*.xml' "$2" || return 11
+  return "$rc"
+}
+
+# Clojure (Leiningen): the integration profile selects only ^:integration tests; test2junit (owner-approved 1.4.4, from
+# the lein user profile, as the test-clojure lane does) writes the reports.
+run_clojure() {
+  local rc=0
+  rm -rf -- "${1:?}/test2junit"
+  (cd "$1" && lein with-profile +integration test2junit) || rc=1
+  collect_reports "$1" 'test2junit/xml/*.xml' "$2" || return 11
   return "$rc"
 }
 

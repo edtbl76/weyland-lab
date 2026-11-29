@@ -223,6 +223,12 @@ golden-paths/frontend/*/.angular/
 golden-paths/frontend/*/.react-router/
 golden-paths/frontend/*/next-env.d.ts
 
+# B263 golden-path JVM services (Kotlin, Clojure) — build output a lane or image build regenerates: Gradle's build/
+# and .gradle/ (Ktor), Leiningen's .lein-failures (Ring, Compojure). target/ is ignored repo-wide already.
+golden-paths/kotlin/*/build/
+golden-paths/kotlin/*/.gradle/
+golden-paths/clojure/*/.lein-failures
+
 # B160 golden-path Elixir services — deps/ (fetched deps) and _build/ (compiled beam) are the mix
 # analogues of node_modules/target: reproducible from mix.exs, NEVER committed. Critically, they also
 # carry the DEPENDENCIES' own *_test.exs files, so a stray committed deps/ would feed the lane's test

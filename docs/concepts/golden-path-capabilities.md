@@ -218,6 +218,18 @@ weight (Python first, the long tail last); the clients (10-11) come after the se
   and Fastify's Ajv coerce a scalar into a string (`tags: [1]` binds as `"1"`); Micronaut serde does not name the
   property on a shape mismatch, so that 422 names `body`; on SIGTERM a JVM exits 143 after draining (Node and Python
   exit 0). Kotlin, Scala and Clojure follow as B263's second batch.
+- **B263, batch 2 (ktor, http4s, ring, compojure), 2026-11-29:** all four on v2 (21/29/20/20 tests), image smoke OK,
+  integration 6/6 each (`integration-kotlin`, `-scala`, `-clojure`: each build tool in its own image), on the same
+  shared Java module (Gradle, sbt and Leiningen all compile `src/main/java`). Ktor 2 -> 3 and Kotlin 2.4 (owner-approved:
+  Ktor 2 was unmaintained since 2024-11), with Micrometer 1.17 to match. `sync-golden-shared.sh` learned ecosystem
+  targets (`java/` reaches the Kotlin, Scala and Clojure paths) and per-path skips (Scala and Clojure skip the JUnit
+  test and cover it in munit / clojure.test). The two Clojure paths differ only in routing, so a shared Clojure layer
+  (`golden-paths-shared/clojure/`: Ring middleware, handlers, clojure.spec, the tests) serves both. Idiom notes:
+  http4s's `RequestId` middleware renders dashed UUIDs (a 4-line middleware keeps the 32-hex id); Compojure names a
+  route `/items/:id` (normalised to `/items/{id}` for the metric); a handler that throws must still count under its
+  route, so the router names the template on the request before handling; sbt and test2junit keep earlier runs'
+  reports, so the runner clears each report directory first. Kotlin, Scala and Clojure have no coverage extractor in
+  `coverage-ratchet.sh`, so these four have no coverage baseline (unchanged from before).
 
 ## Risks
 

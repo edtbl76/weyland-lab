@@ -196,3 +196,54 @@ EOF
   [ "$status" -eq 2 ]
   [[ "$output" == *"no integration tests found for jvm"* ]]
 }
+
+# ── kotlin, scala, clojure (B263 batch 2): the shared Java module, each in its own build tool ───────────────────────
+tool_stub() { # tool_stub <cmd> <exit> <report-dir> <report-name> — logs its args, writes one JUnit report where the tool does
+  cat > "$SANDBOX/bin/$1" <<EOF
+#!/usr/bin/env bash
+echo "$1 \$*" >> "$STUB_LOG"
+mkdir -p "$3"
+printf '<testsuite name="x" tests="5"><testcase name="t"/></testsuite>\n' > "$3/$4"
+exit $2
+EOF
+  chmod +x "$SANDBOX/bin/$1"
+}
+
+@test "kotlin: gradle runs the integrationTest task and its reports land per source" {
+  mkdir -p "$SANDBOX/golden-paths/kotlin/ktor/src/test/java/x"; : > "$SANDBOX/golden-paths/kotlin/ktor/src/test/java/x/ItemsBackendsIT.java"
+  : > "$SANDBOX/golden-paths/kotlin/ktor/build.gradle.kts"
+  tool_stub gradle 0 build/test-results/integrationTest TEST-x.ItemsBackendsIT.xml
+  run bash "$RUNNER" kotlin
+  [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+  grep -qE '^gradle .*integrationTest' "$STUB_LOG"
+  [ -f "$SANDBOX/junit/integration-kotlin/kotlin-ktor-TEST-x.ItemsBackendsIT.xml" ]
+}
+
+@test "scala: sbt runs the *IT suites (-Dintegration=true) and its reports land per source" {
+  mkdir -p "$SANDBOX/golden-paths/scala/http4s/src/test/scala"; : > "$SANDBOX/golden-paths/scala/http4s/src/test/scala/ItemsBackendsIT.scala"
+  : > "$SANDBOX/golden-paths/scala/http4s/build.sbt"
+  tool_stub sbt 0 target/test-reports TEST-golden.ItemsBackendsIT.xml
+  run bash "$RUNNER" scala
+  [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+  grep -qE '^sbt .*-Dintegration=true.* test' "$STUB_LOG"
+  [ -f "$SANDBOX/junit/integration-scala/scala-http4s-TEST-golden.ItemsBackendsIT.xml" ]
+}
+
+@test "clojure: lein runs the integration profile through test2junit and its reports land per source" {
+  mkdir -p "$SANDBOX/golden-paths/clojure/ring/test/golden"; : > "$SANDBOX/golden-paths/clojure/ring/test/golden/items_backends_it_test.clj"
+  : > "$SANDBOX/golden-paths/clojure/ring/project.clj"
+  tool_stub lein 0 test2junit/xml golden.items-backends-it-test.xml
+  run bash "$RUNNER" clojure
+  [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+  grep -qE '^lein with-profile \+integration test2junit' "$STUB_LOG"
+  [ -f "$SANDBOX/junit/integration-clojure/clojure-ring-golden.items-backends-it-test.xml" ]
+}
+
+@test "kotlin/scala/clojure: a path that ran but wrote no report is a failure, never a pass" {
+  mkdir -p "$SANDBOX/golden-paths/scala/http4s/src/test/scala"; : > "$SANDBOX/golden-paths/scala/http4s/src/test/scala/ApiPostgresIT.scala"
+  : > "$SANDBOX/golden-paths/scala/http4s/build.sbt"
+  printf '#!/usr/bin/env bash\necho "sbt $*" >> "%s"\nexit 0\n' "$STUB_LOG" > "$SANDBOX/bin/sbt"; chmod +x "$SANDBOX/bin/sbt"
+  run bash "$RUNNER" scala
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"scala/http4s (no integration report)"* ]]
+}

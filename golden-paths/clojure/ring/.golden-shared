@@ -1,0 +1,2 @@
+# clojure.test, not JUnit 5: the backend tests are the shared Clojure ones (test/golden/*_it_test.clj).
+src/test/java/

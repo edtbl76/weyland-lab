@@ -411,6 +411,17 @@ YML
   [[ "$output" == *"FIXTURE_LANES='integration-jvm java'"* ]] || { echo "$output"; return 1; }
 }
 
+@test "--plan: a change to one Clojure or Kotlin golden path selects its own integration step (B263 batch 2)" {
+  plan_wp_integration "$STUB_DIR/wp.yml"
+  for lang in clojure kotlin scala; do
+    printf '  - name: test-%s\n    when: [{event: [manual, cron], evaluate: \x27RUN_FIXTURES != "0"\x27}]\n    commands: [bash scripts/run-lang-tests.sh %s]\n  - name: integration-%s\n    when: [{event: [manual, cron], evaluate: \x27RUN_FIXTURES != "0"\x27}]\n    commands: [bash scripts/ci/golden-integration.sh %s]\n' "$lang" "$lang" "$lang" "$lang" >> "$STUB_DIR/wp.yml"
+  done
+  SELECT_CHANGED_FILES='golden-paths/clojure/ring/project.clj' SELECT_WOODPECKER_HEAD="$STUB_DIR/wp.yml" \
+    SELECT_LANG_ROOTS=$'clojure golden-paths/clojure/ring\nkotlin golden-paths/kotlin/ktor\nscala golden-paths/scala/http4s' CI_LANGS_FILE="$MANIFEST" run bash "$GUARD" --plan
+  [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+  [[ "$output" == *"FIXTURE_LANES='clojure integration-clojure'"* ]] || { echo "$output"; return 1; }
+}
+
 @test "--plan: an integration step for an ecosystem with no lane mapping stays the full matrix, never a silent skip" {
   plan_wp_integration "$STUB_DIR/wp.yml"
   printf '  - name: integration-go\n    when: [{event: [manual, cron], evaluate: \x27RUN_FIXTURES != "0"\x27}]\n    commands: [bash scripts/ci/golden-integration.sh go]\n' >> "$STUB_DIR/wp.yml"

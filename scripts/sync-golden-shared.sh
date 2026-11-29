@@ -35,6 +35,16 @@ expected() { # expected <lang> <relative file>: the copy's exact content
   cat "$shared/$1/$2"
 }
 
+# The golden-path languages a shared source serves: an ecosystem can span languages (B263, ADR-0021: one Java module
+# for Java, Kotlin, Scala and Clojure, which all compile Java source).
+target_langs() { case "$1" in java) echo "java kotlin scala clojure" ;; *) echo "$1" ;; esac; }
+
+# A path's .golden-shared marker may list relative paths (one per line, # comments) to SKIP: a file under one is
+# neither written nor required there (B263: Scala and Clojure write their backend test in their own framework).
+skips=()
+load_skips() { mapfile -t skips < <(sed -e 's/#.*//' -e 's/[[:space:]]*$//' "$1/.golden-shared" | grep -v '^$' || true); }
+skipped() { local s; for s in "${skips[@]}"; do [ "${1#"$s"}" != "$1" ] && return 0; done; return 1; }
+
 for langdir in "$shared"/*/; do
   [ -d "$langdir" ] || continue
   lang="$(basename "$langdir")"
@@ -42,15 +52,19 @@ for langdir in "$shared"/*/; do
                                              -not -name 'README.md' | sed 's|^\./||' | sort)
   [ "${#files[@]}" -gt 0 ] || continue
   targets=()
-  for marker in "$root/golden-paths/$lang"/*/.golden-shared; do
-    [ -f "$marker" ] && targets+=("$(dirname "$marker")")
+  for tl in $(target_langs "$lang"); do
+    for marker in "$root/golden-paths/$tl"/*/.golden-shared; do
+      [ -f "$marker" ] && targets+=("$(dirname "$marker")")
+    done
   done
   if [ "${#targets[@]}" -eq 0 ]; then
     echo "sync-golden-shared: golden-paths-shared/$lang has shared code but no golden path opts in (.golden-shared)" >&2
     exit 2
   fi
   for target in "${targets[@]}"; do
+    load_skips "$target"
     for f in "${files[@]}"; do
+      skipped "$f" && continue
       copies=$((copies + 1))
       dest="$target/$f" rel="${target#"$root"/}/$f"
       if [ "$mode" = --check ]; then
@@ -67,9 +81,10 @@ for langdir in "$shared"/*/; do
     # this script generated (its first line is the header) is ever considered; a hand-written file is never touched.
     while IFS= read -r copy; do
       src="$(head -n 1 -- "$copy" 2>/dev/null | sed -nE 's~^(#|//|;;) GENERATED from golden-paths-shared/'"$lang"'/([^ ]+) by scripts/sync-golden-shared\.sh: edit the source, not this copy\.$~\2~p')"
-      [ -n "$src" ] && [ ! -f "$shared/$lang/$src" ] || continue
+      [ -n "$src" ] || continue
+      [ ! -f "$shared/$lang/$src" ] || skipped "$src" || continue          # gone at the source, or now skipped here
       if [ "$mode" = --check ]; then
-        echo "ORPHAN: ${copy#"$root"/} names golden-paths-shared/$lang/$src, which no longer exists (run scripts/sync-golden-shared.sh)" >&2
+        echo "ORPHAN: ${copy#"$root"/} names golden-paths-shared/$lang/$src, which is no longer synced here (removed or skipped; run scripts/sync-golden-shared.sh)" >&2
         drift=1
       else
         rm -f -- "$copy" && echo "sync-golden-shared: removed orphan ${copy#"$root"/}"
