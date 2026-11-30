@@ -37,7 +37,10 @@ pub fn os_env() -> Env {
 }
 
 pub fn map_env(pairs: &[(&str, &str)]) -> Env {
-    let map: HashMap<String, String> = pairs.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect();
+    let map: HashMap<String, String> = pairs
+        .iter()
+        .map(|(k, v)| (k.to_string(), v.to_string()))
+        .collect();
     Arc::new(move |k: &str| map.get(k).cloned())
 }
 
@@ -83,16 +86,29 @@ mod tests {
 
     #[test]
     fn settings_default_validate_and_refuse_an_empty_greeting() {
-        assert_eq!(settings_from(&map_env(&[])).unwrap().greeting, DEFAULT_GREETING);
-        assert_eq!(settings_from(&map_env(&[("GOLDEN_GREETING", "hi")])).unwrap().greeting, "hi");
-        assert_eq!(settings_from(&map_env(&[("GOLDEN_GREETING", " ")])).unwrap_err(), EMPTY_GREETING);
+        assert_eq!(
+            settings_from(&map_env(&[])).unwrap().greeting,
+            DEFAULT_GREETING
+        );
+        assert_eq!(
+            settings_from(&map_env(&[("GOLDEN_GREETING", "hi")]))
+                .unwrap()
+                .greeting,
+            "hi"
+        );
+        assert_eq!(
+            settings_from(&map_env(&[("GOLDEN_GREETING", " ")])).unwrap_err(),
+            EMPTY_GREETING
+        );
     }
 
     #[cfg(not(feature = "backends"))]
     #[test]
     fn a_backend_in_a_build_without_backends_is_refused() {
         assert!(store_from_env(&map_env(&[])).is_ok());
-        let err = store_from_env(&map_env(&[("GOLDEN_DATABASE_URL", "postgresql://x")])).err().unwrap();
+        let err = store_from_env(&map_env(&[("GOLDEN_DATABASE_URL", "postgresql://x")]))
+            .err()
+            .unwrap();
         assert_eq!(err, BUILT_WITHOUT_BACKENDS);
     }
 }

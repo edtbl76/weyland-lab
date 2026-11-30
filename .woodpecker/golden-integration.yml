@@ -194,12 +194,43 @@ steps:
       - tar -xzf /tmp/gotestsum.tgz -C /usr/local/bin gotestsum
       - bash scripts/ci/golden-integration.sh go
 
+  # B265: Axum, Actix and Rocket on one shared crate. The clients compile only with the `backends` feature (rdkafka
+  # builds librdkafka from C, hence g++ and make); each path runs its API test and the shared adapters' tests through
+  # cargo-nextest (sha-pinned, owner-approved 0.9.149, as test-rust installs it) for JUnit. The test-rust lane's image
+  # and memory; NOT its cargo cache (a cache volume has one workflow: RWO, pipeline-layout.bats), so the three paths
+  # share one target dir and their common dependencies compile once.
+  - name: integration-rust
+    when: [{event: [manual, cron], evaluate: 'SMOKE_ONLY != "smoke" && RUN_FIXTURES != "0" && (FIXTURE_LANES == "" || (" " + FIXTURE_LANES + " ") contains " integration-rust ")'}]
+    image: rust:1-slim
+    environment:
+      CARGO_TARGET_DIR: /tmp/cargo-target
+      LANG_JUNIT_DIR: reports/junit
+      GOLDEN_DATABASE_URL: postgresql://postgres:golden@postgres:5432/golden
+      GOLDEN_VALKEY_URL: redis://valkey:6379/0
+      GOLDEN_KAFKA_BOOTSTRAP: redpanda:9092
+      GOLDEN_S3_ENDPOINT: http://minio:9000
+      GOLDEN_S3_ACCESS_KEY: golden
+      GOLDEN_S3_SECRET_KEY: golden-secret
+    backend_options:
+      kubernetes:
+        resources:
+          requests:
+            memory: 1Gi
+          limits:
+            memory: 4Gi
+    commands:
+      - sh scripts/ci/apt-install.sh --no-install-recommends curl ca-certificates g++ make >/dev/null
+      - curl -sSfL --retry 5 --retry-all-errors --retry-delay 3 -o /tmp/nextest.tgz https://github.com/nextest-rs/nextest/releases/download/cargo-nextest-0.9.149/cargo-nextest-0.9.149-x86_64-unknown-linux-gnu.tar.gz
+      - echo "32d1d8c0567b7a80bee2bad8bb09125c846da96bc009b2de11ec08557290c770  /tmp/nextest.tgz" | sha256sum -c -
+      - tar -xzf /tmp/nextest.tgz -C /usr/local/cargo/bin
+      - bash scripts/ci/golden-integration.sh rust
+
   - name: trunk-upload
     image: alpine:3.20
     when:
       - event: [manual, cron]
         status: [success, failure]
-        evaluate: 'SMOKE_ONLY != "smoke" && RUN_FIXTURES != "0" && (FIXTURE_LANES == "" || (" " + FIXTURE_LANES + " ") contains " integration-python " || (" " + FIXTURE_LANES + " ") contains " integration-node " || (" " + FIXTURE_LANES + " ") contains " integration-jvm " || (" " + FIXTURE_LANES + " ") contains " integration-kotlin " || (" " + FIXTURE_LANES + " ") contains " integration-scala " || (" " + FIXTURE_LANES + " ") contains " integration-clojure " || (" " + FIXTURE_LANES + " ") contains " integration-go ")'
+        evaluate: 'SMOKE_ONLY != "smoke" && RUN_FIXTURES != "0" && (FIXTURE_LANES == "" || (" " + FIXTURE_LANES + " ") contains " integration-python " || (" " + FIXTURE_LANES + " ") contains " integration-node " || (" " + FIXTURE_LANES + " ") contains " integration-jvm " || (" " + FIXTURE_LANES + " ") contains " integration-kotlin " || (" " + FIXTURE_LANES + " ") contains " integration-scala " || (" " + FIXTURE_LANES + " ") contains " integration-clojure " || (" " + FIXTURE_LANES + " ") contains " integration-go " || (" " + FIXTURE_LANES + " ") contains " integration-rust ")'
     environment:
       TRUNK_API_TOKEN:
         from_secret: trunk_org_token

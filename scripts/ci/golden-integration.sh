@@ -30,7 +30,9 @@ case "$ecosystem" in
   kotlin|scala|clojure) dirs=("$root"/"$ecosystem"/*/) pattern='' ;;
   # B264: the Go paths share one Go module (weyland.lab/golden/shared), synced into each as a nested module.
   go)     dirs=("$root"/go/*/)     pattern='' ;;
-  *) echo "golden-integration: unknown ecosystem '$ecosystem' (known: python, node, jvm, kotlin, scala, clojure, go)" >&2; exit 2 ;;
+  # B265: the Rust paths share one crate (golden-shared), synced into each as a workspace member.
+  rust)   dirs=("$root"/rust/*/)   pattern='' ;;
+  *) echo "golden-integration: unknown ecosystem '$ecosystem' (known: python, node, jvm, kotlin, scala, clojure, go, rust)" >&2; exit 2 ;;
 esac
 
 # has_tests <dir>: the path has integration tests for this ecosystem (JVM: any *IT.java under src/test, at any depth).
@@ -43,6 +45,8 @@ has_tests() {
     [ -n "$(find "$1/test" -name '*_it_test.clj' -print 2>/dev/null)" ]
   elif [ "$ecosystem" = go ]; then
     grep -lqx '//go:build backends' "$1"/*_test.go 2>/dev/null
+  elif [ "$ecosystem" = rust ]; then
+    grep -lq 'golden_shared::integration_tests!' "$1"/src/*.rs 2>/dev/null
   else
     compgen -G "$1/$pattern" >/dev/null
   fi
@@ -120,6 +124,24 @@ run_go() {
   local rc=0
   (cd "$1" && gotestsum --format standard-verbose --junitfile "$2" -- -tags backends -run Integration -count=1 \
       . weyland.lab/golden/shared) || rc=1
+  grep -q '<testcase' "$2" 2>/dev/null || return 11
+  return "$rc"
+}
+
+# Rust (B265): the backend clients compile only with the `backends` feature, and the tests that use them are named
+# *integration*, so the unit lane never runs them. Each path runs its own API test and the shared crate's adapter
+# tests (a workspace member) through cargo-nextest (sha-pinned, as test-rust installs it), which writes the JUnit.
+# A filter matching nothing verifies nothing: a report with no <testcase> is 11, never a pass.
+run_rust() {
+  (cd "$1" && cargo fetch --locked) || return 10
+  if ! command -v cargo-nextest >/dev/null 2>&1; then
+    echo "golden-integration: cargo-nextest is not on PATH, so there is no JUnit report" >&2
+    return 11
+  fi
+  local cfg="$2.nextest.toml" rc=0
+  printf '[profile.default.junit]\npath = "%s"\n' "$2" > "$cfg"
+  (cd "$1" && cargo nextest run --workspace --locked --features backends --config-file "$cfg" -E 'test(integration)') || rc=1
+  rm -f "$cfg"
   grep -q '<testcase' "$2" 2>/dev/null || return 11
   return "$rc"
 }

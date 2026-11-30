@@ -30,3 +30,5 @@ java:golden-paths/java/spring-boot	40.5
 java:golden-paths/java/quarkus	43.3
 java:golden-paths/java/micronaut	39.6
 rust:golden-paths/rust/axum	63.89
+rust:golden-paths/rust/actix	63.15
+rust:golden-paths/rust/rocket	62.01

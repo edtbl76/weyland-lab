@@ -297,3 +297,48 @@ go_path() { # go_path <fw>: a Go golden path with a backends-tagged integration 
   [ "$status" -eq 2 ]
   [[ "$output" == *"no integration tests found for go"* ]]   # the reason, not just the status (an unknown ecosystem is 2 too)
 }
+
+cargo_stub() { # cargo_stub <exit> <testcases> — logs its args; `cargo nextest run` writes the JUnit its config names
+  cat > "$SANDBOX/bin/cargo" <<EOF
+#!/usr/bin/env bash
+echo "cargo \$*" >> "$STUB_LOG"
+[ "\$1" = nextest ] || exit 0
+cfg=""; prev=""
+for a in "\$@"; do [ "\$prev" = --config-file ] && cfg="\$a"; prev="\$a"; done
+out=\$(sed -n 's/^path = "\(.*\)"$/\1/p' "\$cfg")
+cases=""; for i in \$(seq 1 $2); do cases="\$cases<testcase classname=\"golden-rust-axum\" name=\"integration::t\$i\"></testcase>"; done
+printf '<testsuites><testsuite name="golden-rust-axum" tests="%s">%s</testsuite></testsuites>\n' "$2" "\$cases" > "\$out"
+exit $1
+EOF
+  chmod +x "$SANDBOX/bin/cargo"
+  printf '#!/usr/bin/env bash\nexit 0\n' > "$SANDBOX/bin/cargo-nextest"; chmod +x "$SANDBOX/bin/cargo-nextest"
+}
+
+rust_path() { # rust_path <fw>: a Rust golden path that invokes the shared integration tests
+  mkdir -p "$SANDBOX/golden-paths/rust/$1/src"; : > "$SANDBOX/golden-paths/rust/$1/Cargo.toml"
+  printf '#[cfg(feature = "backends")]\ngolden_shared::integration_tests!(#[tokio::test] test_app);\n' > "$SANDBOX/golden-paths/rust/$1/src/main.rs"
+}
+
+@test "rust: each path runs its integration tests with the backends feature through nextest, with a JUnit report (B265)" {
+  rust_path axum; cargo_stub 0 7
+  run bash "$RUNNER" rust
+  [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+  grep -qE '^cargo fetch --locked' "$STUB_LOG"
+  grep -qE "^cargo nextest run --workspace --locked --features backends --config-file .* -E test\(integration\)$" "$STUB_LOG"
+  [ -f "$SANDBOX/junit/integration-rust/rust-axum.xml" ]
+}
+
+@test "rust: a run whose report holds no test case verified nothing: a failure, never a pass (B265)" {
+  rust_path axum; cargo_stub 0 0
+  run bash "$RUNNER" rust
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"rust/axum (no integration report)"* ]]
+}
+
+@test "rust: no path that invokes the integration tests is exit 2: verifying nothing is not a pass (B265)" {
+  mkdir -p "$SANDBOX/golden-paths/rust/axum/src"; printf 'fn main() {}\n' > "$SANDBOX/golden-paths/rust/axum/src/main.rs"
+  cargo_stub 0 7
+  run bash "$RUNNER" rust
+  [ "$status" -eq 2 ]
+  [[ "$output" == *"no integration tests found for rust"* ]]
+}

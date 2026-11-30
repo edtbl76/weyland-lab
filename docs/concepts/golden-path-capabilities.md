@@ -60,9 +60,9 @@ the reason; the path still meets the behaviour with plain code, it just has no f
 | go/gin | binding tags (bundled `validator/v10`) | `c.Error` + one middleware | `gin.HandlerFunc` | `newApp(appOptions)` closure | `shared.Serve` (`Server.Shutdown`) | OpenAPI |
 | go/echo | `Bind` + `Validator` (`validator/v10`) | one middleware; `HTTPErrorHandler` last resort | `echo.MiddlewareFunc` | `newApp(appOptions)` closure | `shared.Serve` (`Server.Shutdown`) | OpenAPI |
 | go/fiber | `BodyParser` + `validator/v10` | one middleware; `ErrorHandler` last resort | `fiber.Handler` + `c.Next()` | `newApp(appOptions)` closure | `ShutdownWithTimeout`; tests via `app.Test` (fasthttp, not net/http) | OpenAPI |
-| rust/axum | serde + `validator` extractors | `IntoResponse` error type | tower layers | `State` | `with_graceful_shutdown` | — |
-| rust/actix | serde + `validator` | `ResponseError` | `wrap` middleware | `web::Data` | `Server` handle | — |
-| rust/rocket | `FromForm`/serde guards | catchers | fairings | managed `State` | `Liftoff` fairing | — |
+| rust/axum | `Json<Value>` extractor + `validator` (shared) | `Failure: IntoResponse` + one `from_fn` middleware | `middleware::from_fn_with_state` | `State<AppState>` | `with_graceful_shutdown` | OpenAPI |
+| rust/actix | `web::Json<Value>` + `JsonConfig` error handler + `validator` | `ResponseError`, read back by one `from_fn` middleware | `middleware::from_fn` | `web::Data` | `ServerHandle::stop(true)` | OpenAPI |
+| rust/rocket | `Json<Value>` data guard (`Result`) + `validator` | `Responder` forwarding to the default catcher | fairings (request/response) | managed `State` | `Shutdown` + its grace | OpenAPI; 405 (Rocket answers a wrong method 404) |
 | node/express | zod (validator middleware) | error middleware | `app.use` | closure / factory | `server.close` | DI (none native) |
 | node/fastify | JSON Schema (built in) | `setErrorHandler` | hooks (`onRequest`) | decorators / plugins | `onReady`/`onClose` | — |
 | node/nestjs | `ValidationPipe` + class-validator | exception filters | middleware + interceptors | modules / providers | `OnModuleInit`, shutdown hooks | — |
@@ -123,7 +123,7 @@ JWKS would be a mock; a later "auth tier" item. **Never mock a backend and count
 | Node | 3 | pg | ioredis | kafkajs | @aws-sdk/client-s3 |
 | JVM (Java, Kotlin, Scala, Clojure) | 7 | pgjdbc (one shared Java module for all four languages: ADR-0021) | Lettuce | kafka-clients | AWS SDK v2 |
 | Go | 4 | pgx (one shared Go module, synced as a nested module; clients compile only with `-tags backends`) | go-redis | franz-go | minio-go |
-| Rust | 3 | sqlx | redis-rs | rdkafka | aws-sdk-s3 |
+| Rust | 3 | sqlx (one shared crate, a workspace member of each path; clients only with `--features backends`) | redis-rs | rdkafka (librdkafka from C: g++ + make in the integration step only) | aws-sdk-s3 |
 | .NET | 1 | Npgsql | StackExchange.Redis | Confluent.Kafka | AWSSDK.S3 |
 | Ruby | 2 | pg / ActiveRecord | redis | rdkafka | aws-sdk-s3 |
 | PHP | 1 | PDO pgsql | predis | skip (needs the rdkafka C extension in the image; revisit) | aws-sdk-php |
@@ -260,6 +260,24 @@ weight (Python first, the long tail last); the clients (10-11) come after the se
   `evaluate:` expression, which YAML lint and `woodpecker-cli lint` both pass (the server parses expressions only at
   pipeline creation). `scripts/check-woodpecker-expressions.py` (repo-guards, so `local-gates` runs it) now checks
   every expression's parentheses and string literals, and fails on the #757 file.
+- **B265 (axum, actix, rocket), 2026-11-30:** all three on v2 (25 tests each through one shared harness: the
+  `contract_tests!` / `run_tests!` macros generate every row with each framework's own test attribute and client:
+  Axum `oneshot`, `actix_web::test`, Rocket's local `Client`), image smoke OK, integration 7/7 each against real
+  backends (`integration-rust`, about 2 min with a warm cargo cache), scaffolds OK (tests, image and smoke). One shared
+  crate, `golden-paths-shared/rust/shared/` (`golden-shared`), synced into each path as a workspace member so
+  `cargo test -p golden-shared` runs from the path; the v2 smoke is `src/bin/v2smoke.rs` (std + serde_json), built
+  with the server. Axum 0.7 -> 0.8 (owner-approved); the clients (sqlx 0.9.0 with runtime queries, so no offline
+  mode; redis 1.8.2; rdkafka 0.39.0; aws-sdk-s3 1.159.0 configured by hand) compile only with the `backends`
+  feature, and each Dockerfile fails if `cargo tree` finds one in the default build (proven to fire). rdkafka builds
+  librdkafka from C, so the integration step installs g++ and make; the image never does. Coverage baselines are
+  CI-measured (63.89 / 63.15 / 62.01): a local cargo-llvm-cov counted 64.62 on identical Axum code, and CI #761 failed
+  on that difference. Bugs the harness caught: a dropped oneshot sender completed the "store failed" receiver, so
+  every server shut down as it started; Actix middleware that cloned the request before routing made the router panic;
+  `actix_web::test::call_service` panics on a service error (the adapter uses `try_call_service`). Idiom notes: Rocket
+  0.5 does not report port 0 back (a free port is reserved first) and its shutdown grace makes a stop wait for idle
+  connections; Rocket answers a wrong method with 404, not 405. Gaps closed on the way: the sync header is `//` in
+  `.rs` files (bats-tested), the lane never discovers a path's synced crate as its own project (bats-tested), and
+  `trunk-upload` names `integration-rust`.
 
 ## Risks
 

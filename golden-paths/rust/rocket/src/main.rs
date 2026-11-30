@@ -553,6 +553,11 @@ mod tests {
         #[rocket::async_test]
         run_boxed
     );
+    #[cfg(feature = "backends")]
+    golden_shared::integration_tests!(
+        #[rocket::async_test]
+        test_app
+    );
 
     /// C8: SIGTERM (stop) drains an in-flight request before the store closes.
     #[rocket::async_test]

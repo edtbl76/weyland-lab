@@ -783,3 +783,57 @@ macro_rules! run_tests {
         }
     };
 }
+
+// ── the integration tier: this path's own API on a REAL Postgres (the backends feature) ──────────────────────────
+
+/// Creates an item through the API, then reads it back through a NEW app on a NEW connection: the API is on the
+/// database, not on memory. A missing GOLDEN_DATABASE_URL fails the test (an unchecked backend is never "passed").
+#[cfg(feature = "backends")]
+pub async fn integration_api_on_postgres(build: Build) {
+    let url = std::env::var("GOLDEN_DATABASE_URL")
+        .ok()
+        .filter(|u| !u.is_empty())
+        .expect("integration tier: GOLDEN_DATABASE_URL is not set; refusing to run (an unchecked backend is never 'passed')");
+    let postgres =
+        |u: String| -> Arc<dyn ItemStore> { Arc::new(crate::backends::PostgresItemStore::new(u)) };
+    let first = Harness::new(build, |o| o.store = postgres(url.clone())).await;
+    let made = first
+        .call(
+            "POST",
+            ITEMS,
+            Some(r#"{"name":"api-postgres","tags":["it"]}"#),
+            None,
+        )
+        .await;
+    let id = json(&made.body)["id"].as_i64().unwrap_or(0);
+    assert!(
+        made.status == 201 && id >= 1,
+        "create through the API: {} {}",
+        made.status,
+        made.body
+    );
+    first.app.close().await;
+    let second = Harness::new(build, |o| o.store = postgres(url)).await;
+    let got = second.get(&format!("/items/{id}")).await;
+    assert_eq!(
+        (got.status, json(&got.body)),
+        (200, json(&made.body)),
+        "after a new app on a new connection"
+    );
+    second.app.close().await;
+}
+
+/// Generates the integration tier's API test (invoke it under `#[cfg(feature = "backends")]`):
+/// `golden_shared::integration_tests!(#[tokio::test] test_app);`
+#[macro_export]
+macro_rules! integration_tests {
+    (#[$attr:meta] $build:path) => {
+        mod golden_integration {
+            use super::*;
+            #[$attr]
+            async fn api_on_postgres() {
+                $crate::contract::integration_api_on_postgres($build).await
+            }
+        }
+    };
+}

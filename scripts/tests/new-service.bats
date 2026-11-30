@@ -106,3 +106,15 @@ teardown() {
   grep -q '^module orders-svc$' "$DEST_ROOT/orders/go.mod"
   grep -q 'const serviceName = "orders-svc"' "$DEST_ROOT/orders/main.go"
 }
+
+@test "a Rust scaffold owns its copy of the shared crate: // headed sources, # headed manifest (B265)" {
+  run bash "$NS" rust/rocket orders-svc "$DEST_ROOT/orders"
+  [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+  [ ! -e "$DEST_ROOT/orders/.golden-shared" ]
+  [ -f "$DEST_ROOT/orders/shared/src/backends.rs" ] && [ -f "$DEST_ROOT/orders/src/bin/v2smoke.rs" ]
+  ! grep -rq "edit the source, not this copy" "$DEST_ROOT/orders"
+  head -1 "$DEST_ROOT/orders/shared/src/lib.rs" | grep -q '^// From the weyland golden path shared source golden-paths-shared/rust/shared/src/lib.rs; this service owns it now\.$'
+  head -1 "$DEST_ROOT/orders/shared/Cargo.toml" | grep -q '^# From the weyland golden path shared source golden-paths-shared/rust/shared/Cargo.toml; this service owns it now\.$'
+  grep -q '^name = "orders-svc"$' "$DEST_ROOT/orders/Cargo.toml"
+  grep -q 'const SERVICE_NAME: &str = "orders-svc";' "$DEST_ROOT/orders/src/main.rs"
+}

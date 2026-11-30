@@ -519,6 +519,11 @@ mod tests {
         #[actix_web::test]
         run_boxed
     );
+    #[cfg(feature = "backends")]
+    golden_shared::integration_tests!(
+        #[actix_web::test]
+        test_app
+    );
 
     /// C8: SIGTERM (stop) drains an in-flight request before the store closes.
     #[actix_web::test]

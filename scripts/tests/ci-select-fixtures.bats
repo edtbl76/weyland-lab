@@ -431,9 +431,18 @@ YML
   [[ "$output" == *"FIXTURE_LANES='go integration-go'"* ]] || { echo "$output"; return 1; }
 }
 
+@test "--plan: a change to one Rust golden path selects integration-rust (B265)" {
+  plan_wp_integration "$STUB_DIR/wp.yml"
+  printf '  - name: test-rust\n    when: [{event: [manual, cron], evaluate: \x27RUN_FIXTURES != "0"\x27}]\n    commands: [bash scripts/run-lang-tests.sh rust]\n  - name: integration-rust\n    when: [{event: [manual, cron], evaluate: \x27RUN_FIXTURES != "0"\x27}]\n    commands: [bash scripts/ci/golden-integration.sh rust]\n' >> "$STUB_DIR/wp.yml"
+  SELECT_CHANGED_FILES='golden-paths/rust/rocket/src/main.rs' SELECT_WOODPECKER_HEAD="$STUB_DIR/wp.yml" \
+    SELECT_LANG_ROOTS=$'javascript golden-paths/node/express\nrust golden-paths/rust/rocket' CI_LANGS_FILE="$MANIFEST" run bash "$GUARD" --plan
+  [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+  [[ "$output" == *"FIXTURE_LANES='integration-rust rust'"* ]] || { echo "$output"; return 1; }
+}
+
 @test "--plan: an integration step for an ecosystem with no lane mapping stays the full matrix, never a silent skip" {
   plan_wp_integration "$STUB_DIR/wp.yml"
-  printf '  - name: integration-rust\n    when: [{event: [manual, cron], evaluate: \x27RUN_FIXTURES != "0"\x27}]\n    commands: [bash scripts/ci/golden-integration.sh rust]\n' >> "$STUB_DIR/wp.yml"
+  printf '  - name: integration-dotnet\n    when: [{event: [manual, cron], evaluate: \x27RUN_FIXTURES != "0"\x27}]\n    commands: [bash scripts/ci/golden-integration.sh dotnet]\n' >> "$STUB_DIR/wp.yml"
   SELECT_CHANGED_FILES='golden-paths/node/express/src/app.js' SELECT_WOODPECKER_HEAD="$STUB_DIR/wp.yml" \
     SELECT_LANG_ROOTS=$'javascript golden-paths/node/express' CI_LANGS_FILE="$MANIFEST" run bash "$GUARD" --plan
   [ "$status" -eq 0 ] || { echo "$output"; return 1; }
