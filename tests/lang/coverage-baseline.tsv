@@ -29,4 +29,4 @@ python:scripts	69
 java:golden-paths/java/spring-boot	40.5
 java:golden-paths/java/quarkus	43.3
 java:golden-paths/java/micronaut	39.6
-rust:golden-paths/rust/axum	64.62
+rust:golden-paths/rust/axum	63.89

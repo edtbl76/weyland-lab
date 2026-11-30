@@ -1,17 +1,30 @@
-# Golden path — Rust / Actix-web (B153). Mature, among the fastest Rust web frameworks. Contract:
-# /health /ready /metrics /hello. `cargo test` runs the 4; `cargo test -- --ignored` runs the selfcheck.
+# Golden path — Rust / Actix Web (B153; deep contract v2, B265). `cargo test` runs the contract; `cargo test -- --ignored`
+# runs ONLY the deliberate failure (the rust lane self-check); `cargo test --workspace --features
+# golden-shared/backends integration` is the integration tier.
 [package]
 name = "golden-rust-actix"
 version = "1.0.0"
 edition = "2021"
 
+# The synced shared crate is a workspace member, so `cargo test -p golden-shared` runs its tests from here.
+[workspace]
+members = ["shared"]
+
 [[bin]]
 name = "server"
 path = "src/main.rs"
 
+[features]
+# The backend clients (sqlx, redis, rdkafka, aws-sdk-s3): the integration tier and a service that uses a backend.
+backends = ["golden-shared/backends"]
+
 [dependencies]
 # No default features (2026-10-26): the sample serves plain HTTP/1 JSON. The defaults pulled in HTTP/2 (h2 0.3, whose
 # fix exists only in 0.4) and zstd/brotli compression (zstd 0.13, 15 advisories), none of which it uses.
-actix-web = { version = "4", default-features = false, features = ["macros"] }
+actix-web = { version = "4.19.0", default-features = false, features = ["macros"] }
+tokio = { version = "1.54.1", features = ["signal", "sync", "time"] }
 serde_json = "1"
-prometheus = "0.14"
+golden-shared = { path = "shared" }
+
+[dev-dependencies]
+golden-shared = { path = "shared", features = ["contract"] }

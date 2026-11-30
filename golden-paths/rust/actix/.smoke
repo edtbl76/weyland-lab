@@ -1,1 +1,1 @@
-sh smoke.sh
+./v2smoke ./server
