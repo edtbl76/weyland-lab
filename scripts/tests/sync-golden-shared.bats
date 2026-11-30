@@ -136,3 +136,22 @@ teardown() { rm -rf "$ROOT"; }
   run bash "$SYNC" --check
   [ "$status" -eq 0 ] || { echo "$output"; return 1; }
 }
+
+@test "a Go copy is stamped with //, before any build constraint (B264)" {
+  mkdir -p "$ROOT/golden-paths-shared/go/shared" "$ROOT/golden-paths/go/gin"
+  printf '//go:build backends\n\npackage shared\n' > "$ROOT/golden-paths-shared/go/shared/backends.go"
+  : > "$ROOT/golden-paths/go/gin/.golden-shared"
+  run bash "$SYNC"
+  [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+  head -1 "$ROOT/golden-paths/go/gin/shared/backends.go" | grep -q '^// GENERATED from golden-paths-shared/go/shared/backends.go'
+  sed -n 2p "$ROOT/golden-paths/go/gin/shared/backends.go" | grep -qx '//go:build backends'
+}
+
+@test "a nested go.mod copy is stamped with // (Go cannot parse a # line) (B264)" {
+  mkdir -p "$ROOT/golden-paths-shared/go/shared" "$ROOT/golden-paths/go/gin"
+  printf 'module weyland.lab/golden/shared\n\ngo 1.26.0\n' > "$ROOT/golden-paths-shared/go/shared/go.mod"
+  : > "$ROOT/golden-paths/go/gin/.golden-shared"
+  run bash "$SYNC"
+  [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+  head -1 "$ROOT/golden-paths/go/gin/shared/go.mod" | grep -q '^// GENERATED from golden-paths-shared/go/shared/go.mod'
+}

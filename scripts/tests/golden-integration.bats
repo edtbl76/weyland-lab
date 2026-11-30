@@ -247,3 +247,53 @@ EOF
   [ "$status" -eq 1 ]
   [[ "$output" == *"scala/http4s (no integration report)"* ]]
 }
+
+gotestsum_stub() { # gotestsum_stub <exit> <testcases> — logs its args and writes the --junitfile report, as gotestsum does
+  cat > "$SANDBOX/bin/gotestsum" <<EOF
+#!/usr/bin/env bash
+echo "gotestsum \$*" >> "$STUB_LOG"
+out=""; prev=""
+for a in "\$@"; do [ "\$prev" = --junitfile ] && out="\$a"; prev="\$a"; done
+cases=""; for i in \$(seq 1 $2); do cases="\$cases<testcase classname=\"golden-go-gin\" name=\"TestIntegration\$i\"></testcase>"; done
+printf '<testsuites><testsuite name="golden-go-gin" tests="%s">%s</testsuite></testsuites>\n' "$2" "\$cases" > "\$out"
+exit $1
+EOF
+  chmod +x "$SANDBOX/bin/gotestsum"
+}
+
+go_path() { # go_path <fw>: a Go golden path with a backends-tagged integration test
+  mkdir -p "$SANDBOX/golden-paths/go/$1"; : > "$SANDBOX/golden-paths/go/$1/go.mod"
+  printf '//go:build backends\n\npackage main\n' > "$SANDBOX/golden-paths/go/$1/integration_test.go"
+}
+
+@test "go: each path runs its backends-tagged tests and the shared module's through gotestsum, with a JUnit report (B264)" {
+  go_path gin; stub go 0 ok; gotestsum_stub 0 3
+  run bash "$RUNNER" go
+  [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+  grep -qE '^go mod download' "$STUB_LOG"
+  grep -qE '^gotestsum .*-- -tags backends -run Integration -count=1 \. weyland\.lab/golden/shared$' "$STUB_LOG"
+  [ -f "$SANDBOX/junit/integration-go/go-gin.xml" ]
+}
+
+@test "go: a failing path is exit 1 and named (B264)" {
+  go_path gin; go_path echo; stub go 0 ok; gotestsum_stub 1 2
+  run bash "$RUNNER" go
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"FAILED: go/echo go/gin"* ]]
+}
+
+@test "go: a run whose report holds no test case verified nothing: a failure, never a pass (B264)" {
+  # `go test -run Integration` with nothing matching exits 0 ("no tests to run"): the report is the evidence.
+  go_path gin; stub go 0 ok; gotestsum_stub 0 0
+  run bash "$RUNNER" go
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"go/gin (no integration report)"* ]]
+}
+
+@test "go: no path with a backends-tagged test is exit 2: verifying nothing is not a pass (B264)" {
+  mkdir -p "$SANDBOX/golden-paths/go/gin"; printf 'package main\n' > "$SANDBOX/golden-paths/go/gin/main_test.go"
+  stub go 0 ok; gotestsum_stub 0 3
+  run bash "$RUNNER" go
+  [ "$status" -eq 2 ]
+  [[ "$output" == *"no integration tests found for go"* ]]   # the reason, not just the status (an unknown ecosystem is 2 too)
+}

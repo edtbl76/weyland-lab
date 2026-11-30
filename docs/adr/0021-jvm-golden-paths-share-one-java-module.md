@@ -2,9 +2,9 @@
 
 ## Status
 
-proposed
+accepted
 
-Date: 2026-11-29 (decided 2026-11-28, owner: "One shared Java module (Recommended)"; to be accepted when B263 closes)
+Date: 2026-11-29 (owner: "close B263, accept the ADR"; decided 2026-11-28: "One shared Java module (Recommended)")
 
 ## Context and Problem Statement
 

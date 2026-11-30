@@ -56,10 +56,10 @@ the reason; the path still meets the behaviour with plain code, it just has no f
 | scala/http4s | circe decoders | `HttpApp` error handling | `Middleware` | Resource / constructor | `Resource` lifecycle | — |
 | clojure/ring | malli / spec | middleware wrapper | ring middleware | component map | `-main` start/stop | DI (none native) |
 | clojure/compojure | malli / spec | middleware wrapper | ring middleware | component map | `-main` start/stop | DI (none native) |
-| go/nethttp | `encoding/json` + validator func | error writer | `http.Handler` wrapper | constructor injection | `Server.Shutdown` | validation lib (stdlib only) |
-| go/gin | binding tags (`validator/v10`) | `c.Error` + middleware | `gin.HandlerFunc` | handler struct | `Shutdown` | — |
-| go/echo | `Bind` + `Validator` | `HTTPErrorHandler` | `echo.MiddlewareFunc` | handler struct | `Shutdown` | — |
-| go/fiber | `BodyParser` + validator | `ErrorHandler` | `fiber.Handler` | handler struct | `ShutdownWithContext` | — |
+| go/nethttp | by hand (`shared.DecodeItem`; stdlib only) | error-returning handlers + one adapter | `func(http.Handler) http.Handler` | `newApp(appOptions)` closure | `shared.Serve` (`Server.Shutdown`) | validation lib (stdlib only), OpenAPI |
+| go/gin | binding tags (bundled `validator/v10`) | `c.Error` + one middleware | `gin.HandlerFunc` | `newApp(appOptions)` closure | `shared.Serve` (`Server.Shutdown`) | OpenAPI |
+| go/echo | `Bind` + `Validator` (`validator/v10`) | one middleware; `HTTPErrorHandler` last resort | `echo.MiddlewareFunc` | `newApp(appOptions)` closure | `shared.Serve` (`Server.Shutdown`) | OpenAPI |
+| go/fiber | `BodyParser` + `validator/v10` | one middleware; `ErrorHandler` last resort | `fiber.Handler` + `c.Next()` | `newApp(appOptions)` closure | `ShutdownWithTimeout`; tests via `app.Test` (fasthttp, not net/http) | OpenAPI |
 | rust/axum | serde + `validator` extractors | `IntoResponse` error type | tower layers | `State` | `with_graceful_shutdown` | — |
 | rust/actix | serde + `validator` | `ResponseError` | `wrap` middleware | `web::Data` | `Server` handle | — |
 | rust/rocket | `FromForm`/serde guards | catchers | fairings | managed `State` | `Liftoff` fairing | — |
@@ -122,7 +122,7 @@ JWKS would be a mock; a later "auth tier" item. **Never mock a backend and count
 | Python | 4 | psycopg 3 | redis-py | confluent-kafka | boto3 |
 | Node | 3 | pg | ioredis | kafkajs | @aws-sdk/client-s3 |
 | JVM (Java, Kotlin, Scala, Clojure) | 7 | pgjdbc (one shared Java module for all four languages: ADR-0021) | Lettuce | kafka-clients | AWS SDK v2 |
-| Go | 4 | pgx | go-redis | franz-go | minio-go |
+| Go | 4 | pgx (one shared Go module, synced as a nested module; clients compile only with `-tags backends`) | go-redis | franz-go | minio-go |
 | Rust | 3 | sqlx | redis-rs | rdkafka | aws-sdk-s3 |
 | .NET | 1 | Npgsql | StackExchange.Redis | Confluent.Kafka | AWSSDK.S3 |
 | Ruby | 2 | pg / ActiveRecord | redis | rdkafka | aws-sdk-s3 |
@@ -230,6 +230,28 @@ weight (Python first, the long tail last); the clients (10-11) come after the se
   route, so the router names the template on the request before handling; sbt and test2junit keep earlier runs'
   reports, so the runner clears each report directory first. Kotlin, Scala and Clojure have no coverage extractor in
   `coverage-ratchet.sh`, so these four have no coverage baseline (unchanged from before).
+- **B264 (nethttp, gin, echo, fiber), 2026-11-29:** all four on v2 (36/36/36/38 tests: the shared harness's 31
+  rows, the drain, the process-level run and its three startup refusals; Fiber adds its own serve and last-resort
+  handler), coverage 94.2/94.1/91.7/92.6 (baselines raised from 86.7/92.3/91.7/91.7), image smoke OK, integration 7/7
+  each against real backends (`integration-go`), scaffolds OK (tests, image and smoke). One shared Go module,
+  `golden-paths-shared/go/shared/` (`weyland.lab/golden/shared`), synced into each path as a nested module that the
+  path `replace`s, so the path's `go.sum` covers it; the contract tests are a shared harness (`contract.Run`) that
+  drives any framework through a `Do(*http.Request) *http.Response`, which is how Fiber (`app.Test`) shares it. The
+  clients (pgx 5.13, go-redis 9.23, franz-go 1.22, minio-go 7.4) compile only under the `backends` build tag, so the
+  image binary cannot carry them; validator/v10 serves Gin, Echo and Fiber; OTel SDK 1.47 with a small span middleware
+  per path (otelecho is deprecated and Echo-v4-only, otelfiber unreleased since 2025-05). All owner-approved 2026-11-29.
+  Idiom notes: the stdlib mux sets `r.Pattern` on the request it routes, a copy once a middleware calls
+  `WithContext`, so the innermost layer passes the template out; Echo v5 and Gin route before their middleware runs,
+  Fiber and net/http only after, so their spans are renamed once the route is known; `json.Encoder` ends a body with a
+  newline, so the smoke and the tests compare trimmed bodies. Gaps closed on the way: the lane would have discovered
+  each synced `shared/` (a nested `go.mod`) as its own project (excluded, bats-tested); the sync header was `#` on a
+  copied `go.mod`, which Go cannot parse (`//` now, bats-tested); and the `trunk-upload` gate in
+  `golden-integration.yml` named only the Python and Node steps, so a run narrowed to a JVM or Go integration step
+  uploaded no JUnit (all seven named now). **A real migration race, found by the tier:** `go test` runs the
+  path's package and the shared package at once, and two `CREATE TABLE IF NOT EXISTS` on a fresh database collide
+  (SQLSTATE 23505 on `pg_type`'s unique index), as two replicas starting together would. The Go store now migrates
+  under `pg_advisory_xact_lock`, proven by eight concurrent opens on a database of their own (Red 3/3 before, Green
+  5/5 after). The Python, Node and JVM adapters run the same unguarded statement.
 
 ## Risks
 

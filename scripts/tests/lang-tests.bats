@@ -216,6 +216,21 @@ teardown() {
   [ "$(echo "$output" | grep -c 'golden-paths-shared')" -eq 0 ]
 }
 
+@test "a Go golden path's synced shared/ module is never its own project (B264)" {
+  # golden-paths/go/<fw>/shared/ is the synced copy of the shared Go module: a nested go.mod with no go.sum of its own
+  # (the path's go.sum covers it) whose only test is the backends integration test. Discovered, it would run alone
+  # and fail; the path's own tests exercise it, and the integration-go CI step runs its integration test.
+  mkdir -p "$SANDBOX/fix/go" "$SANDBOX/scan/golden-paths/go/gin/shared"
+  : > "$SANDBOX/fix/go/go.mod"; : > "$SANDBOX/fix/go/main_test.go"
+  : > "$SANDBOX/scan/golden-paths/go/gin/go.mod"; : > "$SANDBOX/scan/golden-paths/go/gin/main_test.go"
+  : > "$SANDBOX/scan/golden-paths/go/gin/shared/go.mod"; : > "$SANDBOX/scan/golden-paths/go/gin/shared/backends_test.go"
+  run env WEYLAND_LANG_FIXTURE_DIR="$SANDBOX/fix" WEYLAND_LANG_SCAN_ROOT="$SANDBOX/scan" \
+      bash "$RUNNER" go --list-roots
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"golden-paths/go/gin"* ]]
+  [ "$(echo "$output" | grep -c 'gin/shared')" -eq 0 ]
+}
+
 @test "the coding-agent eval fixture tree is never discovered as a project (B104)" {
   # eval/coding-agents/tasks/<id>/ ships a deliberately-buggy Red test + a solution/. Discovering it
   # runs a test built to FAIL and reds the lane (test-python did, 2026-09-10). It must be excluded.

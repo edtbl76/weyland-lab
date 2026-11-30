@@ -28,7 +28,9 @@ case "$ecosystem" in
   # B263 batch 2: the same shared Java module in Kotlin (Gradle), Scala (sbt) and Clojure (Leiningen); each needs its
   # own build tool, so each is its own step (and image) in CI.
   kotlin|scala|clojure) dirs=("$root"/"$ecosystem"/*/) pattern='' ;;
-  *) echo "golden-integration: unknown ecosystem '$ecosystem' (known: python, node, jvm, kotlin, scala, clojure)" >&2; exit 2 ;;
+  # B264: the Go paths share one Go module (weyland.lab/golden/shared), synced into each as a nested module.
+  go)     dirs=("$root"/go/*/)     pattern='' ;;
+  *) echo "golden-integration: unknown ecosystem '$ecosystem' (known: python, node, jvm, kotlin, scala, clojure, go)" >&2; exit 2 ;;
 esac
 
 # has_tests <dir>: the path has integration tests for this ecosystem (JVM: any *IT.java under src/test, at any depth).
@@ -39,6 +41,8 @@ has_tests() {
     [ -n "$(find "$1/src/test" -name '*IT.scala' -print 2>/dev/null)" ]
   elif [ "$ecosystem" = clojure ]; then
     [ -n "$(find "$1/test" -name '*_it_test.clj' -print 2>/dev/null)" ]
+  elif [ "$ecosystem" = go ]; then
+    grep -lqx '//go:build backends' "$1"/*_test.go 2>/dev/null
   else
     compgen -G "$1/$pattern" >/dev/null
   fi
@@ -100,6 +104,23 @@ run_clojure() {
   rm -rf -- "${1:?}/test2junit"
   (cd "$1" && lein with-profile +integration test2junit) || rc=1
   collect_reports "$1" 'test2junit/xml/*.xml' "$2" || return 11
+  return "$rc"
+}
+
+# Go (B264): the backend clients compile only under the `backends` build tag, so the tagged tests are invisible to the
+# unit lane. Each path runs its own API-level tests and the shared module's adapter tests (by import path: the synced
+# copy is a nested module the path's go.sum covers); gotestsum writes the JUnit report. `-run Integration` matching
+# nothing exits 0 ("no tests to run"), so a report with no <testcase> is 11, never a pass.
+run_go() {
+  (cd "$1" && go mod download) || return 10
+  if ! command -v gotestsum >/dev/null 2>&1; then
+    echo "golden-integration: gotestsum is not on PATH, so there is no JUnit report" >&2
+    return 11
+  fi
+  local rc=0
+  (cd "$1" && gotestsum --format standard-verbose --junitfile "$2" -- -tags backends -run Integration -count=1 \
+      . weyland.lab/golden/shared) || rc=1
+  grep -q '<testcase' "$2" 2>/dev/null || return 11
   return "$rc"
 }
 

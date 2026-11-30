@@ -23,7 +23,7 @@ drift=0 copies=0
 # the JVM (B263: Java, Kotlin, Scala use //, Clojure ;;).
 comment_for() {
   case "$1" in
-    *.js|*.cjs|*.mjs|*.ts|*.java|*.kt|*.kts|*.scala) echo '//' ;;
+    *.js|*.cjs|*.mjs|*.ts|*.java|*.kt|*.kts|*.scala|*.go|go.mod|*/go.mod) echo '//' ;;
     *.clj|*.cljc) echo ';;' ;;
     *) echo '#' ;;
   esac

@@ -6,10 +6,10 @@ python:golden-paths/python/fastapi	100
 python:golden-paths/python/flask	100
 python:golden-paths/python/litestar	100
 python:golden-paths/python/django	100
-go:golden-paths/go/nethttp	86.7
-go:golden-paths/go/gin	92.3
+go:golden-paths/go/nethttp	94.2
+go:golden-paths/go/gin	94.1
 go:golden-paths/go/echo	91.7
-go:golden-paths/go/fiber	91.7
+go:golden-paths/go/fiber	92.6
 javascript:golden-paths/node/express	100
 javascript:golden-paths/node/fastify	100.00
 typescript:golden-paths/node/nestjs	79.95

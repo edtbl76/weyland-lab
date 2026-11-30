@@ -30,7 +30,7 @@ checks every ADR's sections and status, the numbering, and this index.
 | [0018](./0018-adopt-herdr-for-interactive-multi-agent-work.md) | Adopt Herdr for interactive multi-agent work, alongside Emdash | accepted | 2026-11-23 |
 | [0019](./0019-shared-context-layers-with-governed-writes.md) | Shared context for many humans and agents: layers in one store, with governed writes | accepted | 2026-11-24 |
 | [0020](./0020-golden-path-shared-code-one-source-synced-copies.md) | Golden-path shared code: one source, synced copies, a guard | accepted | 2026-11-27 |
-| [0021](./0021-jvm-golden-paths-share-one-java-module.md) | JVM golden paths share one Java module | proposed | 2026-11-29 |
+| [0021](./0021-jvm-golden-paths-share-one-java-module.md) | JVM golden paths share one Java module | accepted | 2026-11-29 |
 
 ## Status Legend
 

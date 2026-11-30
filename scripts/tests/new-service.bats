@@ -94,3 +94,15 @@ teardown() {
   ! grep -rq "edit the source, not this copy" "$DEST_ROOT/orders" --exclude-dir=node_modules
   head -1 "$DEST_ROOT/orders/src/shared/items-store.js" | grep -q '^// From the weyland golden path shared source golden-paths-shared/node/src/shared/items-store.js; this service owns it now\.$'
 }
+
+@test "a Go scaffold owns its // headed copy of the shared Go module, nested go.mod included (B264)" {
+  run bash "$NS" go/fiber orders-svc "$DEST_ROOT/orders"
+  [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+  [ ! -e "$DEST_ROOT/orders/.golden-shared" ]
+  [ -f "$DEST_ROOT/orders/shared/backends.go" ] && [ -f "$DEST_ROOT/orders/integration_test.go" ]
+  ! grep -rq "edit the source, not this copy" "$DEST_ROOT/orders"
+  head -1 "$DEST_ROOT/orders/shared/go.mod" | grep -q '^// From the weyland golden path shared source golden-paths-shared/go/shared/go.mod; this service owns it now\.$'
+  sed -n 2p "$DEST_ROOT/orders/shared/backends.go" | grep -qx '//go:build backends'   # the build constraint survives
+  grep -q '^module orders-svc$' "$DEST_ROOT/orders/go.mod"
+  grep -q 'const serviceName = "orders-svc"' "$DEST_ROOT/orders/main.go"
+}

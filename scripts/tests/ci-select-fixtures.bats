@@ -422,9 +422,18 @@ YML
   [[ "$output" == *"FIXTURE_LANES='clojure integration-clojure'"* ]] || { echo "$output"; return 1; }
 }
 
+@test "--plan: a change to one Go golden path (its synced shared/ copy included) selects integration-go (B264)" {
+  plan_wp_integration "$STUB_DIR/wp.yml"
+  printf '  - name: test-go\n    when: [{event: [manual, cron], evaluate: \x27RUN_FIXTURES != "0"\x27}]\n    commands: [bash scripts/run-lang-tests.sh go]\n  - name: integration-go\n    when: [{event: [manual, cron], evaluate: \x27RUN_FIXTURES != "0"\x27}]\n    commands: [bash scripts/ci/golden-integration.sh go]\n' >> "$STUB_DIR/wp.yml"
+  SELECT_CHANGED_FILES='golden-paths/go/fiber/shared/backends.go' SELECT_WOODPECKER_HEAD="$STUB_DIR/wp.yml" \
+    SELECT_LANG_ROOTS=$'javascript golden-paths/node/express\ngo golden-paths/go/fiber' CI_LANGS_FILE="$MANIFEST" run bash "$GUARD" --plan
+  [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+  [[ "$output" == *"FIXTURE_LANES='go integration-go'"* ]] || { echo "$output"; return 1; }
+}
+
 @test "--plan: an integration step for an ecosystem with no lane mapping stays the full matrix, never a silent skip" {
   plan_wp_integration "$STUB_DIR/wp.yml"
-  printf '  - name: integration-go\n    when: [{event: [manual, cron], evaluate: \x27RUN_FIXTURES != "0"\x27}]\n    commands: [bash scripts/ci/golden-integration.sh go]\n' >> "$STUB_DIR/wp.yml"
+  printf '  - name: integration-rust\n    when: [{event: [manual, cron], evaluate: \x27RUN_FIXTURES != "0"\x27}]\n    commands: [bash scripts/ci/golden-integration.sh rust]\n' >> "$STUB_DIR/wp.yml"
   SELECT_CHANGED_FILES='golden-paths/node/express/src/app.js' SELECT_WOODPECKER_HEAD="$STUB_DIR/wp.yml" \
     SELECT_LANG_ROOTS=$'javascript golden-paths/node/express' CI_LANGS_FILE="$MANIFEST" run bash "$GUARD" --plan
   [ "$status" -eq 0 ] || { echo "$output"; return 1; }

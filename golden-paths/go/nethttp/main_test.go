@@ -1,49 +1,84 @@
-// Golden-path self-test (Go/net/http) — the lane probe + contract proof, over httptest.
+// Golden-path self-test (Go/net/http): the minimal contract and deep contract v2 (C1-C8, C11), one test per row, from the
+// shared harness (weyland.lab/golden/shared/contract) driving this path's engine over httptest; plus the drain.
+// C10 (OpenAPI) is skipped for net/http: the standard library produces no document (docs/concepts/golden-path-capabilities.md).
 package main
 
 import (
-	"encoding/json"
+	"context"
+	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
+	"time"
+
+	"weyland.lab/golden/shared"
+	"weyland.lab/golden/shared/contract"
 )
 
-func get(t *testing.T, path string) (*httptest.ResponseRecorder, map[string]string) {
-	t.Helper()
-	rr := httptest.NewRecorder()
-	Router().ServeHTTP(rr, httptest.NewRequest(http.MethodGet, path, nil))
-	var body map[string]string
-	_ = json.Unmarshal(rr.Body.Bytes(), &body)
-	return rr, body
-}
-
-func TestHealthIsOK(t *testing.T) {
-	rr, body := get(t, "/health")
-	if rr.Code != http.StatusOK || body["status"] != "ok" {
-		t.Fatalf("health: code=%d body=%v", rr.Code, body)
+// testApp builds this path's app for the shared harness (the unit contract and the integration tier).
+func testApp(o contract.Options) contract.App {
+	ready := &atomic.Bool{}
+	if err := o.Store.Open(context.Background()); err != nil {
+		panic(err) // the integration tier: an unreachable backend is a failure, never a skipped open
+	}
+	ready.Store(true)
+	engine := newApp(appOptions{settings: o.Settings, store: o.Store, log: o.Log, tracing: o.Tracing, ready: ready, testRoutes: true})
+	return contract.App{
+		Do: func(r *http.Request) *http.Response {
+			rr := httptest.NewRecorder()
+			engine.ServeHTTP(rr, r)
+			return rr.Result()
+		},
+		SetReady: ready.Store,
+		Close:    func() { _ = o.Store.Close() },
 	}
 }
 
-func TestReadyIsReady(t *testing.T) {
-	rr, body := get(t, "/ready")
-	if rr.Code != http.StatusOK || body["status"] != "ready" {
-		t.Fatalf("ready: code=%d body=%v", rr.Code, body)
-	}
-}
+func TestContract(t *testing.T) { contract.Run(t, serviceName, testApp) }
 
-func TestHelloReturnsKnownPayload(t *testing.T) {
-	rr, body := get(t, "/hello")
-	if rr.Code != http.StatusOK || body["message"] != "hello, weyland" || body["service"] != serviceName {
-		t.Fatalf("hello: code=%d body=%v", rr.Code, body)
-	}
-}
+func TestRun(t *testing.T) { contract.RunMain(t, run) }
 
-func TestMetricsExposesPrometheus(t *testing.T) {
-	get(t, "/hello")
-	rr := httptest.NewRecorder()
-	Router().ServeHTTP(rr, httptest.NewRequest(http.MethodGet, "/metrics", nil))
-	if rr.Code != http.StatusOK || !strings.Contains(rr.Body.String(), "golden_hello_requests_total") {
-		t.Fatalf("metrics: code=%d", rr.Code)
+// C8: SIGTERM (the context ending) drains an in-flight request before the store closes.
+func TestShutdownDrainsAnInFlightRequestBeforeTheStoreCloses(t *testing.T) {
+	store := shared.NewInMemoryItemStore()
+	settings, _ := shared.SettingsFrom(shared.MapEnv(nil))
+	ready := &atomic.Bool{}
+	inHandler, release := make(chan struct{}), make(chan struct{})
+	engine := newApp(appOptions{settings: settings, store: store, log: func(string) {}, ready: ready, testRoutes: true,
+		slow: func() { close(inHandler); <-release }})
+	ln, _ := net.Listen("tcp", "127.0.0.1:0")
+	ctx, stop := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() { done <- shared.Serve(ctx, ln, engine, store, ready, 10*time.Second) }()
+	resp := make(chan *http.Response, 1)
+	go func() {
+		for !ready.Load() {
+			time.Sleep(10 * time.Millisecond)
+		}
+		r, err := http.Get("http://" + ln.Addr().String() + "/slow")
+		if err == nil {
+			resp <- r
+		}
+	}()
+	<-inHandler
+	stop() // SIGTERM
+	time.Sleep(100 * time.Millisecond)
+	if store.Closed() {
+		t.Fatal("the store closed while a request was in flight")
+	}
+	close(release)
+	r := <-resp
+	body, _ := io.ReadAll(r.Body)
+	if r.StatusCode != 200 || strings.TrimSpace(string(body)) != `{"done":true}` {
+		t.Fatalf("in-flight request: %d %s", r.StatusCode, body)
+	}
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	if !store.Closed() {
+		t.Fatal("the store did not close after the drain")
 	}
 }
