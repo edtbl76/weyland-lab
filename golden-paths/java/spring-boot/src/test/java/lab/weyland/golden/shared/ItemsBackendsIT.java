@@ -30,7 +30,8 @@ import org.junit.jupiter.api.Test;
  */
 class ItemsBackendsIT {
     static final String KAFKA = "GOLDEN_KAFKA_BOOTSTRAP";
-    static final List<String> REQUIRED = List.of("GOLDEN_DATABASE_URL", "GOLDEN_VALKEY_URL", KAFKA,
+    static final String DATABASE = "GOLDEN_DATABASE_URL";
+    static final List<String> REQUIRED = List.of(DATABASE, "GOLDEN_VALKEY_URL", KAFKA,
             "GOLDEN_S3_ENDPOINT", "GOLDEN_S3_ACCESS_KEY", "GOLDEN_S3_SECRET_KEY");
     static final Map<String, String> ENV = System.getenv();
 
@@ -44,7 +45,7 @@ class ItemsBackendsIT {
     }
 
     static PostgresItemStore postgres() {
-        return new PostgresItemStore(ENV.get("GOLDEN_DATABASE_URL"));
+        return new PostgresItemStore(ENV.get(DATABASE));
     }
 
     @Test
@@ -113,5 +114,47 @@ class ItemsBackendsIT {
     void theComposedStoreComesFromEnv() {
         assertInstanceOf(EventingItemStore.class, Backends.fromEnv(ENV));
         assertInstanceOf(InMemoryItemStore.class, Backends.fromEnv(Map.of()));
+    }
+
+    /**
+     * Replicas open the store at the same moment: CREATE TABLE IF NOT EXISTS alone races (the second creator fails on
+     * pg_type's unique index, SQLSTATE 23505), so the migration runs under an advisory lock. Proven on a database of
+     * its own, so the race starts from no table at all and no other test is disturbed (B264).
+     */
+    @Test
+    void concurrentOpensMigrateTheTableOnce()
+            throws java.sql.SQLException, InterruptedException, java.util.concurrent.ExecutionException {
+        String url = ENV.get(DATABASE);
+        try (var admin = PostgresItemStore.connect(url); var st = admin.createStatement()) {
+            // A constant name (an identifier cannot be a bind parameter): the JVM integration steps run one after
+            // another and each runs this test once; a leftover from a killed run is dropped first.
+            st.execute("DROP DATABASE IF EXISTS golden_race_jvm WITH (FORCE)");
+            st.execute("CREATE DATABASE golden_race_jvm");
+            try {
+                var uri = java.net.URI.create(url);
+                String raceUrl = url.substring(0, url.length() - uri.getRawPath().length()) + "/golden_race_jvm";
+                var start = new java.util.concurrent.CyclicBarrier(8);
+                try (var pool = java.util.concurrent.Executors.newFixedThreadPool(8)) {
+                    var opens = new java.util.ArrayList<java.util.concurrent.Future<?>>();
+                    for (int i = 0; i < 8; i++) {
+                        opens.add(pool.submit(() -> {
+                            var store = new PostgresItemStore(raceUrl);
+                            start.await();
+                            try {
+                                store.open();
+                            } finally {
+                                store.close();
+                            }
+                            return null;
+                        }));
+                    }
+                    for (var open : opens) {
+                        open.get(); // a failed open rethrows here, failing the test with its cause
+                    }
+                }
+            } finally {
+                st.execute("DROP DATABASE golden_race_jvm WITH (FORCE)");
+            }
+        }
     }
 }

@@ -1,6 +1,6 @@
 python:nodes/mother/lab/weyland-platform/services/weyland-guard	94
-java:nodes/mother/lab/weyland-platform/k8s/flink/health-job	33.0
-java:nodes/mother/lab/weyland-platform/k8s/flink/sql-runner	33.3
+java:nodes/mother/lab/weyland-platform/k8s/flink/health-job	75.6
+java:nodes/mother/lab/weyland-platform/k8s/flink/sql-runner	79.9
 python:nodes/mother/lab/weyland-platform/services/weyland-dagster	42
 python:golden-paths/python/fastapi	100
 python:golden-paths/python/flask	100
@@ -26,6 +26,6 @@ python:nodes/mother/lab/weyland-platform/services/weyland-dagster/scripts	63
 python:nodes/mother/lab/weyland-platform/services/weyland-operator	45
 python:nodes/mother/lab/weyland-platform/services/weyland-tool-server	81
 python:scripts	69
-java:golden-paths/java/spring-boot	39.4
-java:golden-paths/java/quarkus	42.3
-java:golden-paths/java/micronaut	38.5
+java:golden-paths/java/spring-boot	40.5
+java:golden-paths/java/quarkus	43.3
+java:golden-paths/java/micronaut	39.6

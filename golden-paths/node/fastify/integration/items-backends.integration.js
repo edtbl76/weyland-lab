@@ -102,3 +102,31 @@ test('the composed store comes from env', () => {
   assert.equal(backends.buildStoreFromEnv(ENV).constructor.name, 'EventingItemStore');
   assert.equal(backends.buildStoreFromEnv({}).constructor.name, 'InMemoryItemStore');
 });
+
+test('concurrent opens migrate the table once', async () => {
+  // Replicas open the store at the same moment: CREATE TABLE IF NOT EXISTS alone races (the second creator fails on
+  // pg_type's unique index, SQLSTATE 23505), so the migration runs under an advisory lock. Proven on a database of
+  // its own, so the race starts from no table at all and no other test is disturbed (B264).
+  const { Client } = require('pg');
+  const db = `golden_race_${randomUUID().replaceAll('-', '').slice(0, 8)}`;
+  const admin = new Client({ connectionString: ENV.GOLDEN_DATABASE_URL });
+  await admin.connect();
+  await admin.query(`CREATE DATABASE ${db}`);
+  try {
+    const url = new URL(ENV.GOLDEN_DATABASE_URL);
+    url.pathname = `/${db}`;
+    const results = await Promise.allSettled(Array.from({ length: 8 }, async () => {
+      const store = new backends.PostgresItemStore(url.toString());
+      try {
+        await store.open();
+      } finally {
+        await store.close();
+      }
+    }));
+    const failed = results.filter((r) => r.status === 'rejected');
+    assert.equal(failed.length, 0, `a concurrent open failed: ${failed[0]?.reason}`);
+  } finally {
+    await admin.query(`DROP DATABASE ${db} WITH (FORCE)`);
+    await admin.end();
+  }
+});

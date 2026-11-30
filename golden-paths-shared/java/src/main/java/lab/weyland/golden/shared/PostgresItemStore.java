@@ -37,9 +37,7 @@ public final class PostgresItemStore implements ItemStore {
     public synchronized void open() {
         try {
             conn = connect(url);
-            try (var st = conn.createStatement()) {
-                st.execute(TABLE);
-            }
+            migrate(conn);
         } catch (SQLException e) {
             throw new IllegalStateException("postgres: cannot open " + redact(url) + ": " + e.getMessage(), e);
         }
@@ -104,6 +102,28 @@ public final class PostgresItemStore implements ItemStore {
     private static Item row(ResultSet rs) throws SQLException {
         Array tags = rs.getArray("tags");
         return new Item(rs.getLong("id"), rs.getString("name"), Arrays.asList((String[]) tags.getArray()));
+    }
+
+    /** The advisory-lock key the items migration holds; the same constant in every ecosystem's store ("golden"). */
+    static final long MIGRATION_LOCK = 0x676F6C64656EL;
+
+    /**
+     * Replicas open at the same moment, and CREATE TABLE IF NOT EXISTS alone races (the second creator fails with
+     * 23505 or 42P07): migrate in a transaction under an advisory lock, released at commit (B264).
+     */
+    static void migrate(Connection conn) throws SQLException {
+        conn.setAutoCommit(false);
+        try (var lock = conn.prepareStatement("SELECT pg_advisory_xact_lock(?)"); var st = conn.createStatement()) {
+            lock.setLong(1, MIGRATION_LOCK);
+            lock.execute();
+            st.execute(TABLE);
+            conn.commit();
+        } catch (SQLException e) {
+            conn.rollback();
+            throw e;
+        } finally {
+            conn.setAutoCommit(true);
+        }
     }
 
     /**

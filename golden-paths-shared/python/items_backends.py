@@ -24,6 +24,9 @@ import threading
 
 from items_store import InMemoryItemStore
 
+# The advisory-lock key the items migration holds; the same constant in every ecosystem's store ("golden").
+MIGRATION_LOCK = 0x676F6C64656E
+
 _TABLE = """CREATE TABLE IF NOT EXISTS items (
     id   BIGSERIAL PRIMARY KEY,
     name TEXT NOT NULL CHECK (char_length(name) BETWEEN 1 AND 64),
@@ -44,7 +47,10 @@ class PostgresItemStore:
     def open(self) -> None:
         import psycopg
         self._conn = psycopg.connect(self._dsn, autocommit=True)
-        with self._lock:
+        # Replicas open at the same moment, and CREATE TABLE IF NOT EXISTS alone races (the second creator fails with
+        # 23505 or 42P07): migrate in a transaction under an advisory lock, released at commit (B264).
+        with self._lock, self._conn.transaction():
+            self._conn.execute("SELECT pg_advisory_xact_lock(%s)", (MIGRATION_LOCK,))
             self._conn.execute(_TABLE)
 
     def close(self) -> None:

@@ -251,7 +251,11 @@ weight (Python first, the long tail last); the clients (10-11) come after the se
   path's package and the shared package at once, and two `CREATE TABLE IF NOT EXISTS` on a fresh database collide
   (SQLSTATE 23505 on `pg_type`'s unique index), as two replicas starting together would. The Go store now migrates
   under `pg_advisory_xact_lock`, proven by eight concurrent opens on a database of their own (Red 3/3 before, Green
-  5/5 after). The Python, Node and JVM adapters run the same unguarded statement.
+  5/5 after). The Python, Node and JVM adapters ran the same unguarded statement and failed the same test
+  (Python 3/3 with `DuplicateTable`, Node and Java 2/3 with 23505); all four now migrate under one advisory-lock key
+  (`0x676F6C64656E`, so stores in different languages on one database also queue), each Green 5/5 (owner: "yes, fix
+  the race in the other three too"). Java adds a unit test of `migrate`'s commit/rollback decisions (the JaCoCo
+  baselines rose to 40.5/43.3/39.6); Kotlin skips it in its marker (the java lane finds `*Test.java` by `pom.xml`).
   **CI #757 errored before any step ran:** widening the `trunk-upload` gate left an unclosed parenthesis in its
   `evaluate:` expression, which YAML lint and `woodpecker-cli lint` both pass (the server parses expressions only at
   pipeline creation). `scripts/check-woodpecker-expressions.py` (repo-guards, so `local-gates` runs it) now checks

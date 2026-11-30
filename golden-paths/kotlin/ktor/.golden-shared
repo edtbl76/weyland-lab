@@ -1,1 +1,4 @@
 # Ktor runs JUnit 5: it keeps the shared backend test (src/test/java/...ItemsBackendsIT.java).
+# It skips the shared JUnit unit test: the java lane finds *Test.java files by their owning pom.xml, and a Gradle path
+# has none (LANE BROKEN). The Maven paths run it against the same shared class.
+src/test/java/lab/weyland/golden/shared/PostgresMigrateTest.java

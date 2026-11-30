@@ -81,3 +81,39 @@ def test_minio_stores_and_returns_an_attachment():
 def test_the_composed_store_comes_from_env():
     assert type(items_backends.build_store_from_env(ENV)).__name__ == "EventingItemStore"
     assert type(items_backends.build_store_from_env({})).__name__ == "InMemoryItemStore"
+
+
+def test_concurrent_opens_migrate_the_table_once():
+    # Replicas open the store at the same moment: CREATE TABLE IF NOT EXISTS alone races (the second creator fails on
+    # pg_type's unique index, SQLSTATE 23505), so the migration runs under an advisory lock. Proven on a database of
+    # its own, so the race starts from no table at all and no other test is disturbed (B264).
+    import threading
+
+    import psycopg
+    from psycopg.conninfo import make_conninfo
+
+    db = "golden_race_" + uuid.uuid4().hex[:8]
+    with psycopg.connect(ENV["GOLDEN_DATABASE_URL"], autocommit=True) as admin:
+        admin.execute(f"CREATE DATABASE {db}")
+        try:
+            dsn = make_conninfo(ENV["GOLDEN_DATABASE_URL"], dbname=db)
+            start, errors = threading.Barrier(8), []
+
+            def open_one():
+                store = items_backends.PostgresItemStore(dsn)
+                start.wait()
+                try:
+                    store.open()
+                except Exception as exc:  # noqa: BLE001 — every failure is the finding
+                    errors.append(exc)
+                finally:
+                    store.close()
+
+            threads = [threading.Thread(target=open_one) for _ in range(8)]
+            for t in threads:
+                t.start()
+            for t in threads:
+                t.join()
+            assert not errors, f"a concurrent open failed: {errors[0]}"
+        finally:
+            admin.execute(f"DROP DATABASE {db} WITH (FORCE)")

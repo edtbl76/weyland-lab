@@ -21,6 +21,9 @@
 
 const { InMemoryItemStore } = require('./items-store');
 
+// The advisory-lock key the items migration holds; the same constant in every ecosystem's store ("golden").
+const MIGRATION_LOCK = 0x676F6C64656E;
+
 const TABLE = `CREATE TABLE IF NOT EXISTS items (
     id   BIGSERIAL PRIMARY KEY,
     name TEXT NOT NULL CHECK (char_length(name) BETWEEN 1 AND 64),
@@ -41,7 +44,17 @@ class PostgresItemStore {
     const { Client } = require('pg');
     this.client = new Client({ connectionString: this.url });
     await this.client.connect();
-    await this.client.query(TABLE);
+    // Replicas open at the same moment, and CREATE TABLE IF NOT EXISTS alone races (the second creator fails with
+    // 23505 or 42P07): migrate in a transaction under an advisory lock, released at commit (B264).
+    await this.client.query('BEGIN');
+    try {
+      await this.client.query('SELECT pg_advisory_xact_lock($1)', [MIGRATION_LOCK]);
+      await this.client.query(TABLE);
+      await this.client.query('COMMIT');
+    } catch (err) {
+      await this.client.query('ROLLBACK').catch(() => {});
+      throw err;
+    }
   }
 
   async close() {
