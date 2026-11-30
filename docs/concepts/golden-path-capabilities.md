@@ -252,6 +252,10 @@ weight (Python first, the long tail last); the clients (10-11) come after the se
   (SQLSTATE 23505 on `pg_type`'s unique index), as two replicas starting together would. The Go store now migrates
   under `pg_advisory_xact_lock`, proven by eight concurrent opens on a database of their own (Red 3/3 before, Green
   5/5 after). The Python, Node and JVM adapters run the same unguarded statement.
+  **CI #757 errored before any step ran:** widening the `trunk-upload` gate left an unclosed parenthesis in its
+  `evaluate:` expression, which YAML lint and `woodpecker-cli lint` both pass (the server parses expressions only at
+  pipeline creation). `scripts/check-woodpecker-expressions.py` (repo-guards, so `local-gates` runs it) now checks
+  every expression's parentheses and string literals, and fails on the #757 file.
 
 ## Risks
 

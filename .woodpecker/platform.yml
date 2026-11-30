@@ -75,6 +75,9 @@ steps:
       # Every OpenTofu dir under nodes/ must pass `tofu fmt -check` — 7 files had drifted unnoticed (2026-09-24),
       # burying real diffs in re-alignment noise. Parse errors are exit 2, not a formatting finding.
       - bash scripts/check-tofu-fmt.sh
+      # B264: every `evaluate:` expression is structurally sound (CI #757: an unclosed parenthesis passed YAML lint
+      # and `woodpecker-cli lint`, then the server errored the whole pipeline before any step ran)
+      - python3 scripts/check-woodpecker-expressions.py
       # Every exact pin in a service's requirements.in must match its requirements.txt. dependabot compiles FROM
       # the .in, so a stale pin there regenerated a cryptography/mlflow downgrade on every re-cut (#63, 2026-09-25).
       - bash scripts/check-requirements-sync.sh
