@@ -20,10 +20,10 @@ shared="$root/golden-paths-shared"
 drift=0 copies=0
 
 # The header is a comment in the copy's own language: `#` is not a comment in JavaScript/TypeScript (B262) or on
-# the JVM (B263: Java, Kotlin, Scala use //, Clojure ;;).
+# the JVM (B263: Java, Kotlin, Scala use //, Clojure ;;), nor in Go (B264) or Rust (B265). TOML keeps #.
 comment_for() {
   case "$1" in
-    *.js|*.cjs|*.mjs|*.ts|*.java|*.kt|*.kts|*.scala|*.go|go.mod|*/go.mod) echo '//' ;;
+    *.js|*.cjs|*.mjs|*.ts|*.java|*.kt|*.kts|*.scala|*.go|go.mod|*/go.mod|*.rs) echo '//' ;;
     *.clj|*.cljc) echo ';;' ;;
     *) echo '#' ;;
   esac

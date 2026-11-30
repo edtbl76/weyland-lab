@@ -155,3 +155,14 @@ teardown() { rm -rf "$ROOT"; }
   [ "$status" -eq 0 ] || { echo "$output"; return 1; }
   head -1 "$ROOT/golden-paths/go/gin/shared/go.mod" | grep -q '^// GENERATED from golden-paths-shared/go/shared/go.mod'
 }
+
+@test "a Rust copy is stamped with //, and its Cargo.toml keeps # (B265)" {
+  mkdir -p "$ROOT/golden-paths-shared/rust/shared/src" "$ROOT/golden-paths/rust/axum"
+  printf 'pub fn x() {}\n' > "$ROOT/golden-paths-shared/rust/shared/src/lib.rs"
+  printf '[package]\nname = "golden-shared"\n' > "$ROOT/golden-paths-shared/rust/shared/Cargo.toml"
+  : > "$ROOT/golden-paths/rust/axum/.golden-shared"
+  run bash "$SYNC"
+  [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+  head -1 "$ROOT/golden-paths/rust/axum/shared/src/lib.rs" | grep -q '^// GENERATED from golden-paths-shared/rust/shared/src/lib.rs'
+  head -1 "$ROOT/golden-paths/rust/axum/shared/Cargo.toml" | grep -q '^# GENERATED from golden-paths-shared/rust/shared/Cargo.toml'
+}

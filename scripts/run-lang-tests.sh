@@ -259,6 +259,10 @@ is_excluded() {
     # as its own project it would fail; the path's tests exercise it, and the integration-go CI step runs that test.
     */golden-paths/go/*/shared/*)
       return 0 ;;
+    # The same for a Rust path's synced copy (B265): golden-paths/rust/<fw>/shared/ is a path-dependency crate; the
+    # path's own run covers it (cargo test -p golden-shared) and the integration-rust CI step runs its backend tests.
+    */golden-paths/rust/*/shared/*)
+      return 0 ;;
     # The coding-agent eval harness (B104) ships task FIXTURES under eval/coding-agents/tasks/<id>/ —
     # deliberately-buggy code + a "Red" test designed to FAIL + a solution/. Those test_*.py / *_test.*
     # files are fixtures, NOT real projects; discovering them runs a test built to fail and reds the lane

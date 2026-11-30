@@ -231,6 +231,21 @@ teardown() {
   [ "$(echo "$output" | grep -c 'gin/shared')" -eq 0 ]
 }
 
+@test "a Rust golden path's synced shared/ crate is never its own project (B265)" {
+  # golden-paths/rust/<fw>/shared/ is the synced copy of the shared crate, a path dependency of the golden path: its
+  # tests run from the path (cargo test -p golden-shared) and in the integration-rust CI step, never as a lone project.
+  mkdir -p "$SANDBOX/fix/rust/src" "$SANDBOX/scan/golden-paths/rust/axum/src" "$SANDBOX/scan/golden-paths/rust/axum/shared/src"
+  : > "$SANDBOX/fix/rust/Cargo.toml"; printf '#[test]\nfn t() {}\n' > "$SANDBOX/fix/rust/src/main.rs"
+  : > "$SANDBOX/scan/golden-paths/rust/axum/Cargo.toml"; printf '#[test]\nfn t() {}\n' > "$SANDBOX/scan/golden-paths/rust/axum/src/main.rs"
+  : > "$SANDBOX/scan/golden-paths/rust/axum/shared/Cargo.toml"
+  printf '#[test]\nfn t() {}\n' > "$SANDBOX/scan/golden-paths/rust/axum/shared/src/lib.rs"
+  run env WEYLAND_LANG_FIXTURE_DIR="$SANDBOX/fix" WEYLAND_LANG_SCAN_ROOT="$SANDBOX/scan" \
+      bash "$RUNNER" rust --list-roots
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"golden-paths/rust/axum"* ]]
+  [ "$(echo "$output" | grep -c 'axum/shared')" -eq 0 ]
+}
+
 @test "the coding-agent eval fixture tree is never discovered as a project (B104)" {
   # eval/coding-agents/tasks/<id>/ ships a deliberately-buggy Red test + a solution/. Discovering it
   # runs a test built to FAIL and reds the lane (test-python did, 2026-09-10). It must be excluded.
