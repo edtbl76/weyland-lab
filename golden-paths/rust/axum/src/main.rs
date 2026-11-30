@@ -25,7 +25,10 @@ use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
 use axum::routing::get;
 use axum::{Json, Router};
-use golden_shared::{self as shared, ApiError, Env, ItemStore, Log, Metrics, SdkTracerProvider, Settings, Stop, StoreError};
+use golden_shared::{
+    self as shared, ApiError, Env, ItemStore, Log, Metrics, SdkTracerProvider, Settings, Stop,
+    StoreError,
+};
 use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -71,13 +74,18 @@ impl From<ApiError> for Failure {
 
 impl From<StoreError> for Failure {
     fn from(e: StoreError) -> Self {
-        Failure { api: shared::internal(), detail: Some(e.0) } // the detail goes to the log, never to the client
+        Failure {
+            api: shared::internal(),
+            detail: Some(e.0),
+        } // the detail goes to the log, never to the client
     }
 }
 
 impl IntoResponse for Failure {
     fn into_response(self) -> Response {
-        let mut res = StatusCode::from_u16(self.api.status).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR).into_response();
+        let mut res = StatusCode::from_u16(self.api.status)
+            .unwrap_or(StatusCode::INTERNAL_SERVER_ERROR)
+            .into_response();
         res.extensions_mut().insert(self);
         res
     }
@@ -93,10 +101,21 @@ fn envelope(api: &ApiError, rid: &str) -> Response {
 /// C3 + C4 + C5 + C11: the request id, the span, the envelope for any failure or panic, the access line and metrics.
 async fn contract_layer(State(st): State<AppState>, req: Request, next: Next) -> Response {
     let start = Instant::now();
-    let rid = shared::request_id(req.headers().get(shared::REQUEST_ID_HEADER).and_then(|v| v.to_str().ok()));
-    let route = req.extensions().get::<MatchedPath>().map(|m| shared::template(m.as_str())).unwrap_or_default();
+    let rid = shared::request_id(
+        req.headers()
+            .get(shared::REQUEST_ID_HEADER)
+            .and_then(|v| v.to_str().ok()),
+    );
+    let route = req
+        .extensions()
+        .get::<MatchedPath>()
+        .map(|m| shared::template(m.as_str()))
+        .unwrap_or_default();
     let (method, path) = (req.method().to_string(), req.uri().path().to_string());
-    let span = st.tracing.as_ref().map(|p| shared::start_server_span(p, &method, &route));
+    let span = st
+        .tracing
+        .as_ref()
+        .map(|p| shared::start_server_span(p, &method, &route));
     let mut res = match shared::catch_unwind(next.run(req)).await {
         Ok(res) => res,
         Err(msg) => {
@@ -115,7 +134,13 @@ async fn contract_layer(State(st): State<AppState>, req: Request, next: Next) ->
     }
     let status = res.status().as_u16();
     st.metrics.observe(&route, status, start.elapsed());
-    (st.log)(shared::access_line(&method, &path, status, &rid, start.elapsed()));
+    (st.log)(shared::access_line(
+        &method,
+        &path,
+        status,
+        &rid,
+        start.elapsed(),
+    ));
     drop(span); // ends the span
     res
 }
@@ -141,9 +166,18 @@ async fn metrics(State(st): State<AppState>) -> Response {
     ([(header::CONTENT_TYPE, content_type)], text).into_response()
 }
 
-async fn list_items(State(st): State<AppState>, Query(q): Query<HashMap<String, String>>) -> Answer {
+async fn list_items(
+    State(st): State<AppState>,
+    Query(q): Query<HashMap<String, String>>,
+) -> Answer {
     let limit = shared::int_param("limit", q.get("limit").map(String::as_str), 20, 1, 100)?;
-    let offset = shared::int_param("offset", q.get("offset").map(String::as_str), 0, 0, i64::from(i32::MAX))?;
+    let offset = shared::int_param(
+        "offset",
+        q.get("offset").map(String::as_str),
+        0,
+        0,
+        i64::from(i32::MAX),
+    )?;
     let items = st.store.list(limit, offset).await?;
     Ok(Json(shared::page(&items, limit, offset)).into_response())
 }
@@ -156,7 +190,10 @@ async fn get_item(State(st): State<AppState>, Path(raw): Path<String>) -> Answer
     }
 }
 
-async fn create_item(State(st): State<AppState>, body: Result<Json<Value>, JsonRejection>) -> Answer {
+async fn create_item(
+    State(st): State<AppState>,
+    body: Result<Json<Value>, JsonRejection>,
+) -> Answer {
     let Json(body) = body.map_err(|_| Failure::from(shared::malformed_json()))?;
     let item = shared::item_in(&body)?;
     let made = st.store.create(&item.name, &item.tags).await?;
@@ -164,7 +201,12 @@ async fn create_item(State(st): State<AppState>, body: Result<Json<Value>, JsonR
 }
 
 async fn no_route(req: Request) -> Failure {
-    shared::not_found(format!("no route for {} {}", req.method(), req.uri().path())).into()
+    shared::not_found(format!(
+        "no route for {} {}",
+        req.method(),
+        req.uri().path()
+    ))
+    .into()
 }
 
 async fn wrong_method() -> Failure {
@@ -196,7 +238,10 @@ fn app(st: AppState, test_routes: bool) -> Router {
         .route("/items", get(list_items).post(create_item))
         .route("/items/{id}", get(get_item));
     if test_routes {
-        r = r.route("/boom", get(boom)).route("/panic", get(deliberate_panic)).route("/slow", get(slow));
+        r = r
+            .route("/boom", get(boom))
+            .route("/panic", get(deliberate_panic))
+            .route("/slow", get(slow));
     }
     r.fallback(no_route)
         .method_not_allowed_fallback(wrong_method)
@@ -206,7 +251,14 @@ fn app(st: AppState, test_routes: bool) -> Router {
 
 /// C8: serve until `stop`; the store opens while the server listens (/ready is 503 until then), and closes after
 /// the drain. 0 on a clean stop, 1 if the store could not open or the server failed.
-async fn serve(listener: TcpListener, app: Router, store: Arc<dyn ItemStore>, ready: Arc<AtomicBool>, stop: Stop, err: Log) -> i32 {
+async fn serve(
+    listener: TcpListener,
+    app: Router,
+    store: Arc<dyn ItemStore>,
+    ready: Arc<AtomicBool>,
+    stop: Stop,
+    err: Log,
+) -> i32 {
     let (fail_tx, fail_rx) = tokio::sync::oneshot::channel::<()>();
     let draining = ready.clone();
     let shutdown = async move {
@@ -222,7 +274,9 @@ async fn serve(listener: TcpListener, app: Router, store: Arc<dyn ItemStore>, re
         }
         draining.store(false, Ordering::SeqCst); // stop being ready, then drain
     };
-    let server = std::future::IntoFuture::into_future(axum::serve(listener, app).with_graceful_shutdown(shutdown));
+    let server = std::future::IntoFuture::into_future(
+        axum::serve(listener, app).with_graceful_shutdown(shutdown),
+    );
     let opening = async {
         match store.open().await {
             Ok(()) => {
@@ -270,12 +324,17 @@ async fn run(env: Env, out: Log, err: Log, stop: Stop) -> i32 {
         Ok(t) => t,
         Err(e) => return fail(e),
     };
-    let port = env("PORT").filter(|p| !p.is_empty()).unwrap_or_else(|| "8080".into());
+    let port = env("PORT")
+        .filter(|p| !p.is_empty())
+        .unwrap_or_else(|| "8080".into());
     let listener = match TcpListener::bind(format!("0.0.0.0:{port}")).await {
         Ok(l) => l,
         Err(e) => return fail(format!("cannot listen on port {port}: {e}")),
     };
-    let addr = listener.local_addr().map(|a| a.to_string()).unwrap_or_default();
+    let addr = listener
+        .local_addr()
+        .map(|a| a.to_string())
+        .unwrap_or_default();
     out(json!({"event": "started", "service": SERVICE_NAME, "addr": addr}).to_string());
     let ready = Arc::new(AtomicBool::new(false));
     let st = AppState {
@@ -295,7 +354,8 @@ async fn run(env: Env, out: Log, err: Log, stop: Stop) -> i32 {
 }
 
 async fn shutdown_signal() {
-    let mut term = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate()).expect("a SIGTERM handler");
+    let mut term = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())
+        .expect("a SIGTERM handler");
     tokio::select! {
         _ = term.recv() => {}
         _ = tokio::signal::ctrl_c() => {}
@@ -330,18 +390,31 @@ mod tests {
         fn call(&self, req: TestRequest) -> LocalFut<'_, TestResponse> {
             let router = self.router.clone();
             Box::pin(async move {
-                let mut b = axum::http::Request::builder().method(req.method).uri(&req.path);
+                let mut b = axum::http::Request::builder()
+                    .method(req.method)
+                    .uri(&req.path);
                 if req.body.is_some() {
                     b = b.header(header::CONTENT_TYPE, "application/json");
                 }
                 if let Some(rid) = &req.request_id {
                     b = b.header(shared::REQUEST_ID_HEADER, rid);
                 }
-                let res = router.oneshot(b.body(Body::from(req.body.unwrap_or_default())).unwrap()).await.unwrap();
+                let res = router
+                    .oneshot(b.body(Body::from(req.body.unwrap_or_default())).unwrap())
+                    .await
+                    .unwrap();
                 let status = res.status().as_u16();
-                let request_id = res.headers().get(shared::REQUEST_ID_HEADER).and_then(|v| v.to_str().ok()).map(str::to_string);
+                let request_id = res
+                    .headers()
+                    .get(shared::REQUEST_ID_HEADER)
+                    .and_then(|v| v.to_str().ok())
+                    .map(str::to_string);
                 let bytes = res.into_body().collect().await.unwrap().to_bytes();
-                TestResponse { status, body: String::from_utf8_lossy(&bytes).to_string(), request_id }
+                TestResponse {
+                    status,
+                    body: String::from_utf8_lossy(&bytes).to_string(),
+                    request_id,
+                }
             })
         }
 
@@ -358,7 +431,10 @@ mod tests {
 
     fn test_app(o: Options) -> LocalFut<'static, Box<dyn TestApp>> {
         Box::pin(async move {
-            o.store.open().await.expect("the integration tier: an unreachable backend is a failure");
+            o.store
+                .open()
+                .await
+                .expect("the integration tier: an unreachable backend is a failure");
             let ready = Arc::new(AtomicBool::new(true));
             let st = AppState {
                 settings: o.settings,
@@ -369,7 +445,11 @@ mod tests {
                 tracing: o.tracing,
                 slow: None,
             };
-            Box::new(AxumApp { router: app(st, true), ready, store: o.store }) as Box<dyn TestApp>
+            Box::new(AxumApp {
+                router: app(st, true),
+                ready,
+                store: o.store,
+            }) as Box<dyn TestApp>
         })
     }
 
@@ -377,8 +457,15 @@ mod tests {
         Box::pin(run(env, out, err, stop))
     }
 
-    golden_shared::contract_tests!(#[tokio::test] test_app, SERVICE_NAME);
-    golden_shared::run_tests!(#[tokio::test] run_boxed);
+    golden_shared::contract_tests!(
+        #[tokio::test]
+        test_app,
+        SERVICE_NAME
+    );
+    golden_shared::run_tests!(
+        #[tokio::test]
+        run_boxed
+    );
 
     /// C8: SIGTERM (stop) drains an in-flight request before the store closes.
     #[tokio::test]
@@ -401,28 +488,57 @@ mod tests {
         let stop: Stop = Box::pin(async move {
             let _ = stop_rx.await;
         });
-        let server = tokio::spawn(serve(listener, app(st, true), store.clone(), ready.clone(), stop, Arc::new(|_| {})));
+        let server = tokio::spawn(serve(
+            listener,
+            app(st, true),
+            store.clone(),
+            ready.clone(),
+            stop,
+            Arc::new(|_| {}),
+        ));
         let client = std::thread::spawn(move || {
             let mut s = std::net::TcpStream::connect(addr).unwrap();
-            s.set_read_timeout(Some(std::time::Duration::from_secs(30))).unwrap();
-            write!(s, "GET /slow HTTP/1.1\r\nhost: x\r\nconnection: close\r\n\r\n").unwrap();
+            s.set_read_timeout(Some(std::time::Duration::from_secs(30)))
+                .unwrap();
+            write!(
+                s,
+                "GET /slow HTTP/1.1\r\nhost: x\r\nconnection: close\r\n\r\n"
+            )
+            .unwrap();
             let mut text = String::new();
             s.read_to_string(&mut text).unwrap();
             text
         });
         let deadline = std::time::Duration::from_secs(30); // a broken server fails this test, never hangs it
-        tokio::time::timeout(deadline, gate.entered.notified()).await.expect("the slow request never reached its handler");
+        tokio::time::timeout(deadline, gate.entered.notified())
+            .await
+            .expect("the slow request never reached its handler");
         stop_tx.send(()).unwrap(); // SIGTERM
         tokio::time::sleep(std::time::Duration::from_millis(100)).await;
-        assert!(!store.is_closed(), "the store closed while a request was in flight");
+        assert!(
+            !store.is_closed(),
+            "the store closed while a request was in flight"
+        );
         assert!(!ready.load(Ordering::SeqCst), "draining is not ready");
         gate.release.notify_one();
-        let text = tokio::time::timeout(deadline, tokio::task::spawn_blocking(move || client.join().unwrap()))
-            .await
-            .expect("the in-flight request never finished")
-            .unwrap();
-        assert!(text.starts_with("HTTP/1.1 200") && text.ends_with(r#"{"done":true}"#), "{text}");
-        assert_eq!(tokio::time::timeout(deadline, server).await.expect("serve never returned").unwrap(), 0);
+        let text = tokio::time::timeout(
+            deadline,
+            tokio::task::spawn_blocking(move || client.join().unwrap()),
+        )
+        .await
+        .expect("the in-flight request never finished")
+        .unwrap();
+        assert!(
+            text.starts_with("HTTP/1.1 200") && text.ends_with(r#"{"done":true}"#),
+            "{text}"
+        );
+        assert_eq!(
+            tokio::time::timeout(deadline, server)
+                .await
+                .expect("serve never returned")
+                .unwrap(),
+            0
+        );
         assert!(store.is_closed(), "the store closes after the drain");
     }
 

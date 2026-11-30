@@ -73,13 +73,23 @@ impl ItemStore for InMemoryItemStore {
     fn create<'a>(&'a self, name: &'a str, tags: &'a [String]) -> BoxFut<'a, StoreResult<Item>> {
         let mut guard = self.items.lock().unwrap_or_else(|p| p.into_inner());
         guard.1 += 1;
-        let item = Item { id: guard.1, name: name.to_string(), tags: tags.to_vec() };
+        let item = Item {
+            id: guard.1,
+            name: name.to_string(),
+            tags: tags.to_vec(),
+        };
         guard.0.insert(item.id, item.clone());
         Box::pin(async move { Ok(item) })
     }
 
     fn get(&self, id: i64) -> BoxFut<'_, StoreResult<Option<Item>>> {
-        let found = self.items.lock().unwrap_or_else(|p| p.into_inner()).0.get(&id).cloned();
+        let found = self
+            .items
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .0
+            .get(&id)
+            .cloned();
         Box::pin(async move { Ok(found) })
     }
 

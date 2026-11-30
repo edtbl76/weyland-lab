@@ -23,8 +23,15 @@ pub fn tracing_from(env: &Env, service: &str) -> Result<Option<SdkTracerProvider
         .with_endpoint(format!("{}/v1/traces", endpoint.trim_end_matches('/')))
         .build()
         .map_err(|e| format!("OTLP exporter: {e}"))?;
-    let resource = Resource::builder().with_service_name(service.to_string()).build();
-    Ok(Some(SdkTracerProvider::builder().with_batch_exporter(exporter).with_resource(resource).build()))
+    let resource = Resource::builder()
+        .with_service_name(service.to_string())
+        .build();
+    Ok(Some(
+        SdkTracerProvider::builder()
+            .with_batch_exporter(exporter)
+            .with_resource(resource)
+            .build(),
+    ))
 }
 
 /// The request's server span ("METHOD /route/template"); "unmatched" until routing names it.
@@ -58,6 +65,10 @@ mod tests {
     #[test]
     fn no_endpoint_is_no_tracing() {
         assert!(tracing_from(&map_env(&[]), "svc").unwrap().is_none());
-        assert!(tracing_from(&map_env(&[("OTEL_EXPORTER_OTLP_ENDPOINT", " ")]), "svc").unwrap().is_none());
+        assert!(
+            tracing_from(&map_env(&[("OTEL_EXPORTER_OTLP_ENDPOINT", " ")]), "svc")
+                .unwrap()
+                .is_none()
+        );
     }
 }

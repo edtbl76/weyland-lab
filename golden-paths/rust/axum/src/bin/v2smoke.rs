@@ -24,21 +24,30 @@ impl Answer {
     }
 
     fn error_code(&self) -> String {
-        self.json()["error"]["code"].as_str().unwrap_or_default().to_string()
+        self.json()["error"]["code"]
+            .as_str()
+            .unwrap_or_default()
+            .to_string()
     }
 }
 
 fn port() -> String {
-    std::env::var("PORT").ok().filter(|p| !p.is_empty()).unwrap_or_else(|| "8080".into())
+    std::env::var("PORT")
+        .ok()
+        .filter(|p| !p.is_empty())
+        .unwrap_or_else(|| "8080".into())
 }
 
 /// One HTTP/1.1 request (connection: close), so no client crate is needed.
 fn call(method: &str, path: &str, body: Option<&str>, rid: Option<&str>) -> Result<Answer, String> {
     let addr = format!("127.0.0.1:{}", port());
     let mut s = TcpStream::connect(&addr).map_err(|e| e.to_string())?;
-    s.set_read_timeout(Some(Duration::from_secs(5))).map_err(|e| e.to_string())?;
+    s.set_read_timeout(Some(Duration::from_secs(5)))
+        .map_err(|e| e.to_string())?;
     let body = body.unwrap_or("");
-    let rid = rid.map(|r| format!("x-request-id: {r}\r\n")).unwrap_or_default();
+    let rid = rid
+        .map(|r| format!("x-request-id: {r}\r\n"))
+        .unwrap_or_default();
     write!(s, "{method} {path} HTTP/1.1\r\nhost: {addr}\r\nconnection: close\r\ncontent-type: application/json\r\n\
                {rid}content-length: {}\r\n\r\n{body}", body.len())
     .map_err(|e| e.to_string())?;
@@ -46,20 +55,38 @@ fn call(method: &str, path: &str, body: Option<&str>, rid: Option<&str>) -> Resu
     s.read_to_end(&mut buf).map_err(|e| e.to_string())?;
     let text = String::from_utf8_lossy(&buf).to_string();
     let (head, rest) = text.split_once("\r\n\r\n").ok_or("no HTTP response")?;
-    let status = head.get(9..12).and_then(|c| c.parse().ok()).ok_or("no status")?;
+    let status = head
+        .get(9..12)
+        .and_then(|c| c.parse().ok())
+        .ok_or("no status")?;
     let rid = head.lines().find_map(|l| {
         let (k, v) = l.split_once(':')?;
-        k.eq_ignore_ascii_case("x-request-id").then(|| v.trim().to_string())
+        k.eq_ignore_ascii_case("x-request-id")
+            .then(|| v.trim().to_string())
     });
-    let chunked = head.to_ascii_lowercase().contains("transfer-encoding: chunked");
-    Ok(Answer { status, raw: if chunked { dechunk(rest) } else { rest.to_string() }.trim().to_string(), rid })
+    let chunked = head
+        .to_ascii_lowercase()
+        .contains("transfer-encoding: chunked");
+    Ok(Answer {
+        status,
+        raw: if chunked {
+            dechunk(rest)
+        } else {
+            rest.to_string()
+        }
+        .trim()
+        .to_string(),
+        rid,
+    })
 }
 
 /// A chunked body's data (some frameworks stream JSON that way).
 fn dechunk(mut rest: &str) -> String {
     let mut out = String::new();
     while let Some((size, tail)) = rest.split_once("\r\n") {
-        let Ok(n) = usize::from_str_radix(size.trim(), 16) else { break };
+        let Ok(n) = usize::from_str_radix(size.trim(), 16) else {
+            break;
+        };
         if n == 0 || tail.len() < n {
             break;
         }
@@ -74,7 +101,12 @@ fn sequence() -> Result<(), String> {
     if hello.status != 200 || hello.json()["message"] != "hello, weyland" {
         return Err(format!("/hello returned {} {}", hello.status, hello.raw));
     }
-    let made = call("POST", "/items", Some(r#"{"name":"smoke","tags":["v2"]}"#), None)?;
+    let made = call(
+        "POST",
+        "/items",
+        Some(r#"{"name":"smoke","tags":["v2"]}"#),
+        None,
+    )?;
     let id = made.json()["id"].as_i64().unwrap_or(0);
     if made.status != 201 || made.json()["name"] != "smoke" || id < 1 {
         return Err(format!("create returned {} {}", made.status, made.raw));
@@ -84,21 +116,32 @@ fn sequence() -> Result<(), String> {
         return Err(format!("get returned {} {}", got.status, got.raw));
     }
     let page = call("GET", "/items?limit=100", None, None)?;
-    let listed = page.json()["items"].as_array().is_some_and(|a| a.contains(&made.json()));
+    let listed = page.json()["items"]
+        .as_array()
+        .is_some_and(|a| a.contains(&made.json()));
     if page.status != 200 || !listed {
         return Err(format!("list returned {} {}", page.status, page.raw));
     }
     let missing = call("GET", "/items/999999999", None, None)?;
     if missing.status != 404 || missing.error_code() != "not_found" {
-        return Err(format!("unknown item returned {} {}", missing.status, missing.raw));
+        return Err(format!(
+            "unknown item returned {} {}",
+            missing.status, missing.raw
+        ));
     }
     let invalid = call("POST", "/items", Some(r#"{"name":""}"#), None)?;
     if invalid.status != 422 || invalid.error_code() != "validation_failed" {
-        return Err(format!("invalid body returned {} {}", invalid.status, invalid.raw));
+        return Err(format!(
+            "invalid body returned {} {}",
+            invalid.status, invalid.raw
+        ));
     }
     let echoed = call("GET", "/health", None, Some("smoke-rid"))?;
     if echoed.rid.as_deref() != Some("smoke-rid") {
-        return Err(format!("X-Request-ID was not echoed (got {:?})", echoed.rid));
+        return Err(format!(
+            "X-Request-ID was not echoed (got {:?})",
+            echoed.rid
+        ));
     }
     Ok(())
 }

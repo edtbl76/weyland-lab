@@ -5,7 +5,9 @@
 //! SOURCE: golden-paths-shared/rust/. Each path holds a synced copy (scripts/sync-golden-shared.sh).
 
 use crate::store::Item;
-use prometheus::{Counter, CounterVec, Encoder, HistogramOpts, HistogramVec, Opts, Registry, TextEncoder};
+use prometheus::{
+    Counter, CounterVec, Encoder, HistogramOpts, HistogramVec, Opts, Registry, TextEncoder,
+};
 use serde::Serialize;
 use serde_json::{json, Value};
 use std::time::Duration;
@@ -19,7 +21,10 @@ pub struct FieldError {
 }
 
 pub fn field(name: &str, message: &str) -> FieldError {
-    FieldError { field: name.to_string(), message: message.to_string() }
+    FieldError {
+        field: name.to_string(),
+        message: message.to_string(),
+    }
 }
 
 /// An error the envelope carries as-is.
@@ -41,27 +46,52 @@ impl std::error::Error for ApiError {}
 
 /// C2's 422, naming the fields.
 pub fn invalid(fields: Vec<FieldError>) -> ApiError {
-    ApiError { status: 422, code: "validation_failed", message: "the request is invalid".into(), fields }
+    ApiError {
+        status: 422,
+        code: "validation_failed",
+        message: "the request is invalid".into(),
+        fields,
+    }
 }
 
 /// The 404 for an unknown id or route.
 pub fn not_found(message: impl Into<String>) -> ApiError {
-    ApiError { status: 404, code: "not_found", message: message.into(), fields: vec![] }
+    ApiError {
+        status: 404,
+        code: "not_found",
+        message: message.into(),
+        fields: vec![],
+    }
 }
 
 /// /ready's 503 before the store is open.
 pub fn not_ready() -> ApiError {
-    ApiError { status: 503, code: "not_ready", message: "the service is starting".into(), fields: vec![] }
+    ApiError {
+        status: 503,
+        code: "not_ready",
+        message: "the service is starting".into(),
+        fields: vec![],
+    }
 }
 
 /// A method the route does not take.
 pub fn method_not_allowed() -> ApiError {
-    ApiError { status: 405, code: "method_not_allowed", message: "method not allowed".into(), fields: vec![] }
+    ApiError {
+        status: 405,
+        code: "method_not_allowed",
+        message: "method not allowed".into(),
+        fields: vec![],
+    }
 }
 
 /// The 500 for an unhandled error: the detail goes to the log, never to the client.
 pub fn internal() -> ApiError {
-    ApiError { status: 500, code: "internal", message: "internal error".into(), fields: vec![] }
+    ApiError {
+        status: 500,
+        code: "internal",
+        message: "internal error".into(),
+        fields: vec![],
+    }
 }
 
 /// C3's one error shape: {"error": {code, message, request_id[, fields]}}.
@@ -117,21 +147,36 @@ pub struct Metrics {
 impl Default for Metrics {
     fn default() -> Self {
         let registry = Registry::new();
-        let hello = Counter::new("golden_hello_requests_total", "Calls to the demo /hello endpoint").unwrap();
+        let hello = Counter::new(
+            "golden_hello_requests_total",
+            "Calls to the demo /hello endpoint",
+        )
+        .unwrap();
         let requests = CounterVec::new(
-            Opts::new("http_requests_total", "HTTP requests by route template and status"),
+            Opts::new(
+                "http_requests_total",
+                "HTTP requests by route template and status",
+            ),
             &["route", "status"],
         )
         .unwrap();
         let latency = HistogramVec::new(
-            HistogramOpts::new("http_request_duration_seconds", "HTTP request latency by route template"),
+            HistogramOpts::new(
+                "http_request_duration_seconds",
+                "HTTP request latency by route template",
+            ),
             &["route"],
         )
         .unwrap();
         registry.register(Box::new(hello.clone())).unwrap();
         registry.register(Box::new(requests.clone())).unwrap();
         registry.register(Box::new(latency.clone())).unwrap();
-        Metrics { registry, hello, requests, latency }
+        Metrics {
+            registry,
+            hello,
+            requests,
+            latency,
+        }
     }
 }
 
@@ -139,15 +184,24 @@ impl Metrics {
     /// One request under its route template ("unmatched" when no route matched).
     pub fn observe(&self, route: &str, status: u16, d: Duration) {
         let route = if route.is_empty() { "unmatched" } else { route };
-        self.requests.with_label_values(&[route, &status.to_string()]).inc();
-        self.latency.with_label_values(&[route]).observe(d.as_secs_f64());
+        self.requests
+            .with_label_values(&[route, &status.to_string()])
+            .inc();
+        self.latency
+            .with_label_values(&[route])
+            .observe(d.as_secs_f64());
     }
 
     /// The Prometheus text exposition and its content type.
     pub fn render(&self) -> (&'static str, String) {
         let mut buf = Vec::new();
-        TextEncoder::new().encode(&self.registry.gather(), &mut buf).unwrap();
-        ("text/plain; version=0.0.4", String::from_utf8(buf).unwrap_or_default())
+        TextEncoder::new()
+            .encode(&self.registry.gather(), &mut buf)
+            .unwrap();
+        (
+            "text/plain; version=0.0.4",
+            String::from_utf8(buf).unwrap_or_default(),
+        )
     }
 }
 
@@ -169,11 +223,22 @@ pub fn template(route: &str) -> String {
 }
 
 /// C2's rule for a query parameter: the default when absent, else an int in [lo, hi] or a 422 naming it.
-pub fn int_param(name: &str, raw: Option<&str>, default: i64, lo: i64, hi: i64) -> Result<i64, ApiError> {
+pub fn int_param(
+    name: &str,
+    raw: Option<&str>,
+    default: i64,
+    lo: i64,
+    hi: i64,
+) -> Result<i64, ApiError> {
     let Some(raw) = raw else { return Ok(default) };
-    let v: i64 = raw.parse().map_err(|_| invalid(vec![field(name, "must be an integer")]))?;
+    let v: i64 = raw
+        .parse()
+        .map_err(|_| invalid(vec![field(name, "must be an integer")]))?;
     if v < lo || v > hi {
-        return Err(invalid(vec![field(name, &format!("must be between {lo} and {hi}"))]));
+        return Err(invalid(vec![field(
+            name,
+            &format!("must be between {lo} and {hi}"),
+        )]));
     }
     Ok(v)
 }
@@ -207,9 +272,10 @@ pub fn item_in(body: &Value) -> Result<ItemIn, ApiError> {
     };
     let tags = match obj.get("tags") {
         None | Some(Value::Null) => vec![],
-        Some(Value::Array(a)) if a.iter().all(Value::is_string) => {
-            a.iter().map(|v| v.as_str().unwrap_or_default().to_string()).collect()
-        }
+        Some(Value::Array(a)) if a.iter().all(Value::is_string) => a
+            .iter()
+            .map(|v| v.as_str().unwrap_or_default().to_string())
+            .collect(),
         Some(_) => return Err(invalid(vec![field("tags", "must be a list of strings")])),
     };
     let item = ItemIn { name, tags };
@@ -222,7 +288,15 @@ pub fn validation(e: &ValidationErrors) -> ApiError {
     let mut fields: Vec<FieldError> = e
         .field_errors()
         .iter()
-        .map(|(name, errs)| field(name, &format!("fails {}", errs.first().map(|x| x.code.as_ref()).unwrap_or("rule"))))
+        .map(|(name, errs)| {
+            field(
+                name,
+                &format!(
+                    "fails {}",
+                    errs.first().map(|x| x.code.as_ref()).unwrap_or("rule")
+                ),
+            )
+        })
         .collect();
     fields.sort_by(|a, b| a.field.cmp(&b.field));
     invalid(fields)
@@ -264,16 +338,33 @@ mod tests {
         assert_eq!(name_of(json!({"tags": []})), "name");
         assert_eq!(name_of(json!({"name": 1})), "name");
         assert_eq!(name_of(json!({"name": "x", "tags": [1]})), "tags");
-        assert_eq!(name_of(json!({"name": "x", "tags": ["1", "2", "3", "4", "5", "6"]})), "tags");
+        assert_eq!(
+            name_of(json!({"name": "x", "tags": ["1", "2", "3", "4", "5", "6"]})),
+            "tags"
+        );
         assert_eq!(name_of(json!([1])), "body");
-        assert_eq!(item_in(&json!({"name": "ok", "tags": null})).unwrap().tags, Vec::<String>::new());
+        assert_eq!(
+            item_in(&json!({"name": "ok", "tags": null})).unwrap().tags,
+            Vec::<String>::new()
+        );
     }
 
     #[test]
     fn query_and_id_rules() {
         assert_eq!(int_param("limit", None, 20, 1, 100), Ok(20));
-        assert_eq!(int_param("limit", Some("x"), 20, 1, 100).unwrap_err().fields[0].field, "limit");
-        assert_eq!(int_param("limit", Some("101"), 20, 1, 100).unwrap_err().status, 422);
+        assert_eq!(
+            int_param("limit", Some("x"), 20, 1, 100)
+                .unwrap_err()
+                .fields[0]
+                .field,
+            "limit"
+        );
+        assert_eq!(
+            int_param("limit", Some("101"), 20, 1, 100)
+                .unwrap_err()
+                .status,
+            422
+        );
         assert_eq!(item_id("0").unwrap_err().fields[0].field, "id");
         assert_eq!(item_id("7"), Ok(7));
     }
@@ -281,12 +372,19 @@ mod tests {
     #[test]
     fn envelopes_and_lines() {
         let e = envelope(&not_found("gone"), "rid");
-        assert_eq!(e, json!({"error": {"code": "not_found", "message": "gone", "request_id": "rid"}}));
+        assert_eq!(
+            e,
+            json!({"error": {"code": "not_found", "message": "gone", "request_id": "rid"}})
+        );
         assert!(envelope(&malformed_json(), "r")["error"]["fields"].is_array());
         assert_eq!(method_not_allowed().status, 405);
         assert_eq!(not_ready().status, 503);
         assert_eq!(internal().to_string(), "500 internal: internal error");
-        assert!(access_line("GET", "/x", 200, "r", Duration::from_millis(2)).starts_with(r#"{"method":"GET","path":"/x","status":200,"request_id":"r","duration_ms":"#));
+        assert!(
+            access_line("GET", "/x", 200, "r", Duration::from_millis(2)).starts_with(
+                r#"{"method":"GET","path":"/x","status":200,"request_id":"r","duration_ms":"#
+            )
+        );
         assert!(error_line("r", "boom").contains("unhandled_error"));
         let m = Metrics::default();
         m.observe("", 404, Duration::from_millis(1));

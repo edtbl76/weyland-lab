@@ -43,7 +43,8 @@ mod tests {
         assert_eq!(catch_unwind(async { 7 }).await, Ok(7));
         let r: Result<(), String> = catch_unwind(async { panic!("deliberate") }).await;
         assert_eq!(r, Err("deliberate".to_string()));
-        let r: Result<(), String> = catch_unwind(async { panic!("{}", String::from("owned")) }).await;
+        let r: Result<(), String> =
+            catch_unwind(async { panic!("{}", String::from("owned")) }).await;
         assert_eq!(r, Err("owned".to_string()));
     }
 }
