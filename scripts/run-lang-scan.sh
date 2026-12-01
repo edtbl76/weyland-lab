@@ -68,6 +68,18 @@ run_tool() {
   # prints `npm error npx canceled due to missing packages and no YES option`. Matching only the old
   # strings failed OPEN on the new one — a missing eslint on a golden path read as `rc=1` findings
   # and the lane stayed green (B153). Match the stable phrase `npx canceled` too, and fail closed.
+  # Exit 127 is the shell's own "could not run this" (a missing command, or a missing vendor/bin/<tool> path, which
+  # prints `No such file or directory` and matches no message below), so it is a broken lane whatever was printed.
+  if [ "$rc" -eq 127 ]; then
+    printf 'LANE BROKEN: %s could not be run in %s (exit 127: %s)\n' "$id" "$root" "$(printf '%s' "$out" | head -1)" >&2
+    return 2
+  fi
+  # A scanner that crashed analysed nothing: a broken lane, never a count of findings (phpstan exits 1 for both).
+  case "$out" in
+    *"PHPStan process crashed"*|*"Fatal error: Allowed memory size"*)
+      printf 'LANE BROKEN: %s crashed in %s: %s\n' "$id" "$root" "$(printf '%s' "$out" | grep -m1 -E 'crashed|Fatal error')" >&2
+      return 2 ;;
+  esac
   case "$out" in
     # The shell's own forms only (`sh: 1: eslint: not found`, `bash: x: command not found`): a bare "not found" also
     # matched findings that QUOTE code saying it (rubocop on the Ruby golden paths' `not_found("item ... not found")`,
@@ -236,7 +248,8 @@ scan_php() {
   # output-based missing-detection ("not found"), not the PATH probe.
   (cd "$root" && composer install --no-interaction --no-progress -q) || {
     printf 'LANE BROKEN: composer install failed in %s\n' "$root" >&2; return 2; }
-  run_tool phpstan "$root" php vendor/bin/phpstan analyse --no-progress || rc=2
+  # An explicit memory limit: the FrankenPHP image's php.ini caps PHP at 128M, which phpstan outgrows (B266).
+  run_tool phpstan "$root" php vendor/bin/phpstan analyse --no-progress --memory-limit=1G || rc=2
   return $rc
 }
 

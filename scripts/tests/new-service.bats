@@ -118,3 +118,15 @@ teardown() {
   grep -q '^name = "orders-svc"$' "$DEST_ROOT/orders/Cargo.toml"
   grep -q 'const SERVICE_NAME: &str = "orders-svc";' "$DEST_ROOT/orders/src/main.rs"
 }
+
+@test "scaffolding leaves dependency directories behind: Composer's vendor/ like node_modules (B266)" {
+  # A golden path used locally has a vendor/ (git-ignored); a scaffold copied it, hundreds of files of dependencies.
+  local v="$REPO_ROOT/golden-paths/php/slim/vendor" made=0
+  [ -d "$v" ] || { mkdir -p "$v"; made=1; }
+  : > "$v/bats-marker"
+  run bash "$NS" php/slim orders-php "$DEST_ROOT/op"
+  rm -f "$v/bats-marker"; [ "$made" = 1 ] && rmdir "$v"
+  [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+  [ -f "$DEST_ROOT/op/src/App.php" ]
+  [ ! -e "$DEST_ROOT/op/vendor" ]
+}

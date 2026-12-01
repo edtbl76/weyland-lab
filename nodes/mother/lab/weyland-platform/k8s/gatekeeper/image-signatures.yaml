@@ -206,6 +206,9 @@ spec:
       - bats/bats                                 # shell-tests (bats)
       - cljkondo/clj-kondo                        # Clojure lint lane
       - curlimages/curl                           # HTTP probes in CI steps
+      - dunglas/frankenphp                        # PHP lanes + integration-php (B266, owner 2026-12-01): FrankenPHP's
+                                                  # official image (the PHP Foundation project php/frankenphp publishes
+                                                  # under its creator's namespace, so it is a one-account trust tier)
       - koalaman/shellcheck-alpine                # shellcheck
       - mcr.microsoft.com/dotnet/sdk              # .NET lane (Microsoft's official SDK image)
       - pipelinecomponents/yamllint               # YAML lint

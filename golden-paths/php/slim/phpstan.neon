@@ -1,5 +1,10 @@
 parameters:
-    level: 5
+    level: 6
     paths:
         - src
         - public
+        - tests
+    # The backends need the integration tier's packages and extensions (predis, aws-sdk-php, pdo_pgsql, rdkafka),
+    # which this lane never installs; the integration-php step proves them against real backends instead.
+    excludePaths:
+        - src/Backends

@@ -1,0 +1,19 @@
+# FrankenPHP worker mode (B266). ONE worker: the default store is in memory, and a second worker would hold a second,
+# different store. Plain HTTP on $PORT (default 8080); no admin API, no automatic HTTPS (the LAN canary runs behind
+# the cluster's own ingress). On SIGTERM Caddy stops accepting and gives in-flight requests up to grace_period.
+{
+	auto_https off
+	admin off
+	grace_period 20s
+	frankenphp {
+		worker {
+			file ./public/index.php
+			num 1
+		}
+	}
+}
+
+:{$PORT:8080} {
+	root * public
+	php_server
+}

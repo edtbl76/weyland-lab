@@ -12,17 +12,30 @@ require "tmpdir"
 require "net/http"
 
 module Golden
+  # The contract's paths and the harness's fixed values, named once (Sonar ruby:S1192).
+  module ContractPaths
+    HEALTH = "/health"
+    HELLO = "/hello"
+    READY = "/ready"
+    ITEMS = "/items"
+    FIRST_ITEM = "/items/1"
+    LOOPBACK = "127.0.0.1"
+    STORE_FAILURE = "store detail: connection reset"
+  end
+
   # A store whose every call fails (C3 + C7: a backend failure is the service's 500, never a crash).
   class BrokenStore
     def open = nil
     def close = nil
-    def create(*) = raise("store detail: connection reset")
-    def get(*) = raise("store detail: connection reset")
-    def list(*) = raise("store detail: connection reset")
+    def create(*) = raise(ContractPaths::STORE_FAILURE)
+    def get(*) = raise(ContractPaths::STORE_FAILURE)
+    def list(*) = raise(ContractPaths::STORE_FAILURE)
   end
 
   # The request helpers: a fresh runtime (store, settings, log capture) and one call through the Rack app.
   module ContractHelpers
+    include ContractPaths
+
     def fresh(store: InMemoryItemStore.new, greeting: nil)
       @lines = []
       settings = Golden.settings_from(greeting ? { "GOLDEN_GREETING" => greeting } : {})
@@ -52,31 +65,31 @@ module Golden
 
     def test_health_is_ok
       fresh
-      assert_equal([200, { "status" => "ok" }], call("GET", "/health").then { |s, b, _| [s, json(b)] })
+      assert_equal([200, { "status" => "ok" }], call("GET", HEALTH).then { |s, b, _| [s, json(b)] })
     end
 
     def test_hello_returns_the_known_payload
       fresh
-      assert_equal({ "message" => "hello, weyland", "service" => service_name }, json(call("GET", "/hello")[1]))
+      assert_equal({ "message" => "hello, weyland", "service" => service_name }, json(call("GET", HELLO)[1]))
     end
 
     def test_metrics_exposes_prometheus
       fresh
-      call("GET", "/hello")
+      call("GET", HELLO)
       assert_includes call("GET", "/metrics")[1], "golden_hello_requests_total 1.0"
     end
 
     def test_c1_create_get_and_list
       fresh
-      status, made, = call("POST", "/items", body: '{"name":"widget","tags":["a"]}')
+      status, made, = call("POST", ITEMS, body: '{"name":"widget","tags":["a"]}')
       assert_equal [201, { "id" => 1, "name" => "widget", "tags" => ["a"] }], [status, json(made)]
-      assert_equal json(made), json(call("GET", "/items/1")[1])
-      assert_equal({ "items" => [json(made)], "limit" => 20, "offset" => 0 }, json(call("GET", "/items")[1]))
+      assert_equal json(made), json(call("GET", FIRST_ITEM)[1])
+      assert_equal({ "items" => [json(made)], "limit" => 20, "offset" => 0 }, json(call("GET", ITEMS)[1]))
     end
 
     def test_c1_limit_and_offset_page_the_list
       fresh
-      %w[a b c].each { |n| call("POST", "/items", body: { name: n }.to_json) }
+      %w[a b c].each { |n| call("POST", ITEMS, body: { name: n }.to_json) }
       page = json(call("GET", "/items?limit=1&offset=1")[1])
       assert_equal({ "items" => [{ "id" => 2, "name" => "b", "tags" => [] }], "limit" => 1, "offset" => 1 }, page)
     end
@@ -86,7 +99,7 @@ module Golden
       [['{"name":""}', "name"], [{ name: "x" * 65 }.to_json, "name"], ['{"tags":[]}', "name"],
        ['{"name":"ok","tags":["1","2","3","4","5","6"]}', "tags"], ['{"name":"ok","tags":[1]}', "tags"],
        ['{"name":"ok","tags":"not-a-list"}', "tags"], ['{"name":1}', "name"]].each do |body, field|
-        status, text, = call("POST", "/items", body: body)
+        status, text, = call("POST", ITEMS, body: body)
         assert status == 422 && code(text) == "validation_failed" && names_field?(text, field),
                "#{body} -> #{status} #{text} (want 422 naming #{field})"
       end
@@ -103,7 +116,7 @@ module Golden
 
     def test_c2_malformed_json_is_a_422
       fresh
-      status, text, = call("POST", "/items", body: '{"name":')
+      status, text, = call("POST", ITEMS, body: '{"name":')
       assert status == 422 && code(text) == "validation_failed", "#{status} #{text}"
     end
 
@@ -123,7 +136,7 @@ module Golden
 
     def test_c3_a_method_the_route_does_not_take_is_an_envelope
       fresh
-      status, text, = call("DELETE", "/health", rid: "rid-method")
+      status, text, = call("DELETE", HEALTH, rid: "rid-method")
       assert [404, 405].include?(status) && text.include?('"request_id":"rid-method"'), "#{status} #{text}"
     end
 
@@ -133,13 +146,13 @@ module Golden
       assert status == 500 && code(text) == "internal" && !text.include?("secret detail") && text.include?("rid-boom"),
              "#{status} #{text}"
       assert_includes @lines.join("\n"), "secret detail"
-      assert_equal 200, call("GET", "/health")[0], "still serving"
+      assert_equal 200, call("GET", HEALTH)[0], "still serving"
     end
 
     def test_c3_a_store_failure_is_a_500_on_every_items_route
       fresh(store: BrokenStore.new)
-      [["POST", "/items", '{"name":"x"}'], ["GET", "/items/1", nil],
-       ["GET", "/items", nil]].each do |method, path, body|
+      [["POST", ITEMS, '{"name":"x"}'], ["GET", FIRST_ITEM, nil],
+       ["GET", ITEMS, nil]].each do |method, path, body|
         status, text, = call(method, path, body: body)
         assert status == 500 && code(text) == "internal" && !text.include?("store detail"),
                "#{method} #{path} -> #{status} #{text}"
@@ -149,8 +162,8 @@ module Golden
 
     def test_c4_the_request_id_is_echoed_or_generated
       fresh
-      assert_equal "abc-123", call("GET", "/health", rid: "abc-123")[2]
-      assert_match(/\A[0-9a-f]{32}\z/, call("GET", "/health")[2])
+      assert_equal "abc-123", call("GET", HEALTH, rid: "abc-123")[2]
+      assert_match(/\A[0-9a-f]{32}\z/, call("GET", HEALTH)[2])
     end
 
     def test_c4_one_json_access_log_line_per_request
@@ -175,7 +188,7 @@ module Golden
 
     def test_c6_the_greeting_shapes_hello
       fresh(greeting: "hi there")
-      assert_includes call("GET", "/hello")[1], "hi there"
+      assert_includes call("GET", HELLO)[1], "hi there"
     end
 
     def test_c6_an_empty_greeting_is_refused
@@ -187,15 +200,15 @@ module Golden
       store = InMemoryItemStore.new
       store.create("pre-seeded", ["di"])
       fresh(store: store)
-      assert_includes call("GET", "/items/1")[1], '"name":"pre-seeded"'
+      assert_includes call("GET", FIRST_ITEM)[1], '"name":"pre-seeded"'
     end
 
     def test_c8_ready_is_503_until_ready_and_closing_closes_the_store
       store = InMemoryItemStore.new
       fresh(store: store)
-      assert_equal 200, call("GET", "/ready")[0]
+      assert_equal 200, call("GET", READY)[0]
       Golden.runtime.ready = false
-      status, text, = call("GET", "/ready")
+      status, text, = call("GET", READY)
       assert status == 503 && code(text) == "not_ready", "#{status} #{text}"
       Golden.runtime.close!
       assert store.closed?
@@ -204,8 +217,10 @@ module Golden
 
   # The service for real, under Puma (config/puma.rb), on a free port.
   module ProcessTests
+    include ContractPaths
+
     def free_port
-      server = TCPServer.new("127.0.0.1", 0)
+      server = TCPServer.new(LOOPBACK, 0)
       server.addr[1]
     ensure
       server&.close
@@ -229,14 +244,14 @@ module Golden
     end
 
     def get(port, path)
-      Net::HTTP.start("127.0.0.1", port, open_timeout: 2, read_timeout: 30) { |h| h.get(path) }
+      Net::HTTP.start(LOOPBACK, port, open_timeout: 2, read_timeout: 30) { |h| h.get(path) }
     end
 
     def wait_ready(port, pid)
       120.times do
         raise "the server exited during startup" if Process.wait(pid, Process::WNOHANG)
         return true if begin
-          get(port, "/ready").code == "200"
+          get(port, READY).code == "200"
         rescue StandardError
           false
         end
@@ -297,7 +312,7 @@ module Golden
 
     def test_c11_a_request_exports_a_server_span_over_otlp_http
       received = Queue.new
-      listener = TCPServer.new("127.0.0.1", 0)
+      listener = TCPServer.new(LOOPBACK, 0)
       receiver = Thread.new do
         loop do
           client = listener.accept
@@ -314,7 +329,7 @@ module Golden
       endpoint = "http://127.0.0.1:#{listener.addr[1]}"
       with_server({ "OTEL_EXPORTER_OTLP_ENDPOINT" => endpoint }) do |port, pid, out|
         assert wait_ready(port, pid), File.read(out)
-        assert_equal "200", get(port, "/health").code
+        assert_equal "200", get(port, HEALTH).code
         Process.kill("TERM", pid) # shutting down flushes the span
         assert_equal 0, exit_status(pid, 30), File.read(out)
         body = Timeout.timeout(20) { received.pop }

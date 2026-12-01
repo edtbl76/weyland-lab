@@ -69,7 +69,7 @@ the reason; the path still meets the behaviour with plain code, it just has no f
 | dotnet/aspnet | DataAnnotations (`Validator`) on `ItemIn`, the body's shape by hand | one middleware: an `ApiError` or any exception → the envelope (not `ProblemDetails`: the contract has one shape) | `app.Use` middleware | built-in DI | `IHostedLifecycleService` + `HostOptions.ShutdownTimeout` | — |
 | ruby/rails | ActiveModel validations (`ItemForm`) | `rescue_from` + a catch-all route | Rack middleware (shared, first in the stack) | `Golden.runtime` (no native DI) | initializer + Puma hooks | DI (none native), OpenAPI |
 | ruby/sinatra | dry-validation contract | `error` blocks + `not_found` | Rack middleware (shared) | `Golden.runtime` (no native DI) | config.ru + Puma hooks | DI (none native), OpenAPI |
-| php/slim | respect/validation | error middleware | PSR-15 middleware | PHP-DI container | — | lifecycle hooks (per-request runtime) |
+| php/slim | respect/validation, per field | Slim error middleware, one handler (`ErrorRenderer`) | PSR-15 middleware | PHP-DI (Slim bridge) | FrankenPHP worker: open before serving, Caddy + FrankenPHP drain | OpenAPI |
 | elixir/phoenix | Ecto changesets | `FallbackController` | plugs | application supervision | supervision tree | — |
 | elixir/plug | Ecto changesets (schemaless) | `Plug.ErrorHandler` | plugs | supervision | supervision tree | — |
 | erlang/cowboy | hand validation | handler errors | cowboy middlewares | supervision | supervision tree | validation lib (none idiomatic) |
@@ -126,7 +126,7 @@ JWKS would be a mock; a later "auth tier" item. **Never mock a backend and count
 | Rust | 3 | sqlx (one shared crate, a workspace member of each path; clients only with `--features backends`) | redis-rs | rdkafka (librdkafka from C: g++ + make in the integration step only) | aws-sdk-s3 |
 | .NET | 1 | Npgsql (a `Backends` project the app never references) | StackExchange.Redis | Confluent.Kafka | AWSSDK.S3 |
 | Ruby | 2 | pg (one shared module; no ActiveRecord: owner, 2026-11-30) | redis | rdkafka (precompiled gem: no C build) | aws-sdk-s3 |
-| PHP | 1 | PDO pgsql | predis | skip (needs the rdkafka C extension in the image; revisit) | aws-sdk-php |
+| PHP | 1 | PDO pgsql (the extension, built in the integration step only) | predis (require-dev) | rdkafka (PECL 6.0.5, built in the integration step only: owner, 2026-12-01) | aws-sdk-php (require-dev) |
 | BEAM (Elixir, Erlang) | 3 | Postgrex / epgsql | Redix / eredis | brod | ExAws / erlcloud |
 | Long tail (Swift, Dart, Haskell, Julia, Perl, R, Lua, Ada, C, C++) | 10 | **Postgres only** where a maintained client exists (PostgresNIO, postgres.dart, postgresql-simple, LibPQ.jl, Mojo::Pg, RPostgres, pgmoon, GNATCOLL.SQL, libpq, libpqxx) | skip | skip | skip — the long tail proves its language can reach the core store; the rest is matrix cost without lab value |
 
@@ -307,6 +307,20 @@ weight (Python first, the long tail last); the clients (10-11) come after the se
   closed:** `run-lang-scan.sh` called a scanner "not installed" whenever its output contained "not found", and rubocop
   quotes the code it flags (`not_found("item ... not found")`): it now matches only the shell's own forms
   (`: not found`, `command not found`), bats-tested both ways.
+- **B266, PHP (slim), 2026-12-01:** on v2 under FrankenPHP worker mode (owner-approved: `php -S` starts every request
+  from nothing, so the in-memory store could not survive a POST), 25 tests (21 in-process, 4 under FrankenPHP for real:
+  start/stop, both refusals, the drain, an exported span), image smoke OK, integration 7/7 (`integration-php`), scaffold
+  OK, phpstan level 6 clean. One path, so no shared module. The clients are `require-dev` (in the committed lock, never
+  in the `--no-dev` image; the Dockerfile fails if one is there, proven to fire); Postgres and Kafka are the
+  `pdo_pgsql` and `rdkafka` extensions, built only in the integration step (this reverses the earlier "skip" for PHP
+  Kafka). Idiom notes: PHPUnit 10+ collects only the class named after its file, so a second test class in one file is
+  silently never run (found when 6 of 7 integration tests ran); Slim resolves the route on the request it passes inward,
+  so the outer middleware gets the route pattern through a holder the request carries; FrankenPHP waits for an in-flight
+  request beyond Caddy's `grace_period`, and a refused boot is retried about 6 times (about 4 s) before the process
+  exits 1; the FrankenPHP image's 128M `memory_limit` crashed phpstan. **Gaps closed:** `run-lang-scan.sh` now fails
+  a lane on exit 127 (a missing `vendor/bin` tool printed `No such file or directory`, which no pattern matched) and on
+  a crashed scanner (phpstan exits 1 for a crash and for findings alike); `new-service.sh` no longer copies `vendor/`;
+  SonarQube's coverage leaves `golden-paths-shared/**` out (owner, 2026-12-01), with a bats guard.
 
 ## Risks
 

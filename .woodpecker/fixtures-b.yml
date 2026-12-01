@@ -291,22 +291,26 @@ steps:
       - ln -sf /usr/bin/lua5.4 /usr/local/bin/lua
       - bash scripts/run-lang-scan.sh lua
 
+  # B266: the Slim path runs under FrankenPHP worker mode, and its process tests start the real server, so the lane runs
+  # in the FrankenPHP image (Debian; bash included). It has no Composer and no unzip: both are installed here.
   - name: test-php
     when: [{event: [manual, cron], evaluate: 'SMOKE_ONLY != "smoke" && RUN_FIXTURES != "0" && (FIXTURE_LANES == "" || (" " + FIXTURE_LANES + " ") contains " php ")'}]
-    image: composer:2.7
+    image: dunglas/frankenphp:1.13.5-php8.4.27
     environment:
       LANG_JUNIT_DIR: reports/junit
     commands:
-      - apk add --no-cache bash >/dev/null   # the composer image is alpine; the runner needs bash (arrays)
+      - install-php-extensions @composer-2.8.12
+      - sh scripts/ci/apt-install.sh --no-install-recommends unzip >/dev/null
       - bash scripts/run-lang-tests.sh php --self-check
       - bash scripts/run-lang-tests.sh php
       # (coverage ratchet for php is a fast-follow, like dotnet/kotlin/scala)
 
   - name: scan-php
     when: [{event: [manual, cron], evaluate: 'SMOKE_ONLY != "smoke" && RUN_FIXTURES != "0" && (FIXTURE_LANES == "" || (" " + FIXTURE_LANES + " ") contains " php ")'}]
-    image: composer:2.7
+    image: dunglas/frankenphp:1.13.5-php8.4.27
     commands:
-      - apk add --no-cache bash >/dev/null
+      - install-php-extensions @composer-2.8.12
+      - sh scripts/ci/apt-install.sh --no-install-recommends unzip >/dev/null
       - bash scripts/run-lang-scan.sh php
 
   # ── test results → Trunk Flaky Tests (B189; one upload per workflow since B200) ──────────────────────────

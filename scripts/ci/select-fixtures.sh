@@ -193,7 +193,8 @@ if len(gp_changes) != len(fixture_changes):
 # The integration tier (B262): golden-integration.sh <ecosystem> tests the golden paths these lanes discover.
 INTEGRATION_LANGS = {"python": {"python"}, "node": {"javascript", "typescript"}, "jvm": {"java"},   # B263: the JVM
                      "kotlin": {"kotlin"}, "scala": {"scala"}, "clojure": {"clojure"},
-                     "go": {"go"}, "rust": {"rust"}, "dotnet": {"dotnet"}, "ruby": {"ruby"}}  # B264-B266
+                     "go": {"go"}, "rust": {"rust"}, "dotnet": {"dotnet"}, "ruby": {"ruby"},
+                     "php": {"php"}}  # B264-B266
 
 def lane_table():
     """{lane key: {languages}} from the fixture-gated steps that run run-lang-(tests|scan).sh <lang> (key: the name

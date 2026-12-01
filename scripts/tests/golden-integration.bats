@@ -441,3 +441,63 @@ ruby_path() { # ruby_path <fw>: a Ruby golden path with an integration/ test
   [ "$status" -eq 2 ]
   [[ "$output" == *"no integration tests found for ruby"* ]]
 }
+
+php_path() { # php_path <fw> <phpunit-exit> <testcases>: a PHP golden path whose vendor/bin/phpunit writes a JUnit report
+  local d="$SANDBOX/golden-paths/php/$1"
+  mkdir -p "$d/integration" "$d/vendor/bin"; : > "$d/composer.json"; : > "$d/phpunit-integration.xml"
+  : > "$d/integration/ItemsBackendsTest.php"
+  cat > "$d/vendor/bin/phpunit" <<EOF
+#!/usr/bin/env bash
+echo "phpunit \$*" >> "$STUB_LOG"
+report=""; while [ \$# -gt 0 ]; do [ "\$1" = --log-junit ] && report="\$2"; shift; done
+cases=""; for i in \$(seq 1 $3); do cases="\$cases<testcase class=\"ItemsBackendsTest\" name=\"t\$i\"/>"; done
+printf '<testsuites><testsuite name="integration" tests="%s">%s</testsuite></testsuites>\n' "$3" "\$cases" > "\$report"
+exit $2
+EOF
+  chmod +x "$d/vendor/bin/phpunit"
+}
+
+php_ext_stub() { # php_ext_stub <exit>: `php -r` answers whether pdo_pgsql and rdkafka are loaded
+  stub php "$1" ""
+}
+
+@test "php: each path installs its locked clients and runs the integration suite with a JUnit report (B266)" {
+  php_path slim 0 7; php_ext_stub 0; stub composer 0 ok
+  run bash "$RUNNER" php
+  [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+  grep -qE '^composer install --no-interaction --no-progress' "$STUB_LOG"
+  grep -qE '^phpunit -c phpunit-integration.xml --log-junit .*/integration-php/php-slim\.xml$' "$STUB_LOG"
+  grep -q '<testcase' "$SANDBOX/junit/integration-php/php-slim.xml"
+}
+
+@test "php: a missing pdo_pgsql or rdkafka extension is named as the client install, before any test runs (B266)" {
+  php_path slim 0 7; php_ext_stub 1; stub composer 0 ok
+  run bash "$RUNNER" php
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"pdo_pgsql and rdkafka"* && "$output" == *"php/slim (client install)"* ]]
+  ! grep -q '^phpunit' "$STUB_LOG"
+}
+
+@test "php: a failed composer install is named as the client install (B266)" {
+  php_path slim 0 7; php_ext_stub 0; stub composer 1 "Your lock file does not contain a compatible set of packages"
+  run bash "$RUNNER" php
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"php/slim (client install)"* ]]
+  ! grep -q '^phpunit' "$STUB_LOG"
+}
+
+@test "php: a failing suite is named, and a report with no test case verified nothing (B266)" {
+  php_path slim 1 7; php_ext_stub 0; stub composer 0 ok
+  run bash "$RUNNER" php
+  [ "$status" -eq 1 ] && [[ "$output" == *"FAILED: php/slim"* ]]
+  php_path slim 0 0
+  run bash "$RUNNER" php
+  [ "$status" -eq 1 ] && [[ "$output" == *"php/slim (no integration report)"* ]]
+}
+
+@test "php: no path with integration tests is exit 2: verifying nothing is not a pass (B266)" {
+  mkdir -p "$SANDBOX/golden-paths/php/slim"; php_ext_stub 0; stub composer 0 ok
+  run bash "$RUNNER" php
+  [ "$status" -eq 2 ]
+  [[ "$output" == *"no integration tests found for php"* ]]
+}

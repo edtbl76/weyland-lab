@@ -37,7 +37,9 @@ case "$ecosystem" in
   dotnet) dirs=("$root"/dotnet/*/) pattern='' ;;
   # B266: Rails and Sinatra share one Ruby module; the clients sit in the Gemfile's optional `integration` group.
   ruby)   dirs=("$root"/ruby/*/)   pattern='integration/*_test.rb' ;;
-  *) echo "golden-integration: unknown ecosystem '$ecosystem' (known: python, node, jvm, kotlin, scala, clojure, go, rust, dotnet, ruby)" >&2; exit 2 ;;
+  # B266: Slim on FrankenPHP; the clients are require-dev (never in the image), Kafka and Postgres are PHP extensions.
+  php)    dirs=("$root"/php/*/)    pattern='integration/*Test.php' ;;
+  *) echo "golden-integration: unknown ecosystem '$ecosystem' (known: python, node, jvm, kotlin, scala, clojure, go, rust, dotnet, ruby, php)" >&2; exit 2 ;;
 esac
 
 # has_tests <dir>: the path has integration tests for this ecosystem (JVM: any *IT.java under src/test, at any depth).
@@ -194,6 +196,21 @@ run_ruby() {
   done
   rm -rf -- "$junit_dir"
   grep -qs '<testcase' "${2%.xml}"-*.xml || return 11
+  return "$rc"
+}
+
+# PHP (B266): predis and aws-sdk-php are require-dev, so `composer install` brings them from the committed lock; Postgres
+# and Kafka are the pdo_pgsql and rdkafka extensions, which the integration-php step builds into its image first. A
+# missing extension is the client install, named, before any test runs. PHPUnit writes the JUnit report.
+run_php() {
+  if ! php -r 'exit(extension_loaded("pdo_pgsql") && extension_loaded("rdkafka") ? 0 : 1);'; then
+    echo "golden-integration: the pdo_pgsql and rdkafka extensions are not both loaded (install-php-extensions)" >&2
+    return 10
+  fi
+  (cd "$1" && composer install --no-interaction --no-progress -q) || return 10
+  local rc=0
+  (cd "$1" && vendor/bin/phpunit -c phpunit-integration.xml --log-junit "$2") || rc=1
+  grep -qs '<testcase' "$2" || return 11
   return "$rc"
 }
 

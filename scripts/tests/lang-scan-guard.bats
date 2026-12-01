@@ -108,5 +108,25 @@ NPX_EOF
   run env WEYLAND_LANG_FIXTURE_DIR="$SANDBOX/fix" WEYLAND_LANG_SCAN_ROOT="$SANDBOX/empty" \
       bash "$SCAN" javascript
   [ "$status" -eq 2 ]
-  [[ "$output" == *"LANE BROKEN: eslint is not installed"* ]]
+  [[ "$output" == *"LANE BROKEN: eslint could not be run"*"eslint: not found"* ]]
+}
+
+@test "a scanner the shell cannot run at all (exit 127, a missing vendor/bin path) fails the lane CLOSED (B266)" {
+  # Observed (bash 5): a missing vendor/bin/phpstan prints `bash: line 1: vendor/bin/phpstan: No such file or directory`
+  # and exits 127, which no message pattern matched: scan_php recorded a missing phpstan as an rc=127 finding.
+  write_npx_out 127 "bash: line 1: vendor/bin/phpstan: No such file or directory"
+  run env WEYLAND_LANG_FIXTURE_DIR="$SANDBOX/fix" WEYLAND_LANG_SCAN_ROOT="$SANDBOX/empty" \
+      bash "$SCAN" javascript
+  [ "$status" -eq 2 ]
+  [[ "$output" == *"LANE BROKEN: eslint"* ]]
+}
+
+@test "a scanner that CRASHED is a broken lane, not a finding count (B266: phpstan's memory limit)" {
+  # Observed in dunglas/frankenphp (php.ini memory_limit 128M): phpstan exits 1 and prints this; the lane recorded it
+  # as `phpstan rc=1 26 line(s)` of findings.
+  write_npx_out 1 "Child process error: PHPStan process crashed because it reached configured PHP memory limit: 128M"
+  run env WEYLAND_LANG_FIXTURE_DIR="$SANDBOX/fix" WEYLAND_LANG_SCAN_ROOT="$SANDBOX/empty" \
+      bash "$SCAN" javascript
+  [ "$status" -eq 2 ]
+  [[ "$output" == *"LANE BROKEN: eslint crashed"* ]]
 }
