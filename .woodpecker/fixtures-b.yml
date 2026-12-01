@@ -299,11 +299,11 @@ steps:
     environment:
       LANG_JUNIT_DIR: reports/junit
     commands:
-      - install-php-extensions @composer-2.8.12
+      - install-php-extensions @composer-2.8.12 pcov-1.0.12   # pcov: line coverage for the ratchet (B266)
       - sh scripts/ci/apt-install.sh --no-install-recommends unzip >/dev/null
       - bash scripts/run-lang-tests.sh php --self-check
       - bash scripts/run-lang-tests.sh php
-      # (coverage ratchet for php is a fast-follow, like dotnet/kotlin/scala)
+      - bash scripts/coverage-ratchet.sh run php      # B266: PHPUnit over pcov (built above)
 
   - name: scan-php
     when: [{event: [manual, cron], evaluate: 'SMOKE_ONLY != "smoke" && RUN_FIXTURES != "0" && (FIXTURE_LANES == "" || (" " + FIXTURE_LANES + " ") contains " php ")'}]

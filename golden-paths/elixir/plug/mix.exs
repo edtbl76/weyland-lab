@@ -11,6 +11,13 @@ defmodule GoldenPlug.MixProject do
       start_permanent: Mix.env() == :prod,
       elixirc_paths: elixirc_paths(Mix.env()),
       test_paths: test_paths(Mix.env()),
+      # B266/B267: `mix test --cover` measures for the coverage ratchet (scripts/coverage-ratchet.sh), which is the gate:
+      # no fixed threshold here (the default 90% would fail the run), and the shared test harness is not the service.
+      test_coverage: [
+        summary: [threshold: 0],
+        ignore_modules: [Golden.BrokenStore, Golden.ContractHelpers, Golden.ContractTests, Golden.ProcessTests,
+                         Golden.BackendSettings, Golden.ApiPostgresTests, Golden.V2Smoke]
+      ],
       deps: deps()
     ]
   end

@@ -180,6 +180,7 @@ GEM
       parser (>= 3.3.7.2)
       prism (~> 1.7)
     ruby-progressbar (1.13.0)
+    simplecov (1.3.2)
     sinatra (4.2.1)
       logger (>= 1.6.0)
       mustermann (~> 3.0)
@@ -215,6 +216,7 @@ DEPENDENCIES
   rdkafka (= 0.31.0)
   redis (= 6.0.0)
   rubocop (~> 1.65)
+  simplecov (= 1.3.2)
   sinatra (~> 4.1)
 
 BUNDLED WITH

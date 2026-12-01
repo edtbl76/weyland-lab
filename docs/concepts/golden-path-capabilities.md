@@ -342,6 +342,16 @@ weight (Python first, the long tail last); the clients (10-11) come after the se
   `rebar.lock` was git-ignored (no pins at all): now committed; the Elixir paths had no `mix.lock`: now committed;
   Cowboy had no `.dockerignore`, so a local `_build` entered the image build; `new-service.sh` no longer copies
   `_build/` or `deps/`.
+- **B266 reopened: the coverage ratchet for .NET, Ruby, PHP, Elixir and Erlang, 2026-12-01** (owner: "yes, reopen B266
+  and add the coverage lanes"; B266 had closed with its "coverage lines raised" criterion unmet, and B267 makes the
+  same promise). `coverage-ratchet.sh` now reads coverlet's Cobertura `line-rate` (.NET; the test project already
+  carried coverlet.collector 6.0.2), SimpleCov's `coverage/.last_run.json` (Ruby; simplecov 1.3.2, started first in
+  each `test_helper.rb`), PHPUnit's text summary over pcov 1.0.12 (PHP; built in test-php only; `phpunit.xml.dist`'s
+  `<source>` names `src/` minus the backends), `mix test --cover`'s Total row (Elixir; threshold 0, since the
+  ratchet is the gate, and the shared harness modules ignored) and `rebar3 cover`'s total (Erlang). Each format was
+  observed from the real tool in its CI image, then pinned in `scripts/tests/coverage-ratchet.bats` through a new
+  `measure <lang> <dir>` verb; a tool that writes no report is a broken lane (exit 2), never 0%. Baselines are CI's
+  first measurement. Kotlin, Scala and Clojure still have no extractor.
 
 ## Risks
 

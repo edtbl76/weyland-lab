@@ -100,6 +100,31 @@ fi
 JUNIT="${GOLDEN_PATH_JUNIT:-}"
 cases=""; ncase=0; nfail=0
 xml_escape() { sed -e 's/&/\&amp;/g' -e 's/</\&lt;/g' -e 's/>/\&gt;/g' -e 's/"/\&quot;/g' | tr -d '\000-\010\013\014\016-\037'; }
+# The smoke Job's manifest. The .smoke command goes in a double-quoted YAML string, so its backslashes and double quotes
+# are escaped first: a raw `"` broke the YAML and `kubectl apply` for the Elixir paths (CI #769, B267).
+job_manifest() { # job_manifest <job> <name> <image> <smoke>
+  local job="$1" name="$2" image="$3" esc="${4//\\/\\\\}"
+  esc="${esc//\"/\\\"}"
+  cat <<EOF
+apiVersion: batch/v1
+kind: Job
+metadata: { name: $job, namespace: $NS, labels: { app: golden-path, "golden-path/name": "$name", "golden-path/run": "$RUN_ID" } }
+spec:
+  backoffLimit: 0
+  activeDeadlineSeconds: 180
+  ttlSecondsAfterFinished: 300
+  template:
+    metadata: { labels: { "sidecar.istio.io/inject": "false" } }
+    spec:
+      restartPolicy: Never
+      containers:
+        - name: smoke
+          image: $image
+          command: ["sh", "-c", "$esc"]
+          resources: { requests: { cpu: 25m, memory: 64Mi }, limits: { memory: 256Mi } }
+EOF
+}
+
 record() {   # record <path> <seconds> [<failure message> <failure body>]
   ncase=$((ncase + 1))
   local c="  <testcase classname=\"golden-path\" name=\"$1\" time=\"$2\""
@@ -135,6 +160,7 @@ for p in "${paths[@]}"; do
 
   if [ "$DRY" -eq 1 ]; then
     echo "would build $image from golden-paths/$p (buildkit $BUILDKIT) and run Job $job/$NS (smoke: $smoke)"
+    [ "${GOLDEN_PATH_PRINT_MANIFEST:-}" = 1 ] && job_manifest "$job" "$name" "$image" "$smoke"
     continue
   fi
 
@@ -170,24 +196,10 @@ for p in "${paths[@]}"; do
 
   kubectl -n "$NS" delete job "$job" --ignore-not-found >/dev/null 2>&1
   alog="$(mktemp)"
-  kubectl -n "$NS" apply -f - >"$alog" 2>&1 <<EOF || { echo "APPLY FAILED: $job" >&2; record "$p" "$((SECONDS - started))" "APPLY FAILED" "$(cat "$alog")"; rm -f "$alog"; broken=1; continue; }
-apiVersion: batch/v1
-kind: Job
-metadata: { name: $job, namespace: $NS, labels: { app: golden-path, "golden-path/name": "$name", "golden-path/run": "$RUN_ID" } }
-spec:
-  backoffLimit: 0
-  activeDeadlineSeconds: 180
-  ttlSecondsAfterFinished: 300
-  template:
-    metadata: { labels: { "sidecar.istio.io/inject": "false" } }
-    spec:
-      restartPolicy: Never
-      containers:
-        - name: smoke
-          image: $image
-          command: ["sh", "-c", "$smoke"]
-          resources: { requests: { cpu: 25m, memory: 64Mi }, limits: { memory: 256Mi } }
-EOF
+  if ! job_manifest "$job" "$name" "$image" "$smoke" | kubectl -n "$NS" apply -f - >"$alog" 2>&1; then
+    echo "APPLY FAILED: $job" >&2; sed 's/^/  /' "$alog" >&2   # the reason in the log, not only in the JUnit report
+    record "$p" "$((SECONDS - started))" "APPLY FAILED" "$(cat "$alog")"; rm -f "$alog"; broken=1; continue
+  fi
 
   rm -f "$alog"
 

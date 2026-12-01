@@ -18,6 +18,7 @@
 #   coverage-ratchet.sh run <lang>            run <lang>'s tests with coverage, ratchet every project
 #   coverage-ratchet.sh compare <key> <pct> <baseline-file>   the pure ratchet step (unit-tested)
 #   coverage-ratchet.sh --supports <lang>     exit 0 if a coverage extractor exists for <lang>
+#   coverage-ratchet.sh measure <lang> <dir>  one project's coverage figure, no baseline (B266)
 #
 # EXIT CODES
 #   0  coverage held or improved (baseline recorded/updated)
@@ -85,7 +86,7 @@ An unparseable figure means extraction failed; treating it as 0 or as a skip wou
 # a broken lane (exit 2), never a silent pass.
 # supports <lang> — has a MEANINGFUL coverage extractor. Shell is deliberately absent: see
 # EXCLUDED_SHELL below. Everything else in the test-lane set is ratcheted.
-supports() { case "$1" in python|java|go|rust|typescript|javascript|react|nextjs) return 0 ;; *) return 1 ;; esac; }
+supports() { case "$1" in python|java|go|rust|typescript|javascript|react|nextjs|dotnet|ruby|php|elixir|erlang) return 0 ;; *) return 1 ;; esac; }
 
 # SHELL IS INTENTIONALLY NOT RATCHETED, and this is a decision, not an oversight.
 #  (1) kcov (the only shell line-coverage tool) is not in Alpine repos, and the shell test lane runs
@@ -144,6 +145,39 @@ cov_rust() { # cargo-llvm-cov reports a TOTAL line %; the standard rust coverage
       | awk '/^TOTAL/{for(i=1;i<=NF;i++) if($i ~ /%$/){gsub(/%/,"",$i); print $i; exit}}' )
 }
 
+# B266/B267. Each reads the report its tool writes (formats observed against the real tools in their CI images, then
+# pinned in scripts/tests/coverage-ratchet.bats). A stale report is removed first, so an old figure can never stand
+# in for a run that wrote nothing.
+cov_dotnet() { # coverlet.collector (the test project's) writes Cobertura; the root line-rate is the figure
+  need dotnet dotnet
+  ( cd "$1" && find . -type d -name TestResults -prune -exec rm -rf {} + \
+      && dotnet test --collect "XPlat Code Coverage" --filter "Category!=selfcheck" >/dev/null 2>&1
+    f="$(find . -path '*/TestResults/*' -name coverage.cobertura.xml | head -1)"
+    [ -n "$f" ] && sed -n 's/.*<coverage line-rate="\([0-9.]*\)".*/\1/p' "$f" | head -1 | awk '{printf "%.2f\n", $1 * 100}' )
+}
+
+cov_ruby() { # SimpleCov (started in test/test_helper.rb) writes coverage/.last_run.json
+  need bundle bundle
+  ( cd "$1" && rm -f coverage/.last_run.json && bundle exec rake test >/dev/null 2>&1
+    [ -f coverage/.last_run.json ] && sed -n 's/.*"line": *\([0-9.]*\).*/\1/p' coverage/.last_run.json | head -1 )
+}
+
+cov_php() { # PHPUnit over pcov; phpunit.xml.dist's <source> names what is measured
+  ( cd "$1" && [ -x vendor/bin/phpunit ] && vendor/bin/phpunit --exclude-group selfcheck --coverage-text \
+      --only-summary-for-coverage-text --colors=never 2>/dev/null \
+      | awk '/^ *Lines:/{gsub(/%/,"",$2); print $2; exit}' )
+}
+
+cov_elixir() { # mix test --cover (Elixir's own); the "| Total" row
+  need mix mix
+  ( cd "$1" && mix test --cover 2>/dev/null | awk '/\| *Total *$/{gsub(/%/,"",$1); print $1; exit}' )
+}
+
+cov_erlang() { # rebar3's own cover; the "total" row of `rebar3 cover --verbose`
+  need rebar3 rebar3
+  ( cd "$1" && rebar3 eunit --cover >/dev/null 2>&1
+    rebar3 cover --verbose 2>/dev/null | awk -F'|' '$2 ~ /^ *total *$/{gsub(/[ %]/,"",$3); print $3; exit}' )
+}
 
 extract() { # extract <lang> <dir>
   case "$1" in
@@ -152,6 +186,11 @@ extract() { # extract <lang> <dir>
     typescript|javascript|react|nextjs) cov_node "$2" ;;
     java) cov_java "$2" ;;
     rust) cov_rust "$2" ;;
+    dotnet) cov_dotnet "$2" ;;
+    ruby) cov_ruby "$2" ;;
+    php) cov_php "$2" ;;
+    elixir) cov_elixir "$2" ;;
+    erlang) cov_erlang "$2" ;;
     *) return 1 ;;
   esac
 }
@@ -166,7 +205,7 @@ run_lang() {
     exit 0
   fi
   supports "$lang" || die "unknown language: '$lang'
-valid (ratcheted): python java go rust typescript javascript react nextjs   (shell: excluded by design)"
+valid (ratcheted): python java go rust typescript javascript react nextjs dotnet ruby php elixir erlang   (shell: excluded by design)"
   local fixture; fixture="$(resolve_fixture "$lang" "$REPO_ROOT")"
   local -a targets=("$fixture")
   local d
@@ -198,6 +237,11 @@ main() {
     --supports) shift; supports "${1:-}" && exit 0 || exit 2 ;;
     compare)    shift; [ $# -eq 3 ] || die "usage: compare <key> <pct> <baseline-file>"; compare "$1" "$2" "$3" ;;
     run)        shift; [ $# -eq 1 ] || die "usage: run <lang>"; run_lang "$1" ;;
+    # measure <lang> <dir>: one project's figure, no baseline (the extractors' own tests use it)
+    measure)    shift; [ $# -eq 2 ] || die "usage: measure <lang> <dir>"; supports "$1" || die "unknown language: '$1'"
+                pct="$(extract "$1" "$2")"
+                [ -n "$pct" ] || die "RATCHET BROKEN: no coverage figure for $1 in $2"
+                printf '%s\n' "$pct" ;;
     *)          die "unknown command: '$1'" ;;
   esac
 }

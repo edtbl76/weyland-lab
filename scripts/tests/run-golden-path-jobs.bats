@@ -335,3 +335,16 @@ planned() { printf '%s\n' "$output" | grep -o 'would build [^ ]*' | sed 's/would
   for p in a/one b/two c/three d/four e/five; do [[ "$output" == *"$p"* ]] || { echo "missing $p"; return 1; }; done
   [[ "$output" != *"shard"* ]] || { echo "$output"; return 1; }
 }
+
+@test "a .smoke with double quotes and a backslash reaches the Job intact (B267: the Elixir smokes broke the YAML)" {
+  # CI #769: `bin/golden_plug eval 'Golden.V2Smoke.main(["bin/golden_plug", "start"])'` was pasted raw into a
+  # double-quoted YAML string, so `kubectl apply` failed (APPLY FAILED) for both Elixir paths.
+  mkpath demo/quoted
+  printf '%s\n' 'bin/app eval '"'"'Mod.main(["bin/app", "start"])'"'"' && echo a\b' > "$GP/demo/quoted/.smoke"
+  GOLDEN_PATH_PRINT_MANIFEST=1 run bash "$EX" --dry-run demo/quoted
+  [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+  manifest="$(printf '%s\n' "$output" | sed -n '/^apiVersion: batch\/v1$/,$p' | sed '/^dry-run/,$d')"
+  got="$(printf '%s\n' "$manifest" | python3 -c 'import sys, yaml; print(yaml.safe_load(sys.stdin)["spec"]["template"]["spec"]["containers"][0]["command"][2])')" \
+    || { echo "the manifest is not valid YAML:"; echo "$manifest"; return 1; }
+  [ "$got" = "$(cat "$GP/demo/quoted/.smoke")" ] || { echo "got: $got"; return 1; }
+}

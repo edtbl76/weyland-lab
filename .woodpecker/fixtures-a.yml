@@ -101,7 +101,7 @@ steps:
       - mix local.hex --force && mix local.rebar --force
       - bash scripts/run-lang-tests.sh elixir --self-check
       - bash scripts/run-lang-tests.sh elixir   # Phoenix fixture + the Plug golden path (discovered)
-      # (coverage ratchet for elixir is a fast-follow, like dotnet/kotlin/scala/php/ruby)
+      - bash scripts/coverage-ratchet.sh run elixir   # B267: mix test --cover
 
   - name: scan-elixir
     when: [{event: [manual, cron], evaluate: 'SMOKE_ONLY != "smoke" && RUN_FIXTURES != "0" && (FIXTURE_LANES == "" || (" " + FIXTURE_LANES + " ") contains " elixir ")'}]

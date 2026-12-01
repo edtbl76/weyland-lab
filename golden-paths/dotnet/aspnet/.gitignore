@@ -1,0 +1,2 @@
+# B266: coverlet/`dotnet test` output (the coverage ratchet reads TestResults/*/coverage.cobertura.xml)
+TestResults/

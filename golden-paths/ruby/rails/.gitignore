@@ -1,0 +1,2 @@
+# B266: SimpleCov output (the coverage ratchet reads coverage/.last_run.json)
+/coverage/

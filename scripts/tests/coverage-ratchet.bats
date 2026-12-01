@@ -123,3 +123,99 @@ teardown() {
   [ "$status" -eq 0 ]
   [[ "$output" == *"NOT ratcheted"* || "$output" == *"deliberate"* ]]
 }
+
+# ── B266/B267: .NET, Ruby, PHP, Elixir and Erlang extractors. Each stub writes the report its real tool writes (the
+#    formats were confirmed against the real tools in their CI images before these stubs encoded them). ──────────
+
+@test "every B266/B267 language has a coverage extractor" {
+  for lang in dotnet ruby php elixir erlang; do
+    run bash "$R" --supports "$lang"
+    [ "$status" -eq 0 ] || { echo "no coverage extractor for $lang"; return 1; }
+  done
+}
+
+@test "dotnet: the Cobertura line-rate coverlet writes is the figure (B266)" {
+  mkdir -p "$SANDBOX/p"
+  cat > "$STUB_DIR/dotnet" <<'EOF'
+#!/usr/bin/env bash
+mkdir -p TestResults/3f2a; printf '<?xml version="1.0"?>\n<coverage line-rate="0.6543" branch-rate="0.5" version="1.9">\n</coverage>\n' > TestResults/3f2a/coverage.cobertura.xml
+EOF
+  chmod +x "$STUB_DIR/dotnet"
+  run bash "$R" measure dotnet "$SANDBOX/p"
+  [ "$status" -eq 0 ] && [ "$output" = "65.43" ] || { echo "$output"; return 1; }
+}
+
+@test "ruby: SimpleCov's .last_run.json line figure is the figure (B266)" {
+  mkdir -p "$SANDBOX/p"
+  cat > "$STUB_DIR/bundle" <<'EOF'
+#!/usr/bin/env bash
+mkdir -p coverage; printf '{\n  "result": {\n    "line": 71.52\n  }\n}\n' > coverage/.last_run.json
+EOF
+  chmod +x "$STUB_DIR/bundle"
+  run bash "$R" measure ruby "$SANDBOX/p"
+  [ "$status" -eq 0 ] && [ "$output" = "71.52" ] || { echo "$output"; return 1; }
+}
+
+@test "php: PHPUnit's text summary Lines figure is the figure (B266)" {
+  mkdir -p "$SANDBOX/p/vendor/bin"
+  # Quoted heredocs: each stub prints its report verbatim (a nested printf read "% (" as a format specifier).
+  cat > "$SANDBOX/p/vendor/bin/phpunit" <<'STUB'
+#!/usr/bin/env bash
+cat <<'REPORT'
+Code Coverage Report Summary:
+  Classes: 20.00% (2/10)
+  Methods: 61.11% (22/36)
+  Lines:   82.35% (140/170)
+REPORT
+STUB
+  chmod +x "$SANDBOX/p/vendor/bin/phpunit"
+  run bash "$R" measure php "$SANDBOX/p"
+  [ "$status" -eq 0 ] && [ "$output" = "82.35" ] || { echo "$output"; return 1; }
+}
+
+@test "elixir: mix test --cover's [TOTAL] figure is the figure (B267)" {
+  mkdir -p "$SANDBOX/p"
+  cat > "$STUB_DIR/mix" <<'STUB'
+#!/usr/bin/env bash
+cat <<'REPORT'
+Percentage | Module
+-----------|--------------------------
+    76.30% | Golden.Http
+-----------|--------------------------
+    68.12% | Total
+REPORT
+STUB
+  chmod +x "$STUB_DIR/mix"
+  run bash "$R" measure elixir "$SANDBOX/p"
+  [ "$status" -eq 0 ] && [ "$output" = "68.12" ] || { echo "$output"; return 1; }
+}
+
+@test "erlang: rebar3 cover's total row is the figure (B267)" {
+  mkdir -p "$SANDBOX/p"
+  cat > "$STUB_DIR/rebar3" <<'STUB'
+#!/usr/bin/env bash
+case "$*" in
+  *verbose*) cat <<'REPORT'
+  |-------------------------|------------|
+  |                 module  |  coverage  |
+  |-------------------------|------------|
+  |            golden_http  |       91%  |
+  |-------------------------|------------|
+  |                  total  |       73%  |
+  |-------------------------|------------|
+REPORT
+  ;;
+esac
+STUB
+  chmod +x "$STUB_DIR/rebar3"
+  run bash "$R" measure erlang "$SANDBOX/p"
+  [ "$status" -eq 0 ] && [ "$output" = "73" ] || { echo "$output"; return 1; }
+}
+
+@test "a tool that wrote no report is a BROKEN ratchet (2), never 0% (B266)" {
+  mkdir -p "$SANDBOX/p"
+  printf '#!/usr/bin/env bash\nexit 0\n' > "$STUB_DIR/bundle"; chmod +x "$STUB_DIR/bundle"
+  run bash "$R" measure ruby "$SANDBOX/p"
+  [ "$status" -eq 2 ]
+  [[ "$output" == *"RATCHET BROKEN"*"ruby"* ]] || { echo "$output"; return 1; }
+}

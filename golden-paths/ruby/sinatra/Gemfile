@@ -19,6 +19,7 @@ gem "prometheus-client", "5.0.0"
 
 group :test do
   gem "minitest", "~> 5.24"
+  gem "simplecov", "1.3.2", require: false # B266: line coverage for the coverage ratchet (owner-approved)
   gem "rack-test", "~> 2.1"
   gem "rake"
   gem "rubocop", "~> 1.65", require: false

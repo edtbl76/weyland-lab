@@ -9,4 +9,14 @@
       <directory>tests</directory>
     </testsuite>
   </testsuites>
+  <!-- B266: what line coverage measures (the coverage ratchet, scripts/coverage-ratchet.sh): the service's own code,
+       not the backends (the integration tier proves those) -->
+  <source>
+    <include>
+      <directory>src</directory>
+    </include>
+    <exclude>
+      <directory>src/Backends</directory>
+    </exclude>
+  </source>
 </phpunit>
