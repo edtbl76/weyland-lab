@@ -1,1 +1,1 @@
-sh smoke.sh
+bin/golden_plug eval 'Golden.V2Smoke.main(["bin/golden_plug", "start"])'

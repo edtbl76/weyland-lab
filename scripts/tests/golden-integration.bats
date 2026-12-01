@@ -501,3 +501,78 @@ php_ext_stub() { # php_ext_stub <exit>: `php -r` answers whether pdo_pgsql and r
   [ "$status" -eq 2 ]
   [[ "$output" == *"no integration tests found for php"* ]]
 }
+
+mix_stub() { # mix_stub <deps-exit> <test-exit> <testcases>: `mix test` writes junit_formatter's report under _build/integration
+  cat > "$SANDBOX/bin/mix" <<EOF
+#!/usr/bin/env bash
+echo "mix \$* MIX_ENV=\${MIX_ENV:-}" >> "$STUB_LOG"
+[ "\$1" = deps.get ] && exit $1
+if [ "\$1" = test ]; then
+  cases=""; for i in \$(seq 1 $3); do cases="\$cases<testcase classname=\"Golden.ItemsBackendsTest\" name=\"t\$i\"/>"; done
+  mkdir -p _build/integration/lib/golden_plug
+  printf '<testsuites><testsuite name="x" tests="%s">%s</testsuite></testsuites>\n' "$3" "\$cases" > _build/integration/lib/golden_plug/test-junit-report.xml
+  exit $2
+fi
+exit 0
+EOF
+  chmod +x "$SANDBOX/bin/mix"
+}
+
+rebar3_stub() { # rebar3_stub <compile-exit> <eunit-exit> <testcases>: eunit writes surefire reports where REBAR_CONFIG says
+  cat > "$SANDBOX/bin/rebar3" <<EOF
+#!/usr/bin/env bash
+echo "rebar3 \$* REBAR_CONFIG=\$(basename "\${REBAR_CONFIG:-}")" >> "$STUB_LOG"
+case "\$*" in
+  *compile*) exit $1 ;;
+  *eunit*)
+    dir=\$(sed -n 's/.*eunit_surefire, \[{dir, "\([^"]*\)"}.*/\1/p' "\$REBAR_CONFIG")
+    mkdir -p "\$dir"
+    cases=""; for i in \$(seq 1 $3); do cases="\$cases<testcase classname=\"golden_cowboy_integration_tests\" name=\"t\$i\"/>"; done
+    printf '<testsuite name="x" tests="%s">%s</testsuite>\n' "$3" "\$cases" > "\$dir/TEST-golden_cowboy_integration_tests.xml"
+    printf '<testsuite name="file" tests="0"></testsuite>\n' > "\$dir/TEST-file_golden_cowboy.app.xml"
+    exit $2 ;;
+esac
+exit 0
+EOF
+  chmod +x "$SANDBOX/bin/rebar3"
+}
+
+beam_paths() { # an Elixir path and an Erlang path, each with integration tests
+  mkdir -p "$SANDBOX/golden-paths/elixir/plug/integration" "$SANDBOX/golden-paths/erlang/cowboy/integration"
+  : > "$SANDBOX/golden-paths/elixir/plug/mix.exs"; : > "$SANDBOX/golden-paths/elixir/plug/integration/items_backends_test.exs"
+  printf '{erl_opts, [debug_info]}.\n' > "$SANDBOX/golden-paths/erlang/cowboy/rebar.config"
+  : > "$SANDBOX/golden-paths/erlang/cowboy/integration/golden_cowboy_integration_tests.erl"
+}
+
+@test "beam: Elixir paths run mix test in MIX_ENV=integration, Erlang paths rebar3 as integration eunit, each with JUnit (B267)" {
+  beam_paths; mix_stub 0 0 7; rebar3_stub 0 0 7
+  run bash "$RUNNER" beam
+  [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+  grep -qE '^mix test --formatter ExUnit.CLIFormatter --formatter JUnitFormatter MIX_ENV=integration$' "$STUB_LOG"
+  grep -qE '^rebar3 as integration eunit REBAR_CONFIG=.*\.rebar\.config$' "$STUB_LOG"
+  grep -q '<testcase' "$SANDBOX/junit/integration-beam/elixir-plug.xml"
+  grep -q '<testcase' "$SANDBOX/junit/integration-beam/erlang-cowboy-TEST-golden_cowboy_integration_tests.xml"
+  [ ! -e "$SANDBOX/junit/integration-beam/erlang-cowboy-TEST-file_golden_cowboy.app.xml" ]   # surefire's 0-case .app noise
+  [[ "$output" == *"golden-integration: beam OK (2 path(s))"* ]]
+}
+
+@test "beam: a failed fetch or compile is named as the client install (B267)" {
+  beam_paths; mix_stub 1 0 7; rebar3_stub 1 0 7
+  run bash "$RUNNER" beam
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"elixir/plug (client install)"* && "$output" == *"erlang/cowboy (client install)"* ]]
+}
+
+@test "beam: a failing suite is named, and a report with no test case verified nothing (B267)" {
+  beam_paths; mix_stub 0 2 7; rebar3_stub 0 0 0
+  run bash "$RUNNER" beam
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"FAILED: elixir/plug erlang/cowboy (no integration report)"* ]]
+}
+
+@test "beam: no path with integration tests is exit 2: verifying nothing is not a pass (B267)" {
+  mkdir -p "$SANDBOX/golden-paths/elixir/plug" "$SANDBOX/golden-paths/erlang/cowboy"; mix_stub 0 0 7; rebar3_stub 0 0 7
+  run bash "$RUNNER" beam
+  [ "$status" -eq 2 ]
+  [[ "$output" == *"no integration tests found for beam"* ]]
+}

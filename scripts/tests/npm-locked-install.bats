@@ -58,7 +58,10 @@ teardown() { teardown_stubs; rm -rf "$PROJ"; }
     d="$(dirname "$pj")"
     case "$d" in *node_modules*) continue ;; esac
     [ -f "$root/$d/package-lock.json" ] || missing="$missing $d"
-  done < <(cd "$root" && find golden-paths -name package.json -not -path '*/node_modules/*' -not -path '*/.*/*')
+  # Dependency directories are other projects' packages, not golden paths: npm's node_modules, and (B267) Mix's deps/,
+  # the BEAM's _build/ and Composer's vendor/ (Phoenix ships a package.json inside deps/phoenix).
+  done < <(cd "$root" && find golden-paths -name package.json -not -path '*/node_modules/*' -not -path '*/.*/*' \
+             -not -path '*/deps/*' -not -path '*/_build/*' -not -path '*/vendor/*')
   [ -z "$missing" ] || { echo "no package-lock.json:$missing"; false; }
 }
 

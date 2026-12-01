@@ -70,9 +70,9 @@ the reason; the path still meets the behaviour with plain code, it just has no f
 | ruby/rails | ActiveModel validations (`ItemForm`) | `rescue_from` + a catch-all route | Rack middleware (shared, first in the stack) | `Golden.runtime` (no native DI) | initializer + Puma hooks | DI (none native), OpenAPI |
 | ruby/sinatra | dry-validation contract | `error` blocks + `not_found` | Rack middleware (shared) | `Golden.runtime` (no native DI) | config.ru + Puma hooks | DI (none native), OpenAPI |
 | php/slim | respect/validation, per field | Slim error middleware, one handler (`ErrorRenderer`) | PSR-15 middleware | PHP-DI (Slim bridge) | FrankenPHP worker: open before serving, Caddy + FrankenPHP drain | OpenAPI |
-| elixir/phoenix | Ecto changesets | `FallbackController` | plugs | application supervision | supervision tree | — |
-| elixir/plug | Ecto changesets (schemaless) | `Plug.ErrorHandler` | plugs | supervision | supervision tree | — |
-| erlang/cowboy | hand validation | handler errors | cowboy middlewares | supervision | supervision tree | validation lib (none idiomatic) |
+| elixir/phoenix | Ecto embedded schema + changeset (`ItemInput`) | `FallbackController` for `{:error, %ApiError{}}`; `ErrorJSON` (render_errors) for no route and exceptions | `Golden.RequestPlug`, first in the endpoint (route from `Phoenix.Router.route_info/4`) | the installed `Golden.Runtime` | `Golden.Runtime.Server` first child, `prep_stop` + Bandit `shutdown_timeout` | OpenAPI |
+| elixir/plug | schemaless Ecto changeset (`ItemInput`) | `Golden.RequestPlug.answer/2` for `ApiError`; `Plug.ErrorHandler` for the rest | `Golden.RequestPlug` (route from `:plug_route`) | the installed `Golden.Runtime` | `Golden.Runtime.Server` first child, `prep_stop` + Bandit `shutdown_timeout` | OpenAPI |
+| erlang/cowboy | hand validation (`golden_http`) | one handler: a thrown `api_error` or anything else becomes the envelope | cowboy middlewares around `cowboy_handler` | the installed `golden_runtime` | `start/2` opens the store; `prep_stop/1` suspends the listener and drains; `stop/1` closes | validation lib (none idiomatic), OpenAPI |
 | swift/vapor-app | `Validatable` + `Content` | `ErrorMiddleware` | `AsyncMiddleware` | `Application` storage | lifecycle handlers | — |
 | dart/shelf | manual + `json_serializable` | middleware | `Pipeline` middleware | closure | `serve` + signal | validation lib |
 | haskell/scotty | aeson `FromJSON` | `defaultHandler` | WAI middleware | `ScottyT` reader | `bracket` | — |
@@ -127,7 +127,7 @@ JWKS would be a mock; a later "auth tier" item. **Never mock a backend and count
 | .NET | 1 | Npgsql (a `Backends` project the app never references) | StackExchange.Redis | Confluent.Kafka | AWSSDK.S3 |
 | Ruby | 2 | pg (one shared module; no ActiveRecord: owner, 2026-11-30) | redis | rdkafka (precompiled gem: no C build) | aws-sdk-s3 |
 | PHP | 1 | PDO pgsql (the extension, built in the integration step only) | predis (require-dev) | rdkafka (PECL 6.0.5, built in the integration step only: owner, 2026-12-01) | aws-sdk-php (require-dev) |
-| BEAM (Elixir, Erlang) | 3 | Postgrex / epgsql | Redix / eredis | brod | ExAws / erlcloud |
+| BEAM (Elixir, Erlang) | 3 | Postgrex / epgsql | Redix / eredis | brod (both; its `crc32cer` NIF needs cmake in the integration step only) | ExAws over a hackney-4 client of its own / erlcloud |
 | Long tail (Swift, Dart, Haskell, Julia, Perl, R, Lua, Ada, C, C++) | 10 | **Postgres only** where a maintained client exists (PostgresNIO, postgres.dart, postgresql-simple, LibPQ.jl, Mojo::Pg, RPostgres, pgmoon, GNATCOLL.SQL, libpq, libpqxx) | skip | skip | skip — the long tail proves its language can reach the core store; the rest is matrix cost without lab value |
 
 **Images:** the ones the lab already runs: `postgres:17-alpine`, `valkey/valkey:8-alpine`, Redpanda `v24.2.7`,
@@ -321,6 +321,27 @@ weight (Python first, the long tail last); the clients (10-11) come after the se
   a lane on exit 127 (a missing `vendor/bin` tool printed `No such file or directory`, which no pattern matched) and on
   a crashed scanner (phpstan exits 1 for a crash and for findings alike); `new-service.sh` no longer copies `vendor/`;
   SonarQube's coverage leaves `golden-paths-shared/**` out (owner, 2026-12-01), with a bats guard.
+- **B267, BEAM (phoenix, plug, cowboy), 2026-12-01:** all three on v2. Phoenix and Plug share one Elixir module
+  (`golden-paths-shared/elixir/`: runtime, envelope and rules, a request plug for C4/C5/C11, a JSON body plug, metrics,
+  tracing, backends, the harness and the v2 smoke); Cowboy is Erlang on its own. Tests: 23 per Elixir path (19 rows
+  in-process through `Plug.Test`, 4 under `mix run` for real), 22 for Cowboy (18 rows over a live listener, 4 in a BEAM
+  of its own); every process test shown Red under a mutation. Image smoke OK for all three, integration 7/7 each (one
+  `integration-beam` step, 21 cases), scaffolds OK, strict credo and xref clean. The clients are `only: :integration`
+  (Mix) or the rebar3 `integration` profile, never in a release; each Dockerfile fails if one is (proven to fire).
+  Idiom notes: TelemetryMetricsPrometheus.Core attaches its handlers in a message to itself after `start_link`
+  returns, so events fired at once are lost (a synchronous call waits them in); Phoenix records only its router, not
+  the route (`Phoenix.Router.route_info/4` answers it), while Plug.Router records `:plug_route`; Plug.Parsers raises a
+  400 before any route can answer a malformed body, so a plug of our own decodes it (and fetches the query string);
+  the OTel SDK reads its resource as `:opentelemetry` starts, before the app, so the service is named in
+  `config/runtime.exs` (Elixir) and the release only LOADS the SDK and the app starts it (Erlang); the Erlang OTLP
+  exporter needs `inets` and fails to initialise with only a warning without it; Ranch gives each connection 5 s when
+  the listener stops, so a drain test must hold its request longer than that or it proves nothing; relx's `eval`
+  needs a running node and a compiled escript needs `compiler` (absent from the release), so the Cowboy smoke is an
+  interpreted escript; ex_aws 2.7.0's hackney adapter crashes on hackney 4's HEAD answer (no body); rebar3 locks only
+  the default profile, so the integration profile pins its transitive packages. **Gaps closed:** Cowboy's
+  `rebar.lock` was git-ignored (no pins at all): now committed; the Elixir paths had no `mix.lock`: now committed;
+  Cowboy had no `.dockerignore`, so a local `_build` entered the image build; `new-service.sh` no longer copies
+  `_build/` or `deps/`.
 
 ## Risks
 

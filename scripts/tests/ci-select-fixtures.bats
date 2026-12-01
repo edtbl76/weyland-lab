@@ -467,6 +467,15 @@ YML
   [[ "$output" == *"FIXTURE_LANES='integration-php php'"* ]] || { echo "$output"; return 1; }
 }
 
+@test "--plan: a change to an Erlang golden path selects integration-beam (B267: one step for Elixir and Erlang)" {
+  plan_wp_integration "$STUB_DIR/wp.yml"
+  printf '  - name: test-erlang\n    when: [{event: [manual, cron], evaluate: \x27RUN_FIXTURES != "0"\x27}]\n    commands: [bash scripts/run-lang-tests.sh erlang]\n  - name: integration-beam\n    when: [{event: [manual, cron], evaluate: \x27RUN_FIXTURES != "0"\x27}]\n    commands: [bash scripts/ci/golden-integration.sh beam]\n' >> "$STUB_DIR/wp.yml"
+  SELECT_CHANGED_FILES='golden-paths/erlang/cowboy/src/golden_cowboy_app.erl' SELECT_WOODPECKER_HEAD="$STUB_DIR/wp.yml" \
+    SELECT_LANG_ROOTS=$'javascript golden-paths/node/express\nerlang golden-paths/erlang/cowboy' CI_LANGS_FILE="$MANIFEST" run bash "$GUARD" --plan
+  [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+  [[ "$output" == *"FIXTURE_LANES='erlang integration-beam'"* ]] || { echo "$output"; return 1; }
+}
+
 @test "--plan: an integration step for an ecosystem with no lane mapping stays the full matrix, never a silent skip" {
   plan_wp_integration "$STUB_DIR/wp.yml"
   printf '  - name: integration-cobol\n    when: [{event: [manual, cron], evaluate: \x27RUN_FIXTURES != "0"\x27}]\n    commands: [bash scripts/ci/golden-integration.sh cobol]\n' >> "$STUB_DIR/wp.yml"

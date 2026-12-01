@@ -11,15 +11,16 @@ config :golden_phoenix,
   generators: [timestamp_type: :utc_datetime]
 
 # Configure the endpoint
+# C8 (B267): on shutdown Bandit stops accepting and gives in-flight requests up to shutdown_timeout to finish.
 config :golden_phoenix, GoldenPhoenixWeb.Endpoint,
   url: [host: "localhost"],
   adapter: Bandit.PhoenixAdapter,
+  http: [thousand_island_options: [shutdown_timeout: 20_000]],
   render_errors: [
     formats: [json: GoldenPhoenixWeb.ErrorJSON],
     layout: false
   ],
-  pubsub_server: GoldenPhoenix.PubSub,
-  live_view: [signing_salt: "hiZZfzoe"]
+  pubsub_server: GoldenPhoenix.PubSub
 
 # Configure Elixir's Logger
 config :logger, :default_formatter,

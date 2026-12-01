@@ -186,5 +186,25 @@ whose tests pass (30, 100%) and whose image passes the same smoke.
 - **B160** — extend the suite to a second wave of languages (Angular, C#/.NET, PHP, Ruby, Elixir, Kotlin, Scala, C/C++, Clojure).
 - **B163** — deepen all 48 paths to deep contract v2: Python (B260, B261) and Node (B262) are done, and B263's Java batch
   (Spring Boot, Quarkus, Micronaut: `golden-integration: jvm OK (3 path(s))` against real backends, 2026-11-29) and
-  its second batch (Ktor, http4s, Ring, Compojure: `kotlin OK`, `scala OK`, `clojure OK (2 path(s))`); the rest are
-  B264-B270.
+  its second batch (Ktor, http4s, Ring, Compojure: `kotlin OK`, `scala OK`, `clojure OK (2 path(s))`); Go (B264, CI
+  #758/#760) and Rust (B265, CI #763); .NET, Ruby and PHP (B266, CI #768, below). The rest are B267-B270.
+
+**B266 in CI #768 (49fc24d4, 2026-12-01)**, read from the step logs:
+
+```
+test-dotnet       self-check OK: dotnet propagated the deliberate failure (exit 1)
+                  Passed!  - Failed:     0, Passed:    35, Skipped:     0, Total:    35 - Tests.dll (net10.0)
+test-ruby         24 tests, 80 assertions, 0 failures, 0 errors, 0 skips          (rails, then sinatra)
+test-php          OK (25 tests, 101 assertions)        (4 of them start FrankenPHP for real)
+integration-dotnet  Passed: 7 ... golden-integration: dotnet OK (1 path(s))
+integration-ruby    7 tests, 12 assertions, 0 failures (x2) ... golden-integration: ruby OK (2 path(s))
+integration-php     OK (7 tests, 15 assertions) ... golden-integration: php OK (1 path(s))
+golden-path-smoke   dotnet/aspnet, ruby/rails, ruby/sinatra, php/slim:
+                    SMOKE OK: image serves — /ready, /hello and the deep contract v2 sequence
+sonar-gate          QUALITY GATE STATUS: PASSED   (new coverage 85.0, 0 new issues)
+```
+
+Watched failing on the way: each process test of the PHP path under a mutation (no tracer flush: no span; an early
+store close: `the store closed while a request was in flight`); the migration race test with the advisory lock removed
+(PHP 3/3, Ruby 3/3: `42P07` / `23505`); a dev package in the PHP image (`integration/dev package vendor/predis is in
+the image`); CI #767 red on an Ubuntu mirror outage and on Sonar (7 duplicated literals, coverage 78.3% < 80%).

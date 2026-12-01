@@ -130,3 +130,14 @@ teardown() {
   [ -f "$DEST_ROOT/op/src/App.php" ]
   [ ! -e "$DEST_ROOT/op/vendor" ]
 }
+
+@test "scaffolding leaves the BEAM's build output behind: Mix/rebar3 _build/ and Mix deps/ (B267)" {
+  local d="$REPO_ROOT/golden-paths/elixir/plug" made=""
+  for sub in _build deps; do [ -d "$d/$sub" ] || { mkdir -p "$d/$sub"; made="$made $sub"; }; : > "$d/$sub/bats-marker"; done
+  run bash "$NS" elixir/plug orders-ex "$DEST_ROOT/ox"
+  for sub in _build deps; do rm -f "$d/$sub/bats-marker"; done
+  for sub in $made; do rmdir "$d/$sub"; done
+  [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+  [ -f "$DEST_ROOT/ox/lib/golden_plug/router.ex" ]
+  [ ! -e "$DEST_ROOT/ox/_build" ] && [ ! -e "$DEST_ROOT/ox/deps" ]
+}

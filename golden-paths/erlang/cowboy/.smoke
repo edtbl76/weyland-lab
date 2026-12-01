@@ -1,1 +1,1 @@
-sh smoke.sh
+bin/golden_cowboy escript smoke/v2_smoke.escript bin/golden_cowboy foreground

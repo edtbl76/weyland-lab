@@ -288,12 +288,31 @@ steps:
       - sh scripts/ci/apt-install.sh --no-install-recommends unzip >/dev/null
       - bash scripts/ci/golden-integration.sh php
 
+  # B267: the BEAM in one step — Phoenix and Plug (one shared Elixir module, `only: :integration` deps) and Cowboy
+  # (Erlang, the rebar3 `integration` profile). The elixir image carries Erlang; mix installs rebar3, put on PATH.
+  # cmake builds crc32cer, a NIF under brod's kafka_protocol (integration only; never in a release).
+  - name: integration-beam
+    when: [{event: [manual, cron], evaluate: 'SMOKE_ONLY != "smoke" && RUN_FIXTURES != "0" && (FIXTURE_LANES == "" || (" " + FIXTURE_LANES + " ") contains " integration-beam ")'}]
+    image: elixir:1.17
+    environment:
+      LANG_JUNIT_DIR: reports/junit
+      GOLDEN_DATABASE_URL: postgresql://postgres:golden@postgres:5432/golden
+      GOLDEN_VALKEY_URL: redis://valkey:6379/0
+      GOLDEN_KAFKA_BOOTSTRAP: redpanda:9092
+      GOLDEN_S3_ENDPOINT: http://minio:9000
+      GOLDEN_S3_ACCESS_KEY: golden
+      GOLDEN_S3_SECRET_KEY: golden-secret
+    commands:
+      - sh scripts/ci/apt-install.sh --no-install-recommends cmake >/dev/null
+      - mix local.hex --force && mix local.rebar --force
+      - export PATH="$(dirname "$(find "$HOME/.mix" -name rebar3 -type f | head -1)"):$PATH" && bash scripts/ci/golden-integration.sh beam
+
   - name: trunk-upload
     image: alpine:3.20
     when:
       - event: [manual, cron]
         status: [success, failure]
-        evaluate: 'SMOKE_ONLY != "smoke" && RUN_FIXTURES != "0" && (FIXTURE_LANES == "" || (" " + FIXTURE_LANES + " ") contains " integration-python " || (" " + FIXTURE_LANES + " ") contains " integration-node " || (" " + FIXTURE_LANES + " ") contains " integration-jvm " || (" " + FIXTURE_LANES + " ") contains " integration-kotlin " || (" " + FIXTURE_LANES + " ") contains " integration-scala " || (" " + FIXTURE_LANES + " ") contains " integration-clojure " || (" " + FIXTURE_LANES + " ") contains " integration-go " || (" " + FIXTURE_LANES + " ") contains " integration-rust " || (" " + FIXTURE_LANES + " ") contains " integration-dotnet " || (" " + FIXTURE_LANES + " ") contains " integration-ruby " || (" " + FIXTURE_LANES + " ") contains " integration-php ")'
+        evaluate: 'SMOKE_ONLY != "smoke" && RUN_FIXTURES != "0" && (FIXTURE_LANES == "" || (" " + FIXTURE_LANES + " ") contains " integration-python " || (" " + FIXTURE_LANES + " ") contains " integration-node " || (" " + FIXTURE_LANES + " ") contains " integration-jvm " || (" " + FIXTURE_LANES + " ") contains " integration-kotlin " || (" " + FIXTURE_LANES + " ") contains " integration-scala " || (" " + FIXTURE_LANES + " ") contains " integration-clojure " || (" " + FIXTURE_LANES + " ") contains " integration-go " || (" " + FIXTURE_LANES + " ") contains " integration-rust " || (" " + FIXTURE_LANES + " ") contains " integration-dotnet " || (" " + FIXTURE_LANES + " ") contains " integration-ruby " || (" " + FIXTURE_LANES + " ") contains " integration-php " || (" " + FIXTURE_LANES + " ") contains " integration-beam ")'
     environment:
       TRUNK_API_TOKEN:
         from_secret: trunk_org_token

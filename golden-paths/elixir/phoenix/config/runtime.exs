@@ -21,7 +21,26 @@ if System.get_env("PHX_SERVER") do
 end
 
 config :golden_phoenix, GoldenPhoenixWeb.Endpoint,
-  http: [port: String.to_integer(System.get_env("PORT", "4000"))]
+  http: [
+    port: String.to_integer(System.get_env("PORT", "4000")),
+    thousand_island_options: [shutdown_timeout: 20_000]
+  ]
+
+# C11 (B267): OpenTelemetry exports over OTLP/HTTP (batch) only when OTEL_EXPORTER_OTLP_ENDPOINT is set; otherwise no
+# exporter (the SDK would otherwise try localhost:4318 and log every failure). The service is named here because the
+# SDK reads its resource as :opentelemetry starts, before this application does.
+case System.get_env("OTEL_EXPORTER_OTLP_ENDPOINT", "") do
+  "" ->
+    config :opentelemetry, traces_exporter: :none
+
+  endpoint ->
+    config :opentelemetry,
+      span_processor: :batch,
+      traces_exporter: :otlp,
+      resource: [service: [name: System.get_env("OTEL_SERVICE_NAME", "golden-elixir-phoenix")]]
+
+    config :opentelemetry_exporter, otlp_protocol: :http_protobuf, otlp_endpoint: endpoint
+end
 
 if config_env() == :prod do
   # The secret key base is used to sign/encrypt cookies and other secrets.

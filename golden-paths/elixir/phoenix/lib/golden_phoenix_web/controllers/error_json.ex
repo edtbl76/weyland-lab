@@ -1,21 +1,23 @@
 defmodule GoldenPhoenixWeb.ErrorJSON do
   @moduledoc """
-  This module is invoked by your endpoint in case of errors on JSON requests.
-
-  See config/config.exs.
+  C3 (B267): what reaches the endpoint's render_errors (no route, any exception) leaves as the one envelope. A 500's
+  detail goes to the log, never to the client.
   """
+  alias Golden.{ApiError, RequestPlug}
 
-  # If you want to customize a particular status code,
-  # you may add your own clauses, such as:
-  #
-  # def render("500.json", _assigns) do
-  #   %{errors: %{detail: "Internal Server Error"}}
-  # end
-
-  # By default, Phoenix returns the status message from
-  # the template name. For example, "404.json" becomes
-  # "Not Found".
-  def render(template, _assigns) do
-    %{errors: %{detail: Phoenix.Controller.status_message_from_template(template)}}
+  def render("404.json", %{conn: conn}) do
+    envelope(ApiError.not_found("no route for #{conn.method} #{conn.request_path}"), conn)
   end
+
+  def render(template, %{conn: conn} = assigns) do
+    if Map.has_key?(assigns, :reason) do
+      Golden.Runtime.log(Golden.Runtime.current(), Golden.Http.error_line(RequestPlug.request_id(conn), assigns.reason))
+    end
+
+    status = template |> String.split(".") |> hd() |> String.to_integer()
+    error = if status >= 500, do: ApiError.internal(), else: %ApiError{status: status, code: "error", message: "error"}
+    envelope(error, conn)
+  end
+
+  defp envelope(error, conn), do: Jason.decode!(Golden.Http.envelope(error, RequestPlug.request_id(conn)))
 end

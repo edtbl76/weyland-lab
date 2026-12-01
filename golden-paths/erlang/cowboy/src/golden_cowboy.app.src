@@ -1,10 +1,11 @@
-%% Golden path — Erlang / Cowboy (B160-style). OTP application resource file.
 {application, golden_cowboy, [
-    {description, "Golden path — Erlang / Cowboy: /health /ready /metrics /hello"},
+    {description, "Golden path — Erlang / Cowboy: the golden-path contract and deep contract v2 (B267)"},
     {vsn, "1.0.0"},
     {registered, [golden_cowboy_sup]},
     {mod, {golden_cowboy_app, []}},
-    {applications, [kernel, stdlib, cowboy]},
+    %% opentelemetry (the SDK) is NOT here: golden_cowboy_app configures it from the env, then starts it (C11). inets IS:
+    %% the OTLP exporter sends over httpc, and without inets it fails to initialise with only a warning (observed).
+    {applications, [kernel, stdlib, crypto, inets, cowboy, prometheus, opentelemetry_api]},
     {env, []},
     {modules, []},
     {licenses, ["MIT"]},

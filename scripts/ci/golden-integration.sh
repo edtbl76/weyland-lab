@@ -39,7 +39,9 @@ case "$ecosystem" in
   ruby)   dirs=("$root"/ruby/*/)   pattern='integration/*_test.rb' ;;
   # B266: Slim on FrankenPHP; the clients are require-dev (never in the image), Kafka and Postgres are PHP extensions.
   php)    dirs=("$root"/php/*/)    pattern='integration/*Test.php' ;;
-  *) echo "golden-integration: unknown ecosystem '$ecosystem' (known: python, node, jvm, kotlin, scala, clojure, go, rust, dotnet, ruby, php)" >&2; exit 2 ;;
+  # B267: the BEAM — Phoenix and Plug on one shared Elixir module (mix), Cowboy in Erlang (rebar3); one step, one image.
+  beam)   dirs=("$root"/elixir/*/ "$root"/erlang/*/) pattern='' ;;
+  *) echo "golden-integration: unknown ecosystem '$ecosystem' (known: python, node, jvm, kotlin, scala, clojure, go, rust, dotnet, ruby, php, beam)" >&2; exit 2 ;;
 esac
 
 # has_tests <dir>: the path has integration tests for this ecosystem (JVM: any *IT.java under src/test, at any depth).
@@ -54,6 +56,8 @@ has_tests() {
     grep -lqx '//go:build backends' "$1"/*_test.go 2>/dev/null
   elif [ "$ecosystem" = rust ]; then
     grep -lq 'golden_shared::integration_tests!' "$1"/src/*.rs 2>/dev/null
+  elif [ "$ecosystem" = beam ]; then
+    compgen -G "$1/integration/*_test.exs" >/dev/null || compgen -G "$1/integration/*_tests.erl" >/dev/null
   elif [ "$ecosystem" = dotnet ]; then
     [ -f "$1/IntegrationTests/IntegrationTests.csproj" ]
   else
@@ -191,6 +195,37 @@ run_ruby() {
   (cd "$1" && BUNDLE_GEMFILE="$gemfile" BUNDLE_WITH=integration WEYLAND_JUNIT_DIR="$junit_dir" \
       RUBYOPT="-r$scripts_dir/ci/ruby_junit_setup.rb" bundle exec rake test:integration) || rc=1
   rm -f "$gemfile" "$gemfile.lock"
+  for r in "$junit_dir"/*.xml; do
+    [ -f "$r" ] && cp "$r" "${2%.xml}-$(basename "$r")"
+  done
+  rm -rf -- "$junit_dir"
+  grep -qs '<testcase' "${2%.xml}"-*.xml || return 11
+  return "$rc"
+}
+
+# BEAM (B267). Elixir: the clients are `only: :integration` deps and backends/ compiles only in MIX_ENV=integration;
+# junit_formatter writes _build/integration/lib/<app>/test-junit-report.xml. Erlang: the clients and backends/ are the
+# rebar3 `integration` profile; eunit's surefire report goes where a generated copy of rebar.config says (the template
+# carries no CI plumbing, as run-lang-tests.sh does), minus surefire's 0-case TEST-file_<app>.app.xml.
+run_beam() {
+  if [ -f "$1/mix.exs" ]; then
+    (cd "$1" && MIX_ENV=integration mix deps.get >/dev/null) || return 10
+    local rc=0 r
+    (cd "$1" && MIX_ENV=integration mix test --formatter ExUnit.CLIFormatter --formatter JUnitFormatter) || rc=1
+    for r in "$1"/_build/integration/lib/*/test-junit-report.xml; do [ -f "$r" ] && cp "$r" "$2"; done
+    grep -qs '<testcase' "$2" || return 11
+    return "$rc"
+  fi
+  local config="${2%.xml}.rebar.config" junit_dir="${2%.xml}.d" rc=0 r
+  { cat "$1/rebar.config"; printf '\n{eunit_opts, [{report, {eunit_surefire, [{dir, "%s"}]}}]}.\n' "$junit_dir"; } > "$config"
+  rm -rf -- "$junit_dir"
+  mkdir -p "$junit_dir"
+  if ! (cd "$1" && REBAR_CONFIG="$config" rebar3 as integration compile); then
+    rm -f "$config"
+    return 10
+  fi
+  (cd "$1" && REBAR_CONFIG="$config" rebar3 as integration eunit) || rc=1
+  rm -f "$config" "$junit_dir"/TEST-file_*.xml
   for r in "$junit_dir"/*.xml; do
     [ -f "$r" ] && cp "$r" "${2%.xml}-$(basename "$r")"
   done

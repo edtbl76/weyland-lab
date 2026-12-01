@@ -1,0 +1,2 @@
+# B267: the image builds from source; a local _build (or the lane scratch) must never enter the context.
+_build/

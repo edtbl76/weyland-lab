@@ -1,30 +1,32 @@
 defmodule GoldenPhoenix.Application do
-  # See https://elixir.hexdocs.pm/Application.html
-  # for more information on OTP Applications
-  @moduledoc false
-
+  @moduledoc """
+  C6 + C8 (B267). Golden.Runtime.Server starts FIRST: it validates the settings and opens the store (a bad value stops
+  the application, so the release exits non-zero), then the endpoint serves. On SIGTERM the BEAM stops gracefully:
+  prep_stop/1 marks the service not ready, the endpoint (Bandit) stops accepting and drains in-flight requests
+  (shutdown_timeout, config/config.exs), and the runtime stops LAST, closing the store.
+  """
   use Application
+  alias Golden.Runtime.Server, as: RuntimeServer
 
   @impl true
   def start(_type, _args) do
     children = [
+      {RuntimeServer, GoldenPhoenix.service()},
       GoldenPhoenixWeb.Telemetry,
       {DNSCluster, query: Application.get_env(:golden_phoenix, :dns_cluster_query) || :ignore},
       {Phoenix.PubSub, name: GoldenPhoenix.PubSub},
-      # Start a worker by calling: GoldenPhoenix.Worker.start_link(arg)
-      # {GoldenPhoenix.Worker, arg},
-      # Start to serve requests, typically the last entry
       GoldenPhoenixWeb.Endpoint
     ]
 
-    # See https://elixir.hexdocs.pm/Supervisor.html
-    # for other strategies and supported options
-    opts = [strategy: :one_for_one, name: GoldenPhoenix.Supervisor]
-    Supervisor.start_link(children, opts)
+    Supervisor.start_link(children, strategy: :one_for_one, name: GoldenPhoenix.Supervisor)
   end
 
-  # Tell Phoenix to update the endpoint configuration
-  # whenever the application is updated.
+  @impl true
+  def prep_stop(state) do
+    RuntimeServer.draining()
+    state
+  end
+
   @impl true
   def config_change(changed, _new, removed) do
     GoldenPhoenixWeb.Endpoint.config_change(changed, removed)

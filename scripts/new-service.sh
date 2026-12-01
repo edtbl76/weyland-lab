@@ -56,7 +56,7 @@ mkdir -p "$dest" || die "could not create $dest"
 ( cd "$GP_DIR/$gp" && tar \
     --exclude=node_modules --exclude=dist --exclude=build --exclude=.next --exclude=.astro \
     --exclude=coverage --exclude=target --exclude=__pycache__ --exclude=.venv --exclude=.pytest_cache \
-    --exclude=selfcheck --exclude=.golden-shared --exclude=./vendor --exclude=.phpunit.result.cache -cf - . ) | ( cd "$dest" && tar -xf - ) \
+    --exclude=selfcheck --exclude=.golden-shared --exclude=./vendor --exclude=.phpunit.result.cache --exclude=./_build --exclude=./deps -cf - . ) | ( cd "$dest" && tar -xf - ) \
   || die "copy failed"
 
 # ── shared code becomes the service's own (B261) ───────────────────────────────────────────────────

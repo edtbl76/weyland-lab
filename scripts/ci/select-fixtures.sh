@@ -194,7 +194,7 @@ if len(gp_changes) != len(fixture_changes):
 INTEGRATION_LANGS = {"python": {"python"}, "node": {"javascript", "typescript"}, "jvm": {"java"},   # B263: the JVM
                      "kotlin": {"kotlin"}, "scala": {"scala"}, "clojure": {"clojure"},
                      "go": {"go"}, "rust": {"rust"}, "dotnet": {"dotnet"}, "ruby": {"ruby"},
-                     "php": {"php"}}  # B264-B266
+                     "php": {"php"}, "beam": {"elixir", "erlang"}}  # B264-B267
 
 def lane_table():
     """{lane key: {languages}} from the fixture-gated steps that run run-lang-(tests|scan).sh <lang> (key: the name
