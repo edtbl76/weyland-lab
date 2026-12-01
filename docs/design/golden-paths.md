@@ -110,7 +110,10 @@ tsconfig. (`next lint` was dropped 2026-10-27: Next.js 16 removed it, and the Ne
 the estate's persistent **buildkitd** (the Woodpecker CI builder in the `woodpecker` namespace — the
 same `buildctl` invocation and `registry.insecure=true`/buildcache flags as `scripts/ci/build-images.sh`),
 applies a run-to-completion Job that starts the image, curls `/ready` + `/hello`, asserts exit 0, and
-deletes it. Fail-closed: a build/apply failure is exit 2, a smoke failure exit 1.
+deletes it. Fail-closed: a build/apply failure is exit 2, a smoke failure exit 1. The Job's command is the path's
+`.smoke` (escaped into the manifest, so quotes are safe: CI #769) and its memory limit is 256Mi unless the path's
+optional `.smoke-memory` asks for more (a Mi/Gi quantity; the Elixir paths set 512Mi, because their smoke runs two
+BEAM VMs and was OOMKilled at 256Mi in CI #770; anything else is exit 2).
 
 **It runs in CI, not by hand.** the `golden-path-smoke` step of `.woodpecker/golden-path-1..3.yml` (one round-robin third of the paths each, `GOLDEN_PATH_SHARD`) invokes it (in a
 `moby/buildkit` step pod that also installs `kubectl`), so the golden paths are built + smoked

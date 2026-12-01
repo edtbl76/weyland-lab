@@ -102,8 +102,8 @@ cases=""; ncase=0; nfail=0
 xml_escape() { sed -e 's/&/\&amp;/g' -e 's/</\&lt;/g' -e 's/>/\&gt;/g' -e 's/"/\&quot;/g' | tr -d '\000-\010\013\014\016-\037'; }
 # The smoke Job's manifest. The .smoke command goes in a double-quoted YAML string, so its backslashes and double quotes
 # are escaped first: a raw `"` broke the YAML and `kubectl apply` for the Elixir paths (CI #769, B267).
-job_manifest() { # job_manifest <job> <name> <image> <smoke>
-  local job="$1" name="$2" image="$3" esc="${4//\\/\\\\}"
+job_manifest() { # job_manifest <job> <name> <image> <smoke> <memory limit>
+  local job="$1" name="$2" image="$3" memory="$5" esc="${4//\\/\\\\}"
   esc="${esc//\"/\\\"}"
   cat <<EOF
 apiVersion: batch/v1
@@ -121,7 +121,7 @@ spec:
         - name: smoke
           image: $image
           command: ["sh", "-c", "$esc"]
-          resources: { requests: { cpu: 25m, memory: 64Mi }, limits: { memory: 256Mi } }
+          resources: { requests: { cpu: 25m, memory: 64Mi }, limits: { memory: $memory } }
 EOF
 }
 
@@ -157,10 +157,16 @@ for p in "${paths[@]}"; do
   # `sh smoke.sh`), run via `sh -c` so it is language-agnostic. Fail closed if it is missing.
   smoke="$(cat "$GP_DIR/$p/.smoke" 2>/dev/null || true)"
   [ -n "$smoke" ] || { echo "no .smoke command for $p (add golden-paths/$p/.smoke)" >&2; exit 2; }
+  # The smoke Job's memory limit: 256Mi, unless the path asks for more in `.smoke-memory` (B267: the Elixir smokes run
+  # two BEAM VMs, the driver and the server, and were OOMKilled at 256Mi on the 16-core node in CI #770).
+  memory="$(tr -d '[:space:]' < "$GP_DIR/$p/.smoke-memory" 2>/dev/null || true)"
+  memory="${memory:-256Mi}"
+  [[ "$memory" =~ ^[1-9][0-9]*(Mi|Gi)$ ]] || {
+    echo "golden-paths/$p/.smoke-memory must be a Mi/Gi quantity such as 512Mi, not '$memory'" >&2; exit 2; }
 
   if [ "$DRY" -eq 1 ]; then
     echo "would build $image from golden-paths/$p (buildkit $BUILDKIT) and run Job $job/$NS (smoke: $smoke)"
-    [ "${GOLDEN_PATH_PRINT_MANIFEST:-}" = 1 ] && job_manifest "$job" "$name" "$image" "$smoke"
+    [ "${GOLDEN_PATH_PRINT_MANIFEST:-}" = 1 ] && job_manifest "$job" "$name" "$image" "$smoke" "$memory"
     continue
   fi
 
@@ -196,7 +202,7 @@ for p in "${paths[@]}"; do
 
   kubectl -n "$NS" delete job "$job" --ignore-not-found >/dev/null 2>&1
   alog="$(mktemp)"
-  if ! job_manifest "$job" "$name" "$image" "$smoke" | kubectl -n "$NS" apply -f - >"$alog" 2>&1; then
+  if ! job_manifest "$job" "$name" "$image" "$smoke" "$memory" | kubectl -n "$NS" apply -f - >"$alog" 2>&1; then
     echo "APPLY FAILED: $job" >&2; sed 's/^/  /' "$alog" >&2   # the reason in the log, not only in the JUnit report
     record "$p" "$((SECONDS - started))" "APPLY FAILED" "$(cat "$alog")"; rm -f "$alog"; broken=1; continue
   fi

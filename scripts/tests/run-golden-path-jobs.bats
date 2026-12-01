@@ -348,3 +348,25 @@ planned() { printf '%s\n' "$output" | grep -o 'would build [^ ]*' | sed 's/would
     || { echo "the manifest is not valid YAML:"; echo "$manifest"; return 1; }
   [ "$got" = "$(cat "$GP/demo/quoted/.smoke")" ] || { echo "got: $got"; return 1; }
 }
+
+limit_of() { # limit_of <dry-run output>: the smoke container's memory limit in the printed manifest
+  printf '%s\n' "$1" | sed -n '/^apiVersion: batch\/v1$/,$p' | sed '/^dry-run/,$d' \
+    | python3 -c 'import sys, yaml; print(yaml.safe_load(sys.stdin)["spec"]["template"]["spec"]["containers"][0]["resources"]["limits"]["memory"])'
+}
+
+@test "the smoke Job's memory limit is 256Mi unless the path asks for more in .smoke-memory (B267)" {
+  # CI #770: both Elixir smokes (two BEAM VMs: the driver and the server) were OOMKilled at 256Mi on the 16-core node.
+  mkpath demo/plain
+  GOLDEN_PATH_PRINT_MANIFEST=1 run bash "$EX" --dry-run demo/plain
+  [ "$status" -eq 0 ] && [ "$(limit_of "$output")" = "256Mi" ] || { echo "$output"; return 1; }
+  mkpath demo/beam; printf '512Mi\n' > "$GP/demo/beam/.smoke-memory"
+  GOLDEN_PATH_PRINT_MANIFEST=1 run bash "$EX" --dry-run demo/beam
+  [ "$status" -eq 0 ] && [ "$(limit_of "$output")" = "512Mi" ] || { echo "$output"; return 1; }
+}
+
+@test "a .smoke-memory that is not a Mi/Gi quantity fails closed with a reason (exit 2) (B267)" {
+  mkpath demo/bad; printf 'lots\n' > "$GP/demo/bad/.smoke-memory"
+  run bash "$EX" --dry-run demo/bad
+  [ "$status" -eq 2 ]
+  [[ "$output" == *".smoke-memory"*"lots"* ]] || { echo "$output"; return 1; }
+}

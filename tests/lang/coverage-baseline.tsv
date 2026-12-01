@@ -32,3 +32,10 @@ java:golden-paths/java/micronaut	39.6
 rust:golden-paths/rust/axum	63.89
 rust:golden-paths/rust/actix	63.15
 rust:golden-paths/rust/rocket	62.01
+dotnet:golden-paths/dotnet/aspnet	56.82
+ruby:golden-paths/ruby/rails	88.66
+ruby:golden-paths/ruby/sinatra	85.77
+php:golden-paths/php/slim	88.04
+elixir:golden-paths/elixir/phoenix	81.31
+elixir:golden-paths/elixir/plug	85.49
+erlang:golden-paths/erlang/cowboy	59

@@ -13,10 +13,14 @@ setup() {
   PORT=$(( 20000 + RANDOM % 20000 ))
   python3 -m http.server "$PORT" --bind 127.0.0.1 >/dev/null 2>&1 &
   LISTENER=$!
-  for _ in $(seq 1 50); do (exec 3<>"/dev/tcp/127.0.0.1/$PORT") 2>/dev/null && break; sleep 0.1; done
+  # Wait for the stand-in backend, and FAIL if it never comes up: under a loaded gate run Python can take more than the
+  # old 5 s to start, and the silent fall-through turned that into a flaky "backend unreachable" in an unrelated test.
+  local up=0
+  for _ in $(seq 1 300); do (exec 3<>"/dev/tcp/127.0.0.1/$PORT") 2>/dev/null && { up=1; break; }; sleep 0.1; done
+  [ "$up" -eq 1 ] || { echo "setup: the stand-in backend on $PORT never answered" >&2; return 1; }
   export GOLDEN_DATABASE_URL="postgresql://u:p@127.0.0.1:$PORT/db" GOLDEN_VALKEY_URL="redis://127.0.0.1:$PORT/0"
   export GOLDEN_KAFKA_BOOTSTRAP="127.0.0.1:$PORT" GOLDEN_S3_ENDPOINT="http://127.0.0.1:$PORT"
-  export GOLDEN_PATHS_ROOT="$SANDBOX/golden-paths" INTEGRATION_WAIT_S=3 LANG_JUNIT_DIR="$SANDBOX/junit"
+  export GOLDEN_PATHS_ROOT="$SANDBOX/golden-paths" INTEGRATION_WAIT_S=10 LANG_JUNIT_DIR="$SANDBOX/junit"
 }
 
 teardown() {
