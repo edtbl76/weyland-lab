@@ -10,14 +10,20 @@ setup() {
   mkdir -p "$SANDBOX/golden-paths/python/fw/integration"
   : > "$SANDBOX/golden-paths/python/fw/integration/test_backends.py"
   : > "$SANDBOX/golden-paths/python/fw/requirements-integration.txt"
-  PORT=$(( 20000 + RANDOM % 20000 ))
-  python3 -m http.server "$PORT" --bind 127.0.0.1 >/dev/null 2>&1 &
+  # The stand-in backend binds port 0 (the OS picks a free one) and writes the port it got. A random port from
+  # 20000-39999 overlapped Linux's ephemeral range (32768-60999): when an outgoing connection held it, the server could
+  # not bind, nothing answered, and an unrelated test failed "backend unreachable" (CI #771, and the earlier flakes).
+  python3 -c 'import http.server, sys
+s = http.server.HTTPServer(("127.0.0.1", 0), http.server.SimpleHTTPRequestHandler)
+open(sys.argv[1], "w").write(str(s.server_port)); s.serve_forever()' "$SANDBOX/port" >/dev/null 2>&1 &
   LISTENER=$!
-  # Wait for the stand-in backend, and FAIL if it never comes up: under a loaded gate run Python can take more than the
-  # old 5 s to start, and the silent fall-through turned that into a flaky "backend unreachable" in an unrelated test.
   local up=0
-  for _ in $(seq 1 300); do (exec 3<>"/dev/tcp/127.0.0.1/$PORT") 2>/dev/null && { up=1; break; }; sleep 0.1; done
-  [ "$up" -eq 1 ] || { echo "setup: the stand-in backend on $PORT never answered" >&2; return 1; }
+  for _ in $(seq 1 300); do
+    PORT="$(cat "$SANDBOX/port" 2>/dev/null || true)"   # not written yet: keep waiting (bats runs setup under set -e)
+    [ -n "$PORT" ] && (exec 3<>"/dev/tcp/127.0.0.1/$PORT") 2>/dev/null && { up=1; break; }
+    sleep 0.1
+  done
+  [ "$up" -eq 1 ] || { echo "setup: the stand-in backend never answered (port '${PORT:-}')" >&2; return 1; }
   export GOLDEN_DATABASE_URL="postgresql://u:p@127.0.0.1:$PORT/db" GOLDEN_VALKEY_URL="redis://127.0.0.1:$PORT/0"
   export GOLDEN_KAFKA_BOOTSTRAP="127.0.0.1:$PORT" GOLDEN_S3_ENDPOINT="http://127.0.0.1:$PORT"
   export GOLDEN_PATHS_ROOT="$SANDBOX/golden-paths" INTEGRATION_WAIT_S=10 LANG_JUNIT_DIR="$SANDBOX/junit"
