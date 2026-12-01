@@ -129,7 +129,7 @@ steps:
 
   - name: test-dotnet
     when: [{event: [manual, cron], evaluate: 'SMOKE_ONLY != "smoke" && RUN_FIXTURES != "0" && (FIXTURE_LANES == "" || (" " + FIXTURE_LANES + " ") contains " dotnet ")'}]
-    image: mcr.microsoft.com/dotnet/sdk:8.0
+    image: mcr.microsoft.com/dotnet/sdk:10.0   # B266: .NET 10 LTS (.NET 8 support ended 2026-11-10)
     environment:
       LANG_JUNIT_DIR: reports/junit   # B189 (see test-python)
       # B189 phase 2b: JunitXml.TestLogger (owner-approved 8.0.0), loaded by adapter path from here (no PackageReference)
@@ -148,7 +148,7 @@ steps:
 
   - name: scan-dotnet
     when: [{event: [manual, cron], evaluate: 'SMOKE_ONLY != "smoke" && RUN_FIXTURES != "0" && (FIXTURE_LANES == "" || (" " + FIXTURE_LANES + " ") contains " dotnet ")'}]
-    image: mcr.microsoft.com/dotnet/sdk:8.0
+    image: mcr.microsoft.com/dotnet/sdk:10.0   # B266: .NET 10 LTS (.NET 8 support ended 2026-11-10)
     commands:
       - bash scripts/run-lang-scan.sh dotnet
 

@@ -1,16 +1,18 @@
 <Project Sdk="Microsoft.NET.Sdk.Web">
-
+  <!-- Golden path — C#/.NET / ASP.NET Core minimal API (B160; deep contract v2, B266). No backend client here: they
+       live in ../Backends (the integration tier), so the published app (the image) never carries one. -->
   <PropertyGroup>
-    <TargetFramework>net8.0</TargetFramework>
+    <TargetFramework>net10.0</TargetFramework>
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
-    <AssemblyName>App</AssemblyName>
     <RootNamespace>Golden</RootNamespace>
-    <InvariantGlobalization>true</InvariantGlobalization>
+    <AssemblyName>App</AssemblyName>
   </PropertyGroup>
-
   <ItemGroup>
     <PackageReference Include="prometheus-net.AspNetCore" Version="8.2.1" />
+    <PackageReference Include="Microsoft.AspNetCore.OpenApi" Version="10.0.15" />
+    <PackageReference Include="OpenTelemetry.Extensions.Hosting" Version="1.21.0" />
+    <PackageReference Include="OpenTelemetry.Exporter.OpenTelemetryProtocol" Version="1.21.0" />
+    <PackageReference Include="OpenTelemetry.Instrumentation.AspNetCore" Version="1.21.0" />
   </ItemGroup>
-
 </Project>

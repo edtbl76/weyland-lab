@@ -1,1 +1,1 @@
-sh smoke.sh
+dotnet smoke/Smoke.dll dotnet App.dll

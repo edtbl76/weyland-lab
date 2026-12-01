@@ -32,7 +32,9 @@ case "$ecosystem" in
   go)     dirs=("$root"/go/*/)     pattern='' ;;
   # B265: the Rust paths share one crate (golden-shared), synced into each as a workspace member.
   rust)   dirs=("$root"/rust/*/)   pattern='' ;;
-  *) echo "golden-integration: unknown ecosystem '$ecosystem' (known: python, node, jvm, kotlin, scala, clojure, go, rust)" >&2; exit 2 ;;
+  # B266: .NET's backends are a project the app never references; its IntegrationTests project is outside golden.sln.
+  dotnet) dirs=("$root"/dotnet/*/) pattern='' ;;
+  *) echo "golden-integration: unknown ecosystem '$ecosystem' (known: python, node, jvm, kotlin, scala, clojure, go, rust, dotnet)" >&2; exit 2 ;;
 esac
 
 # has_tests <dir>: the path has integration tests for this ecosystem (JVM: any *IT.java under src/test, at any depth).
@@ -47,6 +49,8 @@ has_tests() {
     grep -lqx '//go:build backends' "$1"/*_test.go 2>/dev/null
   elif [ "$ecosystem" = rust ]; then
     grep -lq 'golden_shared::integration_tests!' "$1"/src/*.rs 2>/dev/null
+  elif [ "$ecosystem" = dotnet ]; then
+    [ -f "$1/IntegrationTests/IntegrationTests.csproj" ]
   else
     compgen -G "$1/$pattern" >/dev/null
   fi
@@ -142,6 +146,21 @@ run_rust() {
   printf '[profile.default.junit]\npath = "%s"\n' "$2" > "$cfg"
   (cd "$1" && cargo nextest run --workspace --locked --features backends --config-file "$cfg" -E 'test(integration)') || rc=1
   rm -f "$cfg"
+  grep -q '<testcase' "$2" 2>/dev/null || return 11
+  return "$rc"
+}
+
+# .NET (B266): the IntegrationTests project (outside golden.sln, so the unit lane never builds it) through the JUnit
+# logger the test-dotnet step extracts (JunitXml.TestLogger, sha-pinned) into JUNIT_LOGGER_DIR. No logger, or a
+# report with no <testcase>, is 11: nothing verified is never a pass.
+run_dotnet() {
+  if [ ! -d "${JUNIT_LOGGER_DIR:-}" ]; then
+    echo "golden-integration: JUNIT_LOGGER_DIR is not set, so there is no JUnit report" >&2
+    return 11
+  fi
+  local rc=0
+  (cd "$1" && dotnet test IntegrationTests/IntegrationTests.csproj --nologo --test-adapter-path "$JUNIT_LOGGER_DIR" \
+      --logger "junit;LogFilePath=$2") || rc=1
   grep -q '<testcase' "$2" 2>/dev/null || return 11
   return "$rc"
 }

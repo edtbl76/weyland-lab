@@ -45,7 +45,7 @@ lane when a new ecosystem lands under `golden-paths/` (mirror the pattern; see `
 | `test-java` | maven:3.9-temurin-21 | `test-clojure` | clojure:temurin-21-lein |
 | `test-go` | golang:1.26 | `test-cpp` | gcc:14 (trixie) |
 | `test-rust` | rust:1-slim | `test-c` | gcc:14 |
-| `test-dotnet` | dotnet/sdk:8.0 | `test-node` | node:24-alpine |
+| `test-dotnet` | dotnet/sdk:10.0 | `test-node` | node:24-alpine |
 | `test-kotlin` | gradle:8.10-jdk21 | `test-scala` | sbtscala/scala-sbt:temurin-21 |
 | `test-php` | composer:2.7 | | |
 

@@ -342,3 +342,51 @@ rust_path() { # rust_path <fw>: a Rust golden path that invokes the shared integ
   [ "$status" -eq 2 ]
   [[ "$output" == *"no integration tests found for rust"* ]]
 }
+
+dotnet_stub() { # dotnet_stub <exit> <testcases> — logs its args; `dotnet test --logger junit;LogFilePath=X` writes X
+  cat > "$SANDBOX/bin/dotnet" <<EOF
+#!/usr/bin/env bash
+echo "dotnet \$*" >> "$STUB_LOG"
+[ "\$1" = test ] || exit 0
+out=""
+for a in "\$@"; do case "\$a" in junit\;LogFilePath=*) out="\${a#junit;LogFilePath=}" ;; esac; done
+cases=""; for i in \$(seq 1 $2); do cases="\$cases<testcase classname=\"BackendsTests\" name=\"t\$i\"></testcase>"; done
+printf '<testsuites><testsuite name="IntegrationTests" tests="%s">%s</testsuite></testsuites>\n' "$2" "\$cases" > "\$out"
+exit $1
+EOF
+  chmod +x "$SANDBOX/bin/dotnet"
+  mkdir -p "$SANDBOX/junit-logger"; export JUNIT_LOGGER_DIR="$SANDBOX/junit-logger"
+}
+
+dotnet_path() { # dotnet_path <fw>: a .NET golden path with an IntegrationTests project
+  mkdir -p "$SANDBOX/golden-paths/dotnet/$1/IntegrationTests"; : > "$SANDBOX/golden-paths/dotnet/$1/IntegrationTests/IntegrationTests.csproj"
+}
+
+@test "dotnet: each path runs its IntegrationTests project with the JUnit logger (B266)" {
+  dotnet_path aspnet; dotnet_stub 0 7
+  run bash "$RUNNER" dotnet
+  [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+  grep -qE "^dotnet test IntegrationTests/IntegrationTests.csproj --nologo --test-adapter-path .*junit-logger --logger junit;LogFilePath=.*dotnet-aspnet.xml$" "$STUB_LOG"
+  [ -f "$SANDBOX/junit/integration-dotnet/dotnet-aspnet.xml" ]
+}
+
+@test "dotnet: no JUnit logger is no report: a failure, never a pass (B266)" {
+  dotnet_path aspnet; dotnet_stub 0 7; unset JUNIT_LOGGER_DIR
+  run bash "$RUNNER" dotnet
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"dotnet/aspnet (no integration report)"* ]]
+}
+
+@test "dotnet: a run whose report holds no test case verified nothing (B266)" {
+  dotnet_path aspnet; dotnet_stub 0 0
+  run bash "$RUNNER" dotnet
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"dotnet/aspnet (no integration report)"* ]]
+}
+
+@test "dotnet: no path with an IntegrationTests project is exit 2: verifying nothing is not a pass (B266)" {
+  mkdir -p "$SANDBOX/golden-paths/dotnet/aspnet"; dotnet_stub 0 7
+  run bash "$RUNNER" dotnet
+  [ "$status" -eq 2 ]
+  [[ "$output" == *"no integration tests found for dotnet"* ]]
+}

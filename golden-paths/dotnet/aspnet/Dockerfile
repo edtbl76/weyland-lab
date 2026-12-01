@@ -1,17 +1,22 @@
-# Golden path .NET / ASP.NET Core. Multi-stage: dotnet SDK build → aspnet runtime. buildkit → registry.weyland.lab/golden-dotnet-aspnet.
-FROM mcr.microsoft.com/dotnet/sdk:8.0 AS build
+# Golden path C#/.NET / ASP.NET Core (.NET 10). Multi-stage: sdk build → aspnet run. buildkit → registry.weyland.lab/golden-dotnet-aspnet.
+# The app never references ../Backends, and the guard below fails the build if a backend client is ever published.
+# smoke/ is the deep contract v2 smoke (.smoke), base library only.
+FROM mcr.microsoft.com/dotnet/sdk:10.0 AS build
 WORKDIR /src
 COPY App/App.csproj ./App/
-RUN dotnet restore App/App.csproj
-COPY App/Program.cs ./App/
-RUN dotnet publish App/App.csproj -c Release -o /app --no-restore
-FROM mcr.microsoft.com/dotnet/aspnet:8.0
+COPY Smoke/Smoke.csproj ./Smoke/
+RUN dotnet restore App/App.csproj && dotnet restore Smoke/Smoke.csproj
+COPY App/*.cs ./App/
+COPY Smoke/*.cs ./Smoke/
+RUN dotnet publish App/App.csproj -c Release -o /app --no-restore \
+ && dotnet publish Smoke/Smoke.csproj -c Release -o /app/smoke --no-restore \
+ && ls /app > /tmp/published.txt \
+ && grep -qx 'App.dll' /tmp/published.txt \
+ && if grep -E '^(Npgsql|StackExchange\.Redis|Confluent\.Kafka|AWSSDK)' /tmp/published.txt; then echo 'a backend client is in the published app' >&2; exit 1; fi
+FROM mcr.microsoft.com/dotnet/aspnet:10.0
 WORKDIR /app
-RUN useradd --uid 10001 --no-create-home --shell /usr/sbin/nologin appuser \
- && apt-get update && apt-get install -y --no-install-recommends curl && rm -rf /var/lib/apt/lists/*
+RUN useradd --uid 10001 --no-create-home --shell /usr/sbin/nologin appuser
 COPY --from=build /app ./
-COPY smoke.sh ./
 USER 10001
 EXPOSE 8080
-# .NET 8 aspnet images default ASPNETCORE_URLS to http://+:8080, so the app binds :8080.
 ENTRYPOINT ["dotnet", "App.dll"]

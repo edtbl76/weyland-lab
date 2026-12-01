@@ -225,12 +225,40 @@ steps:
       - tar -xzf /tmp/nextest.tgz -C /usr/local/cargo/bin
       - bash scripts/ci/golden-integration.sh rust
 
+  # B266: ASP.NET Core (.NET 10). The clients live in a Backends project the app never references; the IntegrationTests
+  # project (outside golden.sln) runs with the JUnit logger test-dotnet uses (JunitXml.TestLogger 8.0.0, sha-pinned).
+  - name: integration-dotnet
+    when: [{event: [manual, cron], evaluate: 'SMOKE_ONLY != "smoke" && RUN_FIXTURES != "0" && (FIXTURE_LANES == "" || (" " + FIXTURE_LANES + " ") contains " integration-dotnet ")'}]
+    image: mcr.microsoft.com/dotnet/sdk:10.0
+    environment:
+      LANG_JUNIT_DIR: reports/junit
+      JUNIT_LOGGER_DIR: /tmp/junit-logger
+      GOLDEN_DATABASE_URL: postgresql://postgres:golden@postgres:5432/golden
+      GOLDEN_VALKEY_URL: redis://valkey:6379/0
+      GOLDEN_KAFKA_BOOTSTRAP: redpanda:9092
+      GOLDEN_S3_ENDPOINT: http://minio:9000
+      GOLDEN_S3_ACCESS_KEY: golden
+      GOLDEN_S3_SECRET_KEY: golden-secret
+    backend_options:
+      kubernetes:
+        resources:
+          requests:
+            memory: 1Gi
+          limits:
+            memory: 3Gi
+    commands:
+      - sh scripts/ci/apt-install.sh --no-install-recommends unzip >/dev/null
+      - curl -sSfL --retry 5 --retry-all-errors --retry-delay 3 -o /tmp/junit-logger.nupkg https://www.nuget.org/api/v2/package/JunitXml.TestLogger/8.0.0
+      - echo "9ddfe96a19048744ced3c482ae098f4cd0f7c9d4aec8a6e2cae168244b3da30b  /tmp/junit-logger.nupkg" | sha256sum -c -
+      - mkdir -p /tmp/junit-logger && unzip -j -o -q /tmp/junit-logger.nupkg 'build/_common/*.dll' -d /tmp/junit-logger
+      - bash scripts/ci/golden-integration.sh dotnet
+
   - name: trunk-upload
     image: alpine:3.20
     when:
       - event: [manual, cron]
         status: [success, failure]
-        evaluate: 'SMOKE_ONLY != "smoke" && RUN_FIXTURES != "0" && (FIXTURE_LANES == "" || (" " + FIXTURE_LANES + " ") contains " integration-python " || (" " + FIXTURE_LANES + " ") contains " integration-node " || (" " + FIXTURE_LANES + " ") contains " integration-jvm " || (" " + FIXTURE_LANES + " ") contains " integration-kotlin " || (" " + FIXTURE_LANES + " ") contains " integration-scala " || (" " + FIXTURE_LANES + " ") contains " integration-clojure " || (" " + FIXTURE_LANES + " ") contains " integration-go " || (" " + FIXTURE_LANES + " ") contains " integration-rust ")'
+        evaluate: 'SMOKE_ONLY != "smoke" && RUN_FIXTURES != "0" && (FIXTURE_LANES == "" || (" " + FIXTURE_LANES + " ") contains " integration-python " || (" " + FIXTURE_LANES + " ") contains " integration-node " || (" " + FIXTURE_LANES + " ") contains " integration-jvm " || (" " + FIXTURE_LANES + " ") contains " integration-kotlin " || (" " + FIXTURE_LANES + " ") contains " integration-scala " || (" " + FIXTURE_LANES + " ") contains " integration-clojure " || (" " + FIXTURE_LANES + " ") contains " integration-go " || (" " + FIXTURE_LANES + " ") contains " integration-rust " || (" " + FIXTURE_LANES + " ") contains " integration-dotnet ")'
     environment:
       TRUNK_API_TOKEN:
         from_secret: trunk_org_token

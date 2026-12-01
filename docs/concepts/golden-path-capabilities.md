@@ -66,7 +66,7 @@ the reason; the path still meets the behaviour with plain code, it just has no f
 | node/express | zod (validator middleware) | error middleware | `app.use` | closure / factory | `server.close` | DI (none native) |
 | node/fastify | JSON Schema (built in) | `setErrorHandler` | hooks (`onRequest`) | decorators / plugins | `onReady`/`onClose` | — |
 | node/nestjs | `ValidationPipe` + class-validator | exception filters | middleware + interceptors | modules / providers | `OnModuleInit`, shutdown hooks | — |
-| dotnet/aspnet | DataAnnotations / minimal-API filters | `ProblemDetails` → envelope | middleware | built-in DI | `IHostedService`, graceful shutdown | — |
+| dotnet/aspnet | DataAnnotations (`Validator`) on `ItemIn`, the body's shape by hand | one middleware: an `ApiError` or any exception → the envelope (not `ProblemDetails`: the contract has one shape) | `app.Use` middleware | built-in DI | `IHostedLifecycleService` + `HostOptions.ShutdownTimeout` | — |
 | ruby/rails | strong params + ActiveModel validations | `rescue_from` | Rack middleware | Rails app config | initializers | DI (none native) |
 | ruby/sinatra | manual + dry-validation | `error` blocks | `before`/`after` filters | settings | `configure` | DI (none native) |
 | php/slim | respect/validation | error middleware | PSR-15 middleware | PHP-DI container | — | lifecycle hooks (per-request runtime) |
@@ -124,7 +124,7 @@ JWKS would be a mock; a later "auth tier" item. **Never mock a backend and count
 | JVM (Java, Kotlin, Scala, Clojure) | 7 | pgjdbc (one shared Java module for all four languages: ADR-0021) | Lettuce | kafka-clients | AWS SDK v2 |
 | Go | 4 | pgx (one shared Go module, synced as a nested module; clients compile only with `-tags backends`) | go-redis | franz-go | minio-go |
 | Rust | 3 | sqlx (one shared crate, a workspace member of each path; clients only with `--features backends`) | redis-rs | rdkafka (librdkafka from C: g++ + make in the integration step only) | aws-sdk-s3 |
-| .NET | 1 | Npgsql | StackExchange.Redis | Confluent.Kafka | AWSSDK.S3 |
+| .NET | 1 | Npgsql (a `Backends` project the app never references) | StackExchange.Redis | Confluent.Kafka | AWSSDK.S3 |
 | Ruby | 2 | pg / ActiveRecord | redis | rdkafka | aws-sdk-s3 |
 | PHP | 1 | PDO pgsql | predis | skip (needs the rdkafka C extension in the image; revisit) | aws-sdk-php |
 | BEAM (Elixir, Erlang) | 3 | Postgrex / epgsql | Redix / eredis | brod | ExAws / erlcloud |
@@ -278,6 +278,17 @@ weight (Python first, the long tail last); the clients (10-11) come after the se
   connections; Rocket answers a wrong method with 404, not 405. Gaps closed on the way: the sync header is `//` in
   `.rs` files (bats-tested), the lane never discovers a path's synced crate as its own project (bats-tested), and
   `trunk-upload` names `integration-rust`.
+- **B266, .NET (aspnet), 2026-11-30:** on v2 (35 tests through `WebApplicationFactory<Program>`, Kestrel for the
+  drain and the start/stop), image smoke OK, integration 7/7 (`integration-dotnet`), scaffold OK. .NET 8 -> .NET 10
+  (owner-approved: .NET 8 support ended 2026-11-10; .NET 10 is the LTS); C10 is native there
+  (`Microsoft.AspNetCore.OpenApi`, `/openapi/v1.json`); C11 is OpenTelemetry's ASP.NET Core instrumentation, its span
+  named by the route. The clients live in a `Backends` project the app never references, and the integration tests in
+  a project outside `golden.sln`, so the unit lane never builds them; the Dockerfile fails if a client assembly is
+  published (proven to fire: `Npgsql.dll`). The v2 smoke is a small console project (`Smoke/`), since the aspnet image
+  has neither Python nor curl. Idiom notes: the sdk/aspnet images set `ASPNETCORE_HTTP_PORTS=8080`, which beats a
+  test's ephemeral port unless `http_ports` is cleared; `WebApplicationFactory` disposes the clients it made, so a
+  drain test's in-flight request needs its own `HttpClient`; `StoppedAsync` of an `IHostedLifecycleService` runs after
+  the server drained, the place to close the store.
 
 ## Risks
 

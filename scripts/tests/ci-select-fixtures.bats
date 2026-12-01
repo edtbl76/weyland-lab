@@ -440,9 +440,18 @@ YML
   [[ "$output" == *"FIXTURE_LANES='integration-rust rust'"* ]] || { echo "$output"; return 1; }
 }
 
+@test "--plan: a change to the .NET golden path selects integration-dotnet (B266)" {
+  plan_wp_integration "$STUB_DIR/wp.yml"
+  printf '  - name: test-dotnet\n    when: [{event: [manual, cron], evaluate: \x27RUN_FIXTURES != "0"\x27}]\n    commands: [bash scripts/run-lang-tests.sh dotnet]\n  - name: integration-dotnet\n    when: [{event: [manual, cron], evaluate: \x27RUN_FIXTURES != "0"\x27}]\n    commands: [bash scripts/ci/golden-integration.sh dotnet]\n' >> "$STUB_DIR/wp.yml"
+  SELECT_CHANGED_FILES='golden-paths/dotnet/aspnet/App/Program.cs' SELECT_WOODPECKER_HEAD="$STUB_DIR/wp.yml" \
+    SELECT_LANG_ROOTS=$'javascript golden-paths/node/express\ndotnet golden-paths/dotnet/aspnet' CI_LANGS_FILE="$MANIFEST" run bash "$GUARD" --plan
+  [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+  [[ "$output" == *"FIXTURE_LANES='dotnet integration-dotnet'"* ]] || { echo "$output"; return 1; }
+}
+
 @test "--plan: an integration step for an ecosystem with no lane mapping stays the full matrix, never a silent skip" {
   plan_wp_integration "$STUB_DIR/wp.yml"
-  printf '  - name: integration-dotnet\n    when: [{event: [manual, cron], evaluate: \x27RUN_FIXTURES != "0"\x27}]\n    commands: [bash scripts/ci/golden-integration.sh dotnet]\n' >> "$STUB_DIR/wp.yml"
+  printf '  - name: integration-cobol\n    when: [{event: [manual, cron], evaluate: \x27RUN_FIXTURES != "0"\x27}]\n    commands: [bash scripts/ci/golden-integration.sh cobol]\n' >> "$STUB_DIR/wp.yml"
   SELECT_CHANGED_FILES='golden-paths/node/express/src/app.js' SELECT_WOODPECKER_HEAD="$STUB_DIR/wp.yml" \
     SELECT_LANG_ROOTS=$'javascript golden-paths/node/express' CI_LANGS_FILE="$MANIFEST" run bash "$GUARD" --plan
   [ "$status" -eq 0 ] || { echo "$output"; return 1; }
