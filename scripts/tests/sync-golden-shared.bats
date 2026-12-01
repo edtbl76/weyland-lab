@@ -166,3 +166,18 @@ teardown() { rm -rf "$ROOT"; }
   head -1 "$ROOT/golden-paths/rust/axum/shared/src/lib.rs" | grep -q '^// GENERATED from golden-paths-shared/rust/shared/src/lib.rs'
   head -1 "$ROOT/golden-paths/rust/axum/shared/Cargo.toml" | grep -q '^# GENERATED from golden-paths-shared/rust/shared/Cargo.toml'
 }
+
+@test "the long tail's shared source (longtail/) syncs into every long-tail path that opts in, stamped with # (B268)" {
+  mkdir -p "$ROOT/golden-paths-shared/longtail/smoke" "$ROOT/golden-paths/perl/mojolicious" "$ROOT/golden-paths/lua/openresty" "$ROOT/golden-paths/c/libmicrohttpd"
+  printf '#!/bin/sh\necho smoke\n' > "$ROOT/golden-paths-shared/longtail/smoke/v2_smoke.sh"
+  : > "$ROOT/golden-paths/perl/mojolicious/.golden-shared"; : > "$ROOT/golden-paths/lua/openresty/.golden-shared"
+  run bash "$SYNC"
+  [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+  for p in perl/mojolicious lua/openresty; do
+    head -1 "$ROOT/golden-paths/$p/smoke/v2_smoke.sh" | grep -q '^# GENERATED from golden-paths-shared/longtail/smoke/v2_smoke.sh' \
+      || { echo "$p: $(head -1 "$ROOT/golden-paths/$p/smoke/v2_smoke.sh")"; return 1; }
+  done
+  [ ! -e "$ROOT/golden-paths/c/libmicrohttpd/smoke/v2_smoke.sh" ]          # not opted in
+  run bash "$SYNC" --check
+  [ "$status" -eq 0 ]
+}

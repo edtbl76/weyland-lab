@@ -586,3 +586,33 @@ beam_paths() { # an Elixir path and an Erlang path, each with integration tests
   [ "$status" -eq 2 ]
   [[ "$output" == *"no integration tests found for beam"* ]]
 }
+
+perl_path() { # perl_path <fw>: a Perl golden path with integration/*.t
+  mkdir -p "$SANDBOX/golden-paths/perl/$1/integration"; : > "$SANDBOX/golden-paths/perl/$1/cpanfile"
+  printf 'use Test::More; ok 1, "pg"; done_testing;\n' > "$SANDBOX/golden-paths/perl/$1/integration/items_backends.t"
+}
+
+@test "perl: Postgres only: the other backends' settings are not required (B268: the long tail)" {
+  perl_path mojolicious; stub cpanm 0 ok
+  unset GOLDEN_VALKEY_URL GOLDEN_KAFKA_BOOTSTRAP GOLDEN_S3_ENDPOINT
+  run bash "$RUNNER" perl
+  [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+  [[ "$output" != *"valkey"* && "$output" != *"redpanda"* && "$output" != *"minio"* ]]
+  grep -qE '^cpanm .*--with-feature=integration --installdeps \.' "$STUB_LOG"
+  grep -q '<testcase' "$SANDBOX/junit/integration-perl/perl-mojolicious.xml"
+}
+
+@test "perl: a failed cpanm is named as the client install (B268)" {
+  perl_path mojolicious; stub cpanm 1 "! Installing DBD::Pg failed"
+  run bash "$RUNNER" perl
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"perl/mojolicious (client install)"* ]]
+}
+
+@test "perl: an unreachable Postgres is exit 2, before any test runs (B268)" {
+  perl_path mojolicious; stub cpanm 0 ok
+  export GOLDEN_DATABASE_URL="postgresql://u:p@127.0.0.1:1/db"
+  run bash "$RUNNER" perl
+  [ "$status" -eq 2 ]
+  [[ "$output" == *"postgres"*"unreachable"* ]]
+}

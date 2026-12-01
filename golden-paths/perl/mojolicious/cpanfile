@@ -1,10 +1,77 @@
-# Golden path Perl / Mojolicious — dependency manifest (the perl lane root marker).
-# `cpanm --installdeps .` reads this. Mojolicious is pure-Perl (no XS/compiler needed) and
-# ships Test::Mojo, so the contract tests need no extra test dependency.
+# Golden path — Perl / Mojolicious (B164; deep contract v2, B268). EVERY distribution is pinned to an exact version,
+# transitive ones too: CPAN has no lock file of its own, so this list is the lock (B268, owner-approved 2026-12-01).
+# Each is the newest release at least 14 days old (Cpanel::JSON::XS held at 4.82). Regenerate the list by installing
+# the direct dependencies into a clean local::lib and reading each install.json; never loosen a pin by hand.
 requires 'perl', '5.040';
-requires 'Mojolicious', '>= 9.0';
+
+# Runtime: Mojolicious and OpenTelemetry (C11), with everything they bring.
+requires 'Carp::Clan', '== 6.08';  # Carp-Clan-6.08
+requires 'Class::Inspector', '== 1.36';  # Class-Inspector-1.36
+requires 'Class::Method::Modifiers', '== 2.15';  # Class-Method-Modifiers-2.15
+requires 'Cpanel::JSON::XS', '== 4.82';  # Cpanel-JSON-XS-4.82
+requires 'Crypt::SysRandom', '== 0.008';  # Crypt-SysRandom-0.008
+requires 'Crypt::URandom', '== 0.55';  # Crypt-URandom-0.55
+requires 'Exporter::Tiny', '== 1.006003';  # Exporter-Tiny-1.006003
+requires 'ExtUtils::CChecker', '== 0.12';  # ExtUtils-CChecker-0.12
+requires 'ExtUtils::Config', '== 0.010';  # ExtUtils-Config-0.010
+requires 'ExtUtils::Helpers', '== 0.028';  # ExtUtils-Helpers-0.028
+requires 'ExtUtils::InstallPaths', '== 0.015';  # ExtUtils-InstallPaths-0.015
+requires 'Feature::Compat::Defer', '== 0.02';  # Feature-Compat-Defer-0.02
+requires 'Feature::Compat::Try', '== 0.05';  # Feature-Compat-Try-0.05
+requires 'File::Share', '== 0.27';  # File-Share-0.27
+requires 'File::ShareDir', '== 1.118';  # File-ShareDir-1.118
+requires 'File::ShareDir::Install', '== 0.14';  # File-ShareDir-Install-0.14
+requires 'Future', '== 0.54';  # Future-0.54
+requires 'Future::AsyncAwait', '== 0.71';  # Future-AsyncAwait-0.71
+requires 'IO::Async', '== 0.805';  # IO-Async-0.805
+requires 'JSON::MaybeXS', '== 1.004008';  # JSON-MaybeXS-1.004008
+requires 'Log::Any', '== 1.720';  # Log-Any-1.720
+requires 'MIME::Base32', '== 1.303';  # MIME-Base32-1.303
+requires 'Metrics::Any', '== 0.10';  # Metrics-Any-0.10
+requires 'Module::Build', '== 0.4234';  # Module-Build-0.4234
+requires 'Module::Build::Tiny', '== 0.053';  # Module-Build-Tiny-0.053
+requires 'Module::Pluggable', '== 6.4';  # Module-Pluggable-6.4
+requires 'Module::Runtime', '== 0.018';  # Module-Runtime-0.018
+requires 'Mojolicious', '== 9.54';  # Mojolicious-9.54
+requires 'Mutex', '== 1.011';  # Mutex-1.011
+requires 'Object::Pad', '== 0.825';  # Object-Pad-0.825
+requires 'OpenTelemetry', '== 0.040';  # OpenTelemetry-0.040
+requires 'OpenTelemetry::Exporter::OTLP', '== 0.022';  # OpenTelemetry-Exporter-OTLP-0.022
+requires 'OpenTelemetry::SDK', '== 0.101';  # OpenTelemetry-SDK-0.101
+requires 'Path::Tiny', '== 0.150';  # Path-Tiny-0.150
+requires 'Readonly', '== 2.05';  # Readonly-2.05
+requires 'Ref::Util', '== 0.204';  # Ref-Util-0.204
+requires 'Ref::Util::XS', '== 0.117';  # Ref-Util-XS-0.117
+requires 'Sentinel', '== 0.07';  # Sentinel-0.07
+requires 'Struct::Dumb', '== 0.16';  # Struct-Dumb-0.16
+requires 'Syntax::Keyword::Dynamically', '== 0.14';  # Syntax-Keyword-Dynamically-0.14
+requires 'Syntax::Keyword::Match', '== 0.15';  # Syntax-Keyword-Match-0.15
+requires 'URI', '== 5.40';  # URI-5.40
+requires 'URL::Encode', '== 0.03';  # URL-Encode-0.03
+requires 'UUID::URandom', '== 0.001';  # UUID-URandom-0.001
+requires 'X::Tiny', '== 0.22';  # X-Tiny-0.22
+requires 'XS::Parse::Keyword', '== 0.51';  # XS-Parse-Keyword-0.51
+requires 'XS::Parse::Sublike', '== 0.42';  # XS-Parse-Sublike-0.42
+requires 'isa', '== 2.001';  # isa-2.001
+
+# The integration tier's Postgres client (Mojo::Pg over DBD::Pg, which needs libpq): `cpanm --with-feature=integration`
+# in the integration step only; the image never installs it, and its Dockerfile fails if DBD::Pg is there.
+feature 'integration', 'the integration tier: Postgres through Mojo::Pg' => sub {
+  requires 'Clone::Choose', '== 0.010';  # Clone-Choose-0.010
+  requires 'DBD::Pg', '== 3.21.2';  # DBD-Pg-3.21.2
+  requires 'DBI', '== 1.656';  # DBI-1.656
+  requires 'Hash::Merge', '== 0.302';  # Hash-Merge-0.302
+  requires 'MRO::Compat', '== 0.15';  # MRO-Compat-0.15
+  requires 'Mojo::Pg', '== 5.01';  # Mojo-Pg-5.01
+  requires 'Mojo::SQL', '== 0.02';  # Mojo-SQL-0.02
+  requires 'Moo', '== 2.005005';  # Moo-2.005005
+  requires 'Role::Tiny', '== 2.002005';  # Role-Tiny-2.002005
+  requires 'SQL::Abstract', '== 2.000003';  # SQL-Abstract-2.000003
+  requires 'SQL::Abstract::Pg', '== 1.01';  # SQL-Abstract-Pg-1.01
+  requires 'Sub::Quote', '== 2.006009';  # Sub-Quote-2.006009
+  requires 'Test::Deep', '== 1.205';  # Test-Deep-1.205
+};
 
 on 'develop' => sub {
-    # `perlcritic` — the perl scan lane. Install with `cpanm --with-develop --installdeps .`.
     requires 'Perl::Critic';
 };

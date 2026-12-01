@@ -1,0 +1,4 @@
+# Perl::Critic for the golden path (B268). Findings are advisory (the scan lane counts them, never gates).
+# Subroutine SIGNATURES (sub f ($x) {...}, from Mojo::Base -signatures) read as prototypes to Perl::Critic, which predates
+# them: every signature was a false "prototypes used" finding.
+[-Subroutines::ProhibitSubroutinePrototypes]

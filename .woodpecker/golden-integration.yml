@@ -307,12 +307,24 @@ steps:
       - mix local.hex --force && mix local.rebar --force
       - export PATH="$(dirname "$(find "$HOME/.mix" -name rebar3 -type f | head -1)"):$PATH" && bash scripts/ci/golden-integration.sh beam
 
+  # B268: the long tail is Postgres only (the other sidecars run, unused). Perl: Mojo::Pg over DBD::Pg, the cpanfile's
+  # integration feature; libpq for DBD::Pg here only; TAP -> JUnit through scripts/ci/tap2junit.pl (core Perl).
+  - name: integration-perl
+    when: [{event: [manual, cron], evaluate: 'SMOKE_ONLY != "smoke" && RUN_FIXTURES != "0" && (FIXTURE_LANES == "" || (" " + FIXTURE_LANES + " ") contains " integration-perl ")'}]
+    image: perl:5.40
+    environment:
+      LANG_JUNIT_DIR: reports/junit
+      GOLDEN_DATABASE_URL: postgresql://postgres:golden@postgres:5432/golden
+    commands:
+      - sh scripts/ci/apt-install.sh --no-install-recommends libpq-dev >/dev/null
+      - bash scripts/ci/golden-integration.sh perl
+
   - name: trunk-upload
     image: alpine:3.20
     when:
       - event: [manual, cron]
         status: [success, failure]
-        evaluate: 'SMOKE_ONLY != "smoke" && RUN_FIXTURES != "0" && (FIXTURE_LANES == "" || (" " + FIXTURE_LANES + " ") contains " integration-python " || (" " + FIXTURE_LANES + " ") contains " integration-node " || (" " + FIXTURE_LANES + " ") contains " integration-jvm " || (" " + FIXTURE_LANES + " ") contains " integration-kotlin " || (" " + FIXTURE_LANES + " ") contains " integration-scala " || (" " + FIXTURE_LANES + " ") contains " integration-clojure " || (" " + FIXTURE_LANES + " ") contains " integration-go " || (" " + FIXTURE_LANES + " ") contains " integration-rust " || (" " + FIXTURE_LANES + " ") contains " integration-dotnet " || (" " + FIXTURE_LANES + " ") contains " integration-ruby " || (" " + FIXTURE_LANES + " ") contains " integration-php " || (" " + FIXTURE_LANES + " ") contains " integration-beam ")'
+        evaluate: 'SMOKE_ONLY != "smoke" && RUN_FIXTURES != "0" && (FIXTURE_LANES == "" || (" " + FIXTURE_LANES + " ") contains " integration-python " || (" " + FIXTURE_LANES + " ") contains " integration-node " || (" " + FIXTURE_LANES + " ") contains " integration-jvm " || (" " + FIXTURE_LANES + " ") contains " integration-kotlin " || (" " + FIXTURE_LANES + " ") contains " integration-scala " || (" " + FIXTURE_LANES + " ") contains " integration-clojure " || (" " + FIXTURE_LANES + " ") contains " integration-go " || (" " + FIXTURE_LANES + " ") contains " integration-rust " || (" " + FIXTURE_LANES + " ") contains " integration-dotnet " || (" " + FIXTURE_LANES + " ") contains " integration-ruby " || (" " + FIXTURE_LANES + " ") contains " integration-php " || (" " + FIXTURE_LANES + " ") contains " integration-beam " || (" " + FIXTURE_LANES + " ") contains " integration-perl ")'
     environment:
       TRUNK_API_TOKEN:
         from_secret: trunk_org_token

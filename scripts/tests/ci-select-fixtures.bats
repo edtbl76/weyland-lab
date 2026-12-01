@@ -476,6 +476,15 @@ YML
   [[ "$output" == *"FIXTURE_LANES='erlang integration-beam'"* ]] || { echo "$output"; return 1; }
 }
 
+@test "--plan: a change to the Perl golden path selects integration-perl (B268)" {
+  plan_wp_integration "$STUB_DIR/wp.yml"
+  printf '  - name: test-perl\n    when: [{event: [manual, cron], evaluate: \x27RUN_FIXTURES != "0"\x27}]\n    commands: [bash scripts/run-lang-tests.sh perl]\n  - name: integration-perl\n    when: [{event: [manual, cron], evaluate: \x27RUN_FIXTURES != "0"\x27}]\n    commands: [bash scripts/ci/golden-integration.sh perl]\n' >> "$STUB_DIR/wp.yml"
+  SELECT_CHANGED_FILES='golden-paths/perl/mojolicious/lib/GoldenPerlMojolicious.pm' SELECT_WOODPECKER_HEAD="$STUB_DIR/wp.yml" \
+    SELECT_LANG_ROOTS=$'javascript golden-paths/node/express\nperl golden-paths/perl/mojolicious' CI_LANGS_FILE="$MANIFEST" run bash "$GUARD" --plan
+  [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+  [[ "$output" == *"FIXTURE_LANES='integration-perl perl'"* ]] || { echo "$output"; return 1; }
+}
+
 @test "--plan: an integration step for an ecosystem with no lane mapping stays the full matrix, never a silent skip" {
   plan_wp_integration "$STUB_DIR/wp.yml"
   printf '  - name: integration-cobol\n    when: [{event: [manual, cron], evaluate: \x27RUN_FIXTURES != "0"\x27}]\n    commands: [bash scripts/ci/golden-integration.sh cobol]\n' >> "$STUB_DIR/wp.yml"

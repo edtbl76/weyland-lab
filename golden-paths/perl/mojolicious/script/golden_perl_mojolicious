@@ -1,13 +1,43 @@
 #!/usr/bin/env perl
 
-# Golden path — Perl / Mojolicious (B164). Binds 0.0.0.0:8080 and serves the contract app.
-# Runs a foreground Mojo::Server::Daemon (single process, clean SIGTERM) so the smoke can
-# start/stop it — not hypnotoad, which daemonises.
+# Golden path — Perl / Mojolicious (B164; deep contract v2, B268). Serves the app on $PORT (default 8080) with a
+# foreground Mojo::Server::Daemon (one process; not hypnotoad, which daemonises). C6 + C8:
+#   start   settings and the store from the env (a bad value: the reason on stderr, exit 1), the tracer, then the store
+#           opens; the daemon listens only after that, so /ready is never 200 before it.
+#   stop    SIGTERM marks the service not ready and stops gracefully: no new connections, in-flight requests finish
+#           (Mojo::IOLoop->stop_gracefully); then the store closes and the tracer sends what is left.
 use Mojo::Base -strict;
 use FindBin;
 use lib "$FindBin::Bin/../lib";
+use Mojo::IOLoop;
+use Mojo::JSON qw(encode_json);
 use Mojo::Server::Daemon;
+use GoldenPerlMojolicious;
+use Golden::Runtime;
+use Golden::Tracing;
 
-my $daemon = Mojo::Server::Daemon->new( listen => ['http://*:8080'] );
-$daemon->build_app('GoldenPerlMojolicious');
-$daemon->run;
+my $runtime = eval { Golden::Runtime->from_env(\%ENV) };
+if (!$runtime) {
+    my $reason = $@ =~ s/\s+\z//r;
+    print STDERR encode_json({event => 'startup_refused', error => $reason}), "\n";
+    exit 1;
+}
+Golden::Tracing::setup($GoldenPerlMojolicious::SERVICE_NAME, \%ENV);
+$runtime->open;
+
+my $app = GoldenPerlMojolicious->new;
+$app->runtime($runtime);
+my $daemon = Mojo::Server::Daemon->new(app => $app, listen => ['http://*:' . ($ENV{PORT} || 8080)], silent => 1);
+$daemon->start;
+$runtime->write(encode_json({event => 'started', service => $GoldenPerlMojolicious::SERVICE_NAME}));
+
+local $SIG{TERM} = local $SIG{INT} = sub {
+    $runtime->draining;
+    Mojo::IOLoop->stop_gracefully;
+};
+Mojo::IOLoop->start;
+
+$runtime->close;
+$runtime->write(encode_json({event => 'store_closed'}));
+Golden::Tracing::shutdown();
+exit 0;

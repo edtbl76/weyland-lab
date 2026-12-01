@@ -1,12 +1,17 @@
-# Golden path Perl / Mojolicious. Multi-stage: perl:5.40 build (cpanm --installdeps into a
-# self-contained local::lib) -> perl:5.40-slim run. buildkit -> registry.weyland.lab/golden-perl-mojolicious.
+# Golden path Perl / Mojolicious (B164; deep contract v2, B268). Multi-stage: perl:5.40 build (cpanm --installdeps into
+# a self-contained local::lib, every distribution pinned in the cpanfile) -> perl:5.40-slim run.
+# buildkit -> registry.weyland.lab/golden-perl-mojolicious.
 FROM perl:5.40 AS build
 WORKDIR /app
 COPY cpanfile ./
-# Install runtime + test deps into /app/local (local::lib layout) so the runtime stage carries
-# no build toolchain. Mojolicious is pure-Perl, so no compiler is exercised here.
+# The runtime set only: the cpanfile's `integration` feature (Mojo::Pg, DBD::Pg) is never installed here.
 RUN cpanm --local-lib=/app/local --installdeps --notest .
-COPY . .
+# The integration tier's client never reaches the image; fail the build if it did.
+RUN if find /app/local -path '*DBD/Pg*' -o -path '*Mojo/Pg.pm' | grep -q .; then \
+      echo "integration client (DBD::Pg / Mojo::Pg) is in the image" >&2; exit 1; fi
+COPY lib ./lib
+COPY script ./script
+COPY smoke ./smoke
 
 # Minimal non-root runtime: the interpreter + the vendored deps + curl/sh for the .smoke harness.
 FROM perl:5.40-slim
@@ -16,7 +21,7 @@ RUN apt-get update \
   && rm -rf /var/lib/apt/lists/* \
   && useradd -u 10001 -m appuser
 COPY --from=build /app /app
-ENV PERL5LIB=/app/local/lib/perl5
+ENV PERL5LIB=/app/local/lib/perl5 PORT=8080
 ENV PATH=/app/local/bin:$PATH
 USER 10001
 EXPOSE 8080

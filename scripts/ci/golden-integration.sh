@@ -41,7 +41,15 @@ case "$ecosystem" in
   php)    dirs=("$root"/php/*/)    pattern='integration/*Test.php' ;;
   # B267: the BEAM — Phoenix and Plug on one shared Elixir module (mix), Cowboy in Erlang (rebar3); one step, one image.
   beam)   dirs=("$root"/elixir/*/ "$root"/erlang/*/) pattern='' ;;
-  *) echo "golden-integration: unknown ecosystem '$ecosystem' (known: python, node, jvm, kotlin, scala, clojure, go, rust, dotnet, ruby, php, beam)" >&2; exit 2 ;;
+  # B268: the long tail is Postgres only, by design (the catalog: Valkey, Kafka and S3 are matrix cost without lab value).
+  perl)   dirs=("$root"/perl/*/)   pattern='integration/*.t' ;;
+  *) echo "golden-integration: unknown ecosystem '$ecosystem' (known: python, node, jvm, kotlin, scala, clojure, go, rust, dotnet, ruby, php, beam, perl)" >&2; exit 2 ;;
+esac
+
+# The backends an ecosystem's integration tier needs: all four, or Postgres alone for the long tail (B268).
+case "$ecosystem" in
+  perl) backends="postgres" ;;
+  *)    backends="postgres valkey redpanda minio" ;;
 esac
 
 # has_tests <dir>: the path has integration tests for this ecosystem (JVM: any *IT.java under src/test, at any depth).
@@ -234,6 +242,16 @@ run_beam() {
   return "$rc"
 }
 
+# Perl (B268): Mojo::Pg and DBD::Pg are the cpanfile's `integration` feature, installed here only (the step brings libpq);
+# the tests are TAP, and scripts/ci/tap2junit.pl (core Perl's TAP::Parser) runs them and writes the JUnit report.
+run_perl() {
+  (cd "$1" && cpanm --quiet --notest --with-feature=integration --installdeps .) || return 10
+  local rc=0
+  (cd "$1" && perl "$scripts_dir/ci/tap2junit.pl" "$2" integration/*.t) || rc=1
+  grep -qs '<testcase' "$2" || return 11
+  return "$rc"
+}
+
 # PHP (B266): predis and aws-sdk-php are require-dev, so `composer install` brings them from the committed lock; Postgres
 # and Kafka are the pdo_pgsql and rdkafka extensions, which the integration-php step builds into its image first. A
 # missing extension is the client install, named, before any test runs. PHPUnit writes the JUnit report.
@@ -282,6 +300,7 @@ wait_for() { # wait_for <name> <host:port>
 for pair in "postgres:${GOLDEN_DATABASE_URL:-}" "valkey:${GOLDEN_VALKEY_URL:-}" \
             "redpanda:${GOLDEN_KAFKA_BOOTSTRAP:-}" "minio:${GOLDEN_S3_ENDPOINT:-}"; do
   name="${pair%%:*}" url="${pair#*:}"
+  case " $backends " in *" $name "*) ;; *) continue ;; esac   # a backend this ecosystem does not use
   [ -n "$url" ] || { echo "golden-integration: backend $name has no setting; unreachable" >&2; exit 2; }
   wait_for "$name" "$(hostport "$url")" || exit 2
 done

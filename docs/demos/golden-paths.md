@@ -187,7 +187,8 @@ whose tests pass (30, 100%) and whose image passes the same smoke.
 - **B163** — deepen all 48 paths to deep contract v2: Python (B260, B261) and Node (B262) are done, and B263's Java batch
   (Spring Boot, Quarkus, Micronaut: `golden-integration: jvm OK (3 path(s))` against real backends, 2026-11-29) and
   its second batch (Ktor, http4s, Ring, Compojure: `kotlin OK`, `scala OK`, `clojure OK (2 path(s))`); Go (B264, CI
-  #758/#760) and Rust (B265, CI #763); .NET, Ruby and PHP (B266, CI #768, below). The rest are B267-B270.
+  #758/#760) and Rust (B265, CI #763); .NET, Ruby and PHP (B266, CI #768 and #772) and the BEAM (B267, CI #772), below.
+  The rest are B268-B270.
 
 **B266 in CI #768 (49fc24d4, 2026-12-01)**, read from the step logs:
 
@@ -208,3 +209,20 @@ Watched failing on the way: each process test of the PHP path under a mutation (
 store close: `the store closed while a request was in flight`); the migration race test with the advisory lock removed
 (PHP 3/3, Ruby 3/3: `42P07` / `23505`); a dev package in the PHP image (`integration/dev package vendor/predis is in
 the image`); CI #767 red on an Ubuntu mirror outage and on Sonar (7 duplicated literals, coverage 78.3% < 80%).
+
+**B267 in CI #772 (e7052f0b, 2026-12-01)**, read from the step logs:
+
+```
+test-elixir       23 tests, 0 failures, 1 excluded     (phoenix; then plug, the same; 4 of each run `mix run` for real)
+test-erlang       All 22 tests passed.                   (cowboy; 4 of them start the application in a BEAM of its own)
+integration-beam  7 tests, 0 failures (x2) ... golden-integration: beam OK (3 path(s))
+golden-path-smoke elixir/phoenix, elixir/plug, erlang/cowboy:
+                  SMOKE OK: image serves — /ready, /hello and the deep contract v2 sequence
+coverage ratchet  coverage held: phoenix 81.31%, plug 85.49%, cowboy 59%   (and .NET, Ruby, PHP: B266's lanes)
+```
+
+Watched failing on the way: a drain test that released its request at 0.5 s passed with Cowboy's drain removed (Ranch
+gives every connection 5 s), so it holds the request 6 s and now fails without the drain; the Elixir smokes broke
+`kubectl apply` (a raw `"` in the YAML, CI #769) and were then OOMKilled at 256Mi with two VMs (CI #770, read from
+kube-state-metrics); the race test without the advisory lock (3/3 per language: `42P07` / `23505`); an integration
+client made a runtime dependency (`integration client redix is in the release`).

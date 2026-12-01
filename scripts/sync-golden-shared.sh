@@ -37,7 +37,14 @@ expected() { # expected <lang> <relative file>: the copy's exact content
 
 # The golden-path languages a shared source serves: an ecosystem can span languages (B263, ADR-0021: one Java module
 # for Java, Kotlin, Scala and Clojure, which all compile Java source).
-target_langs() { case "$1" in java) echo "java kotlin scala clojure" ;; *) echo "$1" ;; esac; }
+# B268: the long tail's language-neutral half (the POSIX-sh v2 smoke) serves its ten languages.
+target_langs() {
+  case "$1" in
+    java) echo "java kotlin scala clojure" ;;
+    longtail) echo "swift dart haskell julia perl r lua ada c cpp" ;;
+    *) echo "$1" ;;
+  esac
+}
 
 # A path's .golden-shared marker may list relative paths (one per line, # comments) to SKIP: a file under one is
 # neither written nor required there (B263: Scala and Clojure write their backend test in their own framework).

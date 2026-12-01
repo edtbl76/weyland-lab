@@ -77,7 +77,7 @@ the reason; the path still meets the behaviour with plain code, it just has no f
 | dart/shelf | manual + `json_serializable` | middleware | `Pipeline` middleware | closure | `serve` + signal | validation lib |
 | haskell/scotty | aeson `FromJSON` | `defaultHandler` | WAI middleware | `ScottyT` reader | `bracket` | — |
 | julia/oxygen | StructTypes / JSON3 | middleware | `@middleware` | closure | `serve` hooks | DI (none) |
-| perl/mojolicious | `Mojolicious::Validator` | `exception` helper | hooks (`before_dispatch`) | helpers | `hook` before_server_start | — |
+| perl/mojolicious | `Mojolicious::Validator` + the tags rule | `answer()` for `Golden::ApiError`; `before_render` turns `not_found`/`exception` into the envelope | `around_dispatch` hook | the app's `runtime` attribute | the script: store open before listen; SIGTERM: `Mojo::IOLoop->stop_gracefully`, then close | OpenAPI |
 | r/plumber | manual | `pr_set_error` | filters | closure | `pr_hooks` | validation lib (none idiomatic) |
 | lua/openresty | manual + cjson | `error_page` + Lua | nginx phases (`access_by_lua`) | module tables | `init_worker_by_lua` | DI, validation lib |
 | ada/aws | manual | callback errors | AWS dispatchers | packages | AWS server start/stop | DI, validation lib |
@@ -352,6 +352,18 @@ weight (Python first, the long tail last); the clients (10-11) come after the se
   observed from the real tool in its CI image, then pinned in `scripts/tests/coverage-ratchet.bats` through a new
   `measure <lang> <dir>` verb; a tool that writes no report is a broken lane (exit 2), never 0%. Baselines are CI's
   first measurement. Kotlin, Scala and Clojure still have no extractor.
+- **B268, half 1 in progress: Perl (mojolicious), 2026-12-01:** on v2 (22 tests: 18 rows in-process through
+  Test::Mojo, 4 with the script for real: start/stop, both refusals, the drain, an exported span; each process test
+  shown Red under a mutation), image smoke OK through the long tail's shared POSIX-sh v2 smoke
+  (`golden-paths-shared/longtail/`, synced into every long-tail path that opts in), integration 4/4 against a real
+  Postgres (`integration-perl`; the long tail's tier is Postgres only), scaffold OK, perlcritic clean. CPAN has no
+  lock file, so the cpanfile pins every distribution exactly, transitive ones too (61; Cpanel::JSON::XS held at 4.82
+  for the 14-day rule). Idiom notes: Mojo::JSON escapes `/` as `\/`; Perl::Critic reads signatures as prototypes;
+  the Perl OTel SDK exports OTLP as gzip-compressed JSON when no protobuf library is installed, and its shutdown
+  returns a Future to wait on; a 48-bit hex literal is non-portable in Perl, so the lock key is decimal and the
+  integration tier asserts it equals 0x676F6C64656E (a mistyped decimal was caught that way). **Gaps closed:** the
+  integration runner waits only for the backends an ecosystem uses (the long tail: Postgres); `scripts/ci/tap2junit.pl`
+  (core Perl's TAP::Parser) turns TAP into JUnit, failing closed on no tests, a short plan or a crash.
 
 ## Risks
 

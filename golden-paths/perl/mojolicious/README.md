@@ -1,77 +1,37 @@
 # Golden path — Perl / Mojolicious
 
-The blessed paved-road **Perl** service — a Mojolicious full-app on `Mojo::Base 'Mojolicious'`.
-**Runnable · ephemeral · extendable.** Conforms to the golden-path contract
-([docs/design/golden-paths.md](../../../docs/design/golden-paths.md)): `GET /health` · `/ready` ·
-`/metrics` · `/hello`. Binds `http://*:8080` (all interfaces).
-
-## Run it (locally)
+Blessed paved-road Mojolicious service. **Runnable · ephemeral · extendable.** Meets the golden-path contract
+([docs/design/golden-paths.md](../../../docs/design/golden-paths.md): `/health` `/ready` `/metrics` `/hello`) and deep
+contract v2 ([docs/concepts/golden-path-capabilities.md](../../../docs/concepts/golden-path-capabilities.md)), B268.
 
 ```
-cpanm --installdeps .                            # installs Mojolicious (pure-Perl, no compiler)
-perl script/golden_perl_mojolicious              # then: curl localhost:8080/hello
-                                                 #   -> {"service":"golden-perl-mojolicious","message":"hello, weyland"}
+cpanm --installdeps . && prove -l t/        # the contract in-process (t/contract.t) and the service for real (t/process.t)
+prove -l selfcheck/                          # the deliberate failure (proves the lane propagates)
+cpanm --with-feature=integration --installdeps . && prove -l integration/   # Postgres (the integration-perl CI step)
+perl script/golden_perl_mojolicious         # serve on $PORT (default 8080)
 ```
 
-## Test it (the CI lane runs exactly this)
+## Deep contract v2, in Mojolicious's idiom
 
-```
-prove -l                                         # 4 contract tests pass (runs t/ only); selfcheck untouched (exit 0)
-prove -l selfcheck/                              # the deliberate failure — runs + exits non-zero (proves the lane propagates)
-perlcritic lib script                            # scan lane — Perl::Critic (cpanm --with-develop --installdeps .)
-```
-
-`prove -l` defaults to `t/` and adds `lib/` to `@INC`; the selfcheck lives OUTSIDE `t/` (in
-`selfcheck/`), so a bare `prove -l` never sees it and stays green — the failing test is reached only
-by the explicit `prove -l selfcheck/` path. `Test::Mojo` drives the app **in-process** (no live
-socket), so the contract tests need no port.
-
-## Ephemeral Job (spin up in-cluster to exercise, then tear down)
-
-Works as the Python FastAPI reference — see [../../python/fastapi/README.md](../../python/fastapi/README.md)
-and `scripts/run-golden-path-jobs.sh` (reads `.smoke`). buildkit builds
-`registry.weyland.lab/golden-perl-mojolicious`, the run-to-completion Job starts it, asserts `/ready` +
-`/hello`'s known payload via `smoke.sh`, exits 0, and is deleted. Never a Deployment.
-
-## Scaffold a REAL service FROM this
-
-```
-scripts/new-service.sh perl/mojolicious <your-service>
-```
-
-Rewrites `$SERVICE_NAME`, fills the onboarding declaration below, and gives you a runnable,
-gate-passing starting point. The declaration is what makes the scaffolded service pass the onboarding
-gates (B154/B155) **by construction** — fill each `<...>` and the guards go green:
-
-```yaml
-# --- applications.yaml (append under `applications:`) — check-onboarding-completeness.sh ---
-- {key: <your-service>, deployed: true, metrics: true, ingress: <true|false>, name: <Your Service>,
-   group: <ai-serving|data-platform|serving|...>, datahub_application: false, owns: [],
-   capabilities: [], likec4: <yourServiceCamelId>, port_component: <your-service>,
-   description: "<one line>"}
-
-# --- apis.yaml (append under `apis:`) — check-api-lifecycle.sh ---
-# Mojolicious serves no native OpenAPI, so author the spec file by hand (there is no /openapi.json
-# spec_source to capture). Point `spec` at the committed doc and omit spec_source.
-- {id: <your-service>, owner: <your-service>, kind: openapi, status: published, version: "1.0",
-   base: "http://<your-service>.weyland.svc:8080",
-   spec: docs/api/specs/<your-service>.openapi.json, consumers: []}
-```
-
-```
-# --- weyland.likec4 (add to the right zone) ---
-yourServiceCamelId = component "Your Service" "<one line>"
-```
-
-After scaffolding: author `docs/api/specs/<svc>.openapi.json`, run `scripts/gen-api-contract-lock.sh`,
-and the onboarding + API-lifecycle guards pass.
-
-## Contract compliance
-
-| Facet | This golden path |
+| Row | Here |
 |---|---|
-| HTTP surface | `/health` `/ready` `/metrics` `/hello` (`lib/GoldenPerlMojolicious.pm`, served by `script/golden_perl_mojolicious`) |
-| Self-test | `t/contract.t` (Test::More + Test::Mojo, drives the app over all four) + `selfcheck/selfcheck.t` (deliberate fail, outside `t/`) |
-| Build | multi-stage non-root `Dockerfile` (`perl:5.40` → `cpanm --installdeps` into local::lib → `perl:5.40-slim`) → `registry.weyland.lab/golden-perl-mojolicious` |
-| Observability | structured JSON log line on startup + `/metrics` (Prometheus text exposition, hello counter) |
-| Toolchain | `perl:5.40`; root marker `cpanfile`; test glob `*.t`; scan `perlcritic` |
+| C1 routing | `GET /items`, `GET /items/:id`, `POST /items` |
+| C2 validation | Mojolicious::Validator (`name`: a string of 1-64 characters) plus the tags rule; a JSON number is not a string |
+| C3 errors | a route dies with a `Golden::ApiError` and `answer()` renders the envelope; Mojolicious's own `not_found` and `exception` renderings become the envelope (a 500's detail goes to the log) |
+| C4 middleware | the `around_dispatch` hook: `X-Request-ID` + one JSON access-log line |
+| C5 metrics | Prometheus text written by hand (`Golden::Metrics`: Perl's client libraries are stale), by the matched route pattern |
+| C6 config | `Golden::Settings` at startup: a bad value prints the reason and exits 1 |
+| C7 DI | the app's `runtime` attribute: its store, settings and metrics |
+| C8 lifecycle | `script/golden_perl_mojolicious`: the store opens before the daemon listens; SIGTERM marks it not ready, `Mojo::IOLoop->stop_gracefully` finishes in-flight requests, then the store closes |
+| C9 tests | Test::Mojo in-process, and the script for real |
+| C10 OpenAPI | skipped: Mojolicious produces no native document |
+| C11 tracing | OpenTelemetry (Perl SDK) over OTLP/HTTP when `OTEL_EXPORTER_OTLP_ENDPOINT` is set: JSON, gzip-compressed |
+
+**Dependencies:** the cpanfile pins EVERY distribution, transitive ones too (CPAN has no lock file), each the newest
+release at least 14 days old. The integration tier's client (Mojo::Pg over DBD::Pg) is the cpanfile's `integration`
+feature: the image never installs it, its Dockerfile fails if it is there, and a configured `GOLDEN_DATABASE_URL` stops
+startup instead of falling back to memory. The long tail's integration tier is Postgres only, by design.
+
+**Image:** perl:5.40-slim, rootless. `.smoke`: `sh smoke/v2_smoke.sh perl script/golden_perl_mojolicious` (the long
+tail's shared POSIX-sh smoke, a synced copy of [golden-paths-shared/longtail/](../../../golden-paths-shared/longtail/)).
+Scaffold: `scripts/new-service.sh perl/mojolicious <your-service>`.
