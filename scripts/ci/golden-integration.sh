@@ -14,6 +14,7 @@ set -uo pipefail
 # shellcheck source=scripts/lib/junit.sh
 . "$(cd "$(dirname "$0")/.." && pwd)/lib/junit.sh"   # wrap_bare_cases(): Trunk counts bare <testcase>s as 0
 
+scripts_dir="$(cd "$(dirname "$0")/.." && pwd)"   # resolved once, before any `cd` into a path
 ecosystem="${1:-}"
 root="${GOLDEN_PATHS_ROOT:-$(cd "$(dirname "$0")/../.." && pwd)/golden-paths}"
 wait_s="${INTEGRATION_WAIT_S:-180}"
@@ -34,7 +35,9 @@ case "$ecosystem" in
   rust)   dirs=("$root"/rust/*/)   pattern='' ;;
   # B266: .NET's backends are a project the app never references; its IntegrationTests project is outside golden.sln.
   dotnet) dirs=("$root"/dotnet/*/) pattern='' ;;
-  *) echo "golden-integration: unknown ecosystem '$ecosystem' (known: python, node, jvm, kotlin, scala, clojure, go, rust, dotnet)" >&2; exit 2 ;;
+  # B266: Rails and Sinatra share one Ruby module; the clients sit in the Gemfile's optional `integration` group.
+  ruby)   dirs=("$root"/ruby/*/)   pattern='integration/*_test.rb' ;;
+  *) echo "golden-integration: unknown ecosystem '$ecosystem' (known: python, node, jvm, kotlin, scala, clojure, go, rust, dotnet, ruby)" >&2; exit 2 ;;
 esac
 
 # has_tests <dir>: the path has integration tests for this ecosystem (JVM: any *IT.java under src/test, at any depth).
@@ -162,6 +165,35 @@ run_dotnet() {
   (cd "$1" && dotnet test IntegrationTests/IntegrationTests.csproj --nologo --test-adapter-path "$JUNIT_LOGGER_DIR" \
       --logger "junit;LogFilePath=$2") || rc=1
   grep -q '<testcase' "$2" 2>/dev/null || return 11
+  return "$rc"
+}
+
+# Ruby (B266): the optional `integration` group (BUNDLE_WITH=integration) plus minitest-reporters (the version the
+# test-ruby step pins), through a CI-only Gemfile on top of the path's locked gems, as run-lang-tests.sh does for the
+# unit lane; scripts/ci/ruby_junit_setup.rb turns the JUnit reporter on. It writes one report per test class: each is
+# copied out as <path>-<report>.xml. No reporter version, or no <testcase>, is 11: nothing verified is never a pass.
+run_ruby() {
+  if [ -z "${RUBY_JUNIT_REPORTERS_VERSION:-}" ]; then
+    echo "golden-integration: RUBY_JUNIT_REPORTERS_VERSION is not set, so there is no JUnit report" >&2
+    return 11
+  fi
+  local gemfile="${2%.xml}.Gemfile" junit_dir="${2%.xml}.d" rc=0 r
+  printf 'eval_gemfile "%s"\ngem "minitest-reporters", "%s"\n' "$1/Gemfile" "$RUBY_JUNIT_REPORTERS_VERSION" > "$gemfile"
+  cp "$1/Gemfile.lock" "$gemfile.lock"
+  rm -rf -- "$junit_dir"
+  mkdir -p "$junit_dir" # the JUnit reporter does not create its directory (run-lang-tests.sh makes it too)
+  if ! (cd "$1" && BUNDLE_GEMFILE="$gemfile" BUNDLE_WITH=integration bundle install --quiet); then
+    rm -f "$gemfile" "$gemfile.lock"
+    return 10
+  fi
+  (cd "$1" && BUNDLE_GEMFILE="$gemfile" BUNDLE_WITH=integration WEYLAND_JUNIT_DIR="$junit_dir" \
+      RUBYOPT="-r$scripts_dir/ci/ruby_junit_setup.rb" bundle exec rake test:integration) || rc=1
+  rm -f "$gemfile" "$gemfile.lock"
+  for r in "$junit_dir"/*.xml; do
+    [ -f "$r" ] && cp "$r" "${2%.xml}-$(basename "$r")"
+  done
+  rm -rf -- "$junit_dir"
+  grep -qs '<testcase' "${2%.xml}"-*.xml || return 11
   return "$rc"
 }
 

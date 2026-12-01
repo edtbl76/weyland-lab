@@ -1,31 +1,19 @@
 # frozen_string_literal: true
 
+# Golden-path self-test (Ruby / Rails): the minimal contract and deep contract v2 (C1-C8, C11), one test per row, from
+# the shared harness (test/support/golden_contract.rb): in-process through the full Rails stack, and under Puma for
+# real. C10 (OpenAPI) is skipped for Rails: no native document (docs/concepts/golden-path-capabilities.md).
 require_relative "test_helper"
 
-# Golden-path contract tests — drive the REAL app through the full Rails stack (router + controllers).
-class ContractTest < ActionDispatch::IntegrationTest
-  test "health is ok" do
-    get "/health"
-    assert_response :success
-    assert_match "ok", response.body
-  end
+class ContractTest < Minitest::Test
+  include Golden::ContractTests
 
-  test "ready is ready" do
-    get "/ready"
-    assert_response :success
-    assert_match "ready", response.body
-  end
+  def golden_app = Rails.application
+  def service_name = GoldenController::SERVICE_NAME
+end
 
-  test "hello returns the known payload" do
-    get "/hello"
-    assert_response :success
-    assert_match "hello, weyland", response.body
-    assert_match "golden-ruby-rails", response.body
-  end
+class ProcessTest < Minitest::Test
+  include Golden::ProcessTests
 
-  test "metrics exposes prometheus" do
-    get "/metrics"
-    assert_response :success
-    assert_match "golden_hello_requests", response.body
-  end
+  def service_name = GoldenController::SERVICE_NAME
 end

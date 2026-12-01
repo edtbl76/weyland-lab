@@ -79,3 +79,34 @@ NPX_EOF
   [ "$status" -eq 0 ]
   [[ "$output" == *"scanners ran"* ]]
 }
+
+write_npx_out() { # write_npx_out <exit> <eslint output>: eslint answers with that, verbatim; every other tool is clean
+  printf '%s\n' "$2" > "$STUB_DIR/eslint.out"
+  cat > "$STUB_DIR/npx" <<NPX_EOF
+#!/usr/bin/env bash
+case "\$*" in
+  *eslint*) cat "$STUB_DIR/eslint.out"; exit $1 ;;
+  *)        echo 'clean'; exit 0 ;;
+esac
+NPX_EOF
+  chmod +x "$STUB_DIR/npx"
+}
+
+@test "a FINDING whose text says 'not found' is a finding, not a missing scanner (REGRESSION B266: rubocop)" {
+  # rubocop printed source snippets of the Ruby golden paths (`raise ApiError.not_found("item #{id} not found")`), and
+  # the bare "not found" pattern called a scanner that ran a broken lane.
+  write_npx_out 1 "src/app.js:3:7  error  'raise not_found(\"item 9 not found\")' is unused  no-unused-vars"
+  run env WEYLAND_LANG_FIXTURE_DIR="$SANDBOX/fix" WEYLAND_LANG_SCAN_ROOT="$SANDBOX/empty" \
+      bash "$SCAN" javascript
+  [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+  [[ "$output" != *"LANE BROKEN"* ]]
+  [[ "$output" == *"eslint"*"rc=1"* ]]
+}
+
+@test "the shell's own 'not found' for a missing scanner still fails the lane CLOSED" {
+  write_npx_out 127 "sh: 1: eslint: not found"
+  run env WEYLAND_LANG_FIXTURE_DIR="$SANDBOX/fix" WEYLAND_LANG_SCAN_ROOT="$SANDBOX/empty" \
+      bash "$SCAN" javascript
+  [ "$status" -eq 2 ]
+  [[ "$output" == *"LANE BROKEN: eslint is not installed"* ]]
+}

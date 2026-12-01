@@ -8,6 +8,7 @@ using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using Golden;
+using OpenTelemetry.Trace;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.AspNetCore.TestHost;
@@ -361,8 +362,17 @@ public class ContractTests
         var (url, received) = OtlpReceiver.Start();
         var h = new Harness(settings: new() { ["OTEL_EXPORTER_OTLP_ENDPOINT"] = url });
         Assert.Equal(200, (await h.Call("GET", "/health")).Status);
-        await h.DisposeAsync(); // shutting the provider down flushes the span
-        var body = await received.Task.WaitAsync(TimeSpan.FromSeconds(20));
+        // The server span can end a moment after the client has its response (CI #765 lost it to a dispose that
+        // flushed first), so flush until the receiver has it, against a deadline.
+        var provider = h.Factory.Services.GetRequiredService<OpenTelemetry.Trace.TracerProvider>();
+        var deadline = DateTime.UtcNow.AddSeconds(20);
+        while (!received.Task.IsCompleted && DateTime.UtcNow < deadline)
+        {
+            provider.ForceFlush(2000);
+            await Task.WhenAny(received.Task, Task.Delay(200));
+        }
+        await h.DisposeAsync();
+        var body = await received.Task.WaitAsync(TimeSpan.FromSeconds(1));
         Assert.Contains(Service.Name, body);
         Assert.Contains("GET /health", body);
     }

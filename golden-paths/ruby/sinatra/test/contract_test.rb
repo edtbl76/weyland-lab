@@ -1,37 +1,19 @@
 # frozen_string_literal: true
 
+# Golden-path self-test (Ruby / Sinatra): the minimal contract and deep contract v2 (C1-C8, C11), one test per row, from
+# the shared harness (test/support/golden_contract.rb): in-process through the Rack app, and under Puma for real.
+# C10 (OpenAPI) is skipped for Sinatra: no native document (docs/concepts/golden-path-capabilities.md).
 require_relative "test_helper"
 
-# Golden-path contract tests — drive the REAL Sinatra app in-process via rack-test (no server).
 class ContractTest < Minitest::Test
-  include Rack::Test::Methods
+  include Golden::ContractTests
 
-  def app
-    GoldenApp
-  end
+  def golden_app = GoldenApp
+  def service_name = GoldenApp::SERVICE_NAME
+end
 
-  def test_health_is_ok
-    get "/health"
-    assert last_response.ok?
-    assert_includes last_response.body, "ok"
-  end
+class ProcessTest < Minitest::Test
+  include Golden::ProcessTests
 
-  def test_ready_is_ready
-    get "/ready"
-    assert last_response.ok?
-    assert_includes last_response.body, "ready"
-  end
-
-  def test_hello_returns_known_payload
-    get "/hello"
-    assert last_response.ok?
-    assert_includes last_response.body, "hello, weyland"
-    assert_includes last_response.body, "golden-ruby-sinatra"
-  end
-
-  def test_metrics_exposes_prometheus
-    get "/metrics"
-    assert last_response.ok?
-    assert_includes last_response.body, "golden_hello_requests"
-  end
+  def service_name = GoldenApp::SERVICE_NAME
 end

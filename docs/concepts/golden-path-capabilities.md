@@ -67,8 +67,8 @@ the reason; the path still meets the behaviour with plain code, it just has no f
 | node/fastify | JSON Schema (built in) | `setErrorHandler` | hooks (`onRequest`) | decorators / plugins | `onReady`/`onClose` | — |
 | node/nestjs | `ValidationPipe` + class-validator | exception filters | middleware + interceptors | modules / providers | `OnModuleInit`, shutdown hooks | — |
 | dotnet/aspnet | DataAnnotations (`Validator`) on `ItemIn`, the body's shape by hand | one middleware: an `ApiError` or any exception → the envelope (not `ProblemDetails`: the contract has one shape) | `app.Use` middleware | built-in DI | `IHostedLifecycleService` + `HostOptions.ShutdownTimeout` | — |
-| ruby/rails | strong params + ActiveModel validations | `rescue_from` | Rack middleware | Rails app config | initializers | DI (none native) |
-| ruby/sinatra | manual + dry-validation | `error` blocks | `before`/`after` filters | settings | `configure` | DI (none native) |
+| ruby/rails | ActiveModel validations (`ItemForm`) | `rescue_from` + a catch-all route | Rack middleware (shared, first in the stack) | `Golden.runtime` (no native DI) | initializer + Puma hooks | DI (none native), OpenAPI |
+| ruby/sinatra | dry-validation contract | `error` blocks + `not_found` | Rack middleware (shared) | `Golden.runtime` (no native DI) | config.ru + Puma hooks | DI (none native), OpenAPI |
 | php/slim | respect/validation | error middleware | PSR-15 middleware | PHP-DI container | — | lifecycle hooks (per-request runtime) |
 | elixir/phoenix | Ecto changesets | `FallbackController` | plugs | application supervision | supervision tree | — |
 | elixir/plug | Ecto changesets (schemaless) | `Plug.ErrorHandler` | plugs | supervision | supervision tree | — |
@@ -125,7 +125,7 @@ JWKS would be a mock; a later "auth tier" item. **Never mock a backend and count
 | Go | 4 | pgx (one shared Go module, synced as a nested module; clients compile only with `-tags backends`) | go-redis | franz-go | minio-go |
 | Rust | 3 | sqlx (one shared crate, a workspace member of each path; clients only with `--features backends`) | redis-rs | rdkafka (librdkafka from C: g++ + make in the integration step only) | aws-sdk-s3 |
 | .NET | 1 | Npgsql (a `Backends` project the app never references) | StackExchange.Redis | Confluent.Kafka | AWSSDK.S3 |
-| Ruby | 2 | pg / ActiveRecord | redis | rdkafka | aws-sdk-s3 |
+| Ruby | 2 | pg (one shared module; no ActiveRecord: owner, 2026-11-30) | redis | rdkafka (precompiled gem: no C build) | aws-sdk-s3 |
 | PHP | 1 | PDO pgsql | predis | skip (needs the rdkafka C extension in the image; revisit) | aws-sdk-php |
 | BEAM (Elixir, Erlang) | 3 | Postgrex / epgsql | Redix / eredis | brod | ExAws / erlcloud |
 | Long tail (Swift, Dart, Haskell, Julia, Perl, R, Lua, Ada, C, C++) | 10 | **Postgres only** where a maintained client exists (PostgresNIO, postgres.dart, postgresql-simple, LibPQ.jl, Mojo::Pg, RPostgres, pgmoon, GNATCOLL.SQL, libpq, libpqxx) | skip | skip | skip — the long tail proves its language can reach the core store; the rest is matrix cost without lab value |
@@ -289,6 +289,24 @@ weight (Python first, the long tail last); the clients (10-11) come after the se
   test's ephemeral port unless `http_ports` is cleared; `WebApplicationFactory` disposes the clients it made, so a
   drain test's in-flight request needs its own `HttpClient`; `StoppedAsync` of an `IHostedLifecycleService` runs after
   the server drained, the place to close the store.
+- **B266, Ruby (rails, sinatra), 2026-12-01:** both on v2 (24 tests each: the shared harness's rows in-process
+  through `Rack::MockRequest`, and Puma for real for the start/stop, the refusals, the drain and tracing), image smoke OK,
+  integration 7/7 each (`integration-ruby`), scaffolds OK, rubocop clean. One shared module (`golden-paths-shared/ruby/`:
+  the runtime, the envelope and rules, a Rack middleware for C4/C5 and the span name, Prometheus metrics, OpenTelemetry,
+  the pg/redis/rdkafka/aws-sdk-s3 backends, the shared Puma config, the harness and the v2 smoke). Rails uses the
+  shared pg store, not ActiveRecord (owner-approved). The client gems sit in an optional Bundler group: the unit lane
+  and the image never install them, and the Dockerfile fails if one is (proven to fire). Idiom notes: Puma 7's
+  `after_stopped` fires as the graceful stop BEGINS (it is where the service stops being ready; the store closes in an
+  `at_exit` after the drain), and `raise_exception_on_sigterm` (default true) makes a clean stop exit non-zero;
+  OpenTelemetry Ruby's `c.use` installs nothing unless the instrumentation gem is required first, and the batch
+  processor needs an explicit flush at exit; in an API-only Rails app the Rack tracing middleware must be inserted
+  before initialization (ActionPack's Railtie loads too late from an initializer) and the route-named span comes from
+  the shared middleware; Rails 8 keeps the matched route object in `action_dispatch.route` (the pattern string is
+  computed on demand); Rails parses JSON bodies into params and raises on a malformed one inside its own parameter
+  logging, before `rescue_from` can see it, so its JSON parser is removed and the controller parses the body. **Gap
+  closed:** `run-lang-scan.sh` called a scanner "not installed" whenever its output contained "not found", and rubocop
+  quotes the code it flags (`not_found("item ... not found")`): it now matches only the shell's own forms
+  (`: not found`, `command not found`), bats-tested both ways.
 
 ## Risks
 

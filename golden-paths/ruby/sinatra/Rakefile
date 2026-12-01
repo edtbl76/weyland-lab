@@ -8,6 +8,7 @@ require "rake/testtask"
 
 Rake::TestTask.new(:test) do |t|
   t.libs << "test"
+  t.libs << "lib"
   t.test_files = FileList["test/**/*_test.rb"]
   t.warning = false
 end
@@ -21,3 +22,13 @@ namespace :test do
 end
 
 task default: :test
+
+# The integration tier (B266): against real backends, outside test/ so `rake test` never collects it; the
+# integration-ruby CI step runs it with the integration gems installed (BUNDLE_WITH=integration).
+namespace :test do
+  Rake::TestTask.new(:integration) do |t|
+    t.libs << "test"
+    t.test_files = FileList["integration/**/*_test.rb"]
+    t.warning = false
+  end
+end

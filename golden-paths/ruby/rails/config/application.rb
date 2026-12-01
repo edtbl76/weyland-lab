@@ -2,34 +2,35 @@
 
 require_relative "boot"
 
-# Minimal Rails: the framework core + Action Controller only. No Active Record, no Action View,
-# no Action Mailer — an API service needs none of them, and leaving them out keeps the boot fast
-# and the image small. This is the honest `--api --minimal` shape, hand-authored so the whole
-# golden path is legible in one directory.
 require "rails"
+require "active_model/railtie"
 require "action_controller/railtie"
+require_relative "../lib/golden"
+# C11: the Rack tracing middleware has to be in the stack before the app initializes. ActionPack's Railtie would put it
+# there, but only if its file is loaded before boot, and it loads only when the instrumentation installs (in the
+# initializer: too late). So the stack gets it here; until the SDK is configured it traces into a no-op proxy.
+require "opentelemetry/common" # the Rack middleware uses it, and loads before the SDK would require it
+require "opentelemetry/instrumentation/rack"
+require "opentelemetry/instrumentation/rails"
 
+# Golden path — Ruby / Rails 8, API only (B160; deep contract v2, B266). No Active Record: the store is the shared
+# Golden store (owner decision 2026-11-30: one adapter for both Ruby paths).
 module GoldenRails
+  # The one place a scaffolded service is renamed (scripts/new-service.sh rewrites this token); defined here so the
+  # initializers, which run before the controllers load, can name the service.
+  SERVICE_NAME = "golden-ruby-rails"
+
   class Application < Rails::Application
     config.load_defaults 8.0
-
-    # API-only: no cookies/sessions/flash middleware, no view layer.
     config.api_only = true
-
-    # A golden path is exercised ephemerally, never as a long-lived deploy, so eager loading buys
-    # nothing and reloading is irrelevant.
     config.eager_load = false
-
-    # Log to stdout so the ephemeral smoke Job's logs are visible and no log/ directory is required.
     config.logger = ActiveSupport::Logger.new($stdout)
-    config.log_level = :info
-
-    # A real service reads this from encrypted credentials or an env var; a LAN-only canary that
-    # signs nothing can carry a fixed non-secret so boot never demands credentials.
+    config.log_level = :warn # the access log is Golden's one JSON line per request
     config.secret_key_base = "golden-rails-lab-canary-not-a-secret"
-
-    # Allow any Host header — the ephemeral Job curls 127.0.0.1 and a real service sets its own
-    # allowlist. Clearing avoids Rails' host-authorization blocking the smoke.
     config.hosts.clear
+    # C4 + C5: the request id, access line and metrics wrap the whole stack, so they see every final status
+    config.middleware.insert_before 0, Golden::Middleware
+    OpenTelemetry::Instrumentation::Rack::Instrumentation.instance.install({})
+    config.middleware.insert_before 0, *OpenTelemetry::Instrumentation::Rack::Instrumentation.instance.middleware_args
   end
 end

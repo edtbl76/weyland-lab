@@ -15,3 +15,10 @@ Metrics:
   Enabled: false
 Style/StringLiterals:
   EnforcedStyle: double_quotes
+
+# The sync header names its source and the script: generated, and longer than any line a person writes.
+Layout/LineLength:
+  AllowedPatterns: ['\A# GENERATED from ']
+# The contract tests carry the row numbers (test_c4_..., test_c11_...): the names say which row they prove.
+Naming/VariableNumber:
+  Exclude: ["test/**/*"]

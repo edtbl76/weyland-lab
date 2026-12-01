@@ -69,7 +69,10 @@ run_tool() {
   # strings failed OPEN on the new one — a missing eslint on a golden path read as `rc=1` findings
   # and the lane stayed green (B153). Match the stable phrase `npx canceled` too, and fail closed.
   case "$out" in
-    *"could not determine executable"*|*"not found"*|*"npm ERR! canceled"*|*"npx canceled"*|*"missing packages and no YES option"*)
+    # The shell's own forms only (`sh: 1: eslint: not found`, `bash: x: command not found`): a bare "not found" also
+    # matched findings that QUOTE code saying it (rubocop on the Ruby golden paths' `not_found("item ... not found")`,
+    # B266), calling a scanner that ran a broken lane.
+    *"could not determine executable"*|*": not found"*|*"command not found"*|*"npm ERR! canceled"*|*"npx canceled"*|*"missing packages and no YES option"*)
       printf 'LANE BROKEN: %s is not installed in %s (npx could not resolve it)\n' "$id" "$root" >&2
       return 2 ;;
   esac

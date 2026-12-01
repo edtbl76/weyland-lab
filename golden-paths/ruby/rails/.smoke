@@ -1,1 +1,1 @@
-sh smoke.sh
+ruby smoke/v2_smoke.rb bundle exec puma -C config/puma.rb config.ru

@@ -390,3 +390,54 @@ dotnet_path() { # dotnet_path <fw>: a .NET golden path with an IntegrationTests 
   [ "$status" -eq 2 ]
   [[ "$output" == *"no integration tests found for dotnet"* ]]
 }
+
+bundle_stub() { # bundle_stub <install-exit> <test-exit> <testcases> — logs; `bundle exec rake` writes a report into WEYLAND_JUNIT_DIR
+  cat > "$SANDBOX/bin/bundle" <<EOF
+#!/usr/bin/env bash
+echo "bundle \$* BUNDLE_WITH=\${BUNDLE_WITH:-} GEMFILE=\$(basename "\${BUNDLE_GEMFILE:-}")" >> "$STUB_LOG"
+[ "\$1" = install ] && exit $1
+cases=""; for i in \$(seq 1 $3); do cases="\$cases<testcase classname=\"ItemsBackendsTest\" name=\"t\$i\"/>"; done
+mkdir -p "\$WEYLAND_JUNIT_DIR"
+printf '<testsuites><testsuite name="ItemsBackendsTest" tests="%s">%s</testsuite></testsuites>\n' "$3" "\$cases" > "\$WEYLAND_JUNIT_DIR/TEST-ItemsBackendsTest.xml"
+exit $2
+EOF
+  chmod +x "$SANDBOX/bin/bundle"
+  export RUBY_JUNIT_REPORTERS_VERSION=1.8.0
+}
+
+ruby_path() { # ruby_path <fw>: a Ruby golden path with an integration/ test
+  mkdir -p "$SANDBOX/golden-paths/ruby/$1/integration"; : > "$SANDBOX/golden-paths/ruby/$1/Gemfile"; : > "$SANDBOX/golden-paths/ruby/$1/Gemfile.lock"
+  : > "$SANDBOX/golden-paths/ruby/$1/integration/items_backends_test.rb"
+}
+
+@test "ruby: each path installs the integration group and runs rake test:integration with the JUnit reporter (B266)" {
+  ruby_path sinatra; bundle_stub 0 0 7
+  run bash "$RUNNER" ruby
+  [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+  grep -qE '^bundle install --quiet BUNDLE_WITH=integration GEMFILE=.*\.Gemfile$' "$STUB_LOG"
+  grep -qE '^bundle exec rake test:integration BUNDLE_WITH=integration GEMFILE=.*\.Gemfile$' "$STUB_LOG"
+  [ -f "$SANDBOX/junit/integration-ruby/ruby-sinatra-TEST-ItemsBackendsTest.xml" ]
+}
+
+@test "ruby: a failed install is named as the client install (B266)" {
+  ruby_path sinatra; bundle_stub 1 0 7
+  run bash "$RUNNER" ruby
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"ruby/sinatra (client install)"* ]]
+}
+
+@test "ruby: no reporter version, or a report with no test case, verified nothing (B266)" {
+  ruby_path sinatra; bundle_stub 0 0 0
+  run bash "$RUNNER" ruby
+  [ "$status" -eq 1 ] && [[ "$output" == *"ruby/sinatra (no integration report)"* ]]
+  bundle_stub 0 0 7; unset RUBY_JUNIT_REPORTERS_VERSION
+  run bash "$RUNNER" ruby
+  [ "$status" -eq 1 ] && [[ "$output" == *"ruby/sinatra (no integration report)"* ]]
+}
+
+@test "ruby: no path with integration tests is exit 2: verifying nothing is not a pass (B266)" {
+  mkdir -p "$SANDBOX/golden-paths/ruby/sinatra"; bundle_stub 0 0 7
+  run bash "$RUNNER" ruby
+  [ "$status" -eq 2 ]
+  [[ "$output" == *"no integration tests found for ruby"* ]]
+}

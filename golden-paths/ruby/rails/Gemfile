@@ -1,13 +1,32 @@
+# frozen_string_literal: true
+
 # Golden path — Ruby / Rails (B160). Contract: /health /ready /metrics /hello.
 # API-only, minimal railties: no Active Record, no Action View — just routing + controllers.
 source "https://rubygems.org"
 
 # Rails 8: ActiveSupport 8 dropped the `quirks_mode: true` argument to JSON.generate that 7.2 still
 # passed, so `render json:` works with the current json 3.x gem without pinning json back to 2.x.
-gem "rails", "~> 8.0"
+gem "opentelemetry-instrumentation-rails", "0.42.0"
 gem "puma", "~> 7.2"
+gem "rails", "~> 8.0"
+
+# Deep contract v2 (B266), shared by the Ruby golden paths (owner-approved 2026-11-30)
+gem "opentelemetry-exporter-otlp", "0.37.0"
+gem "opentelemetry-instrumentation-rack", "0.31.2"
+gem "opentelemetry-sdk", "1.13.1"
+gem "prometheus-client", "5.0.0"
 
 group :test do
+  gem "minitest", "~> 5.24"
   gem "rake"
   gem "rubocop", "~> 1.65", require: false
+end
+
+# The integration tier's clients: optional, so `bundle install` (the unit lane, the image) skips them; the
+# integration-ruby step installs them with BUNDLE_WITH=integration. Without them GOLDEN_DATABASE_URL is refused.
+group :integration, optional: true do
+  gem "aws-sdk-s3", "1.243.0"
+  gem "pg", "1.7.0"
+  gem "rdkafka", "0.31.0"
+  gem "redis", "6.0.0"
 end
