@@ -43,12 +43,13 @@ case "$ecosystem" in
   beam)   dirs=("$root"/elixir/*/ "$root"/erlang/*/) pattern='' ;;
   # B268: the long tail is Postgres only, by design (the catalog: Valkey, Kafka and S3 are matrix cost without lab value).
   perl)   dirs=("$root"/perl/*/)   pattern='integration/*.t' ;;
-  *) echo "golden-integration: unknown ecosystem '$ecosystem' (known: python, node, jvm, kotlin, scala, clojure, go, rust, dotnet, ruby, php, beam, perl)" >&2; exit 2 ;;
+  lua)    dirs=("$root"/lua/*/)    pattern='integration/*.lua' ;;
+  *) echo "golden-integration: unknown ecosystem '$ecosystem' (known: python, node, jvm, kotlin, scala, clojure, go, rust, dotnet, ruby, php, beam, perl, lua)" >&2; exit 2 ;;
 esac
 
 # The backends an ecosystem's integration tier needs: all four, or Postgres alone for the long tail (B268).
 case "$ecosystem" in
-  perl) backends="postgres" ;;
+  perl|lua) backends="postgres" ;;
   *)    backends="postgres valkey redpanda minio" ;;
 esac
 
@@ -248,6 +249,17 @@ run_perl() {
   (cd "$1" && cpanm --quiet --notest --with-feature=integration --installdeps .) || return 10
   local rc=0
   (cd "$1" && perl "$scripts_dir/ci/tap2junit.pl" "$2" integration/*.t) || rc=1
+  grep -qs '<testcase' "$2" || return 11
+  return "$rc"
+}
+
+# Lua (B268): pgmoon (and lua-resty-openssl, for Postgres's SCRAM login) are installed by the integration-lua step only;
+# the tests are resty scripts printing TAP (cosockets need OpenResty's CLI), turned into JUnit by tap2junit.
+run_lua() {
+  (cd "$1" && resty -I lua -e 'require "pgmoon"') || {
+    echo "golden-integration: pgmoon does not load in $1 (the integration-lua step installs it)" >&2; return 10; }
+  local rc=0
+  (cd "$1" && TAP_EXEC="resty -I lua" perl "$scripts_dir/ci/tap2junit.pl" "$2" integration/*.lua) || rc=1
   grep -qs '<testcase' "$2" || return 11
   return "$rc"
 }

@@ -319,12 +319,26 @@ steps:
       - sh scripts/ci/apt-install.sh --no-install-recommends libpq-dev >/dev/null
       - bash scripts/ci/golden-integration.sh perl
 
+  # B268: Lua on Postgres. pgmoon 1.18.0 (with lpeg) and lua-resty-openssl 1.9.0 (pgmoon's SCRAM login to Postgres 17)
+  # are installed here only; the tests are resty scripts printing TAP, turned into JUnit by tap2junit (perl ships in
+  # the image).
+  - name: integration-lua
+    when: [{event: [manual, cron], evaluate: 'SMOKE_ONLY != "smoke" && RUN_FIXTURES != "0" && (FIXTURE_LANES == "" || (" " + FIXTURE_LANES + " ") contains " integration-lua ")'}]
+    image: openresty/openresty:1.27.1.2-13-alpine-fat
+    environment:
+      LANG_JUNIT_DIR: reports/junit
+      GOLDEN_DATABASE_URL: postgresql://postgres:golden@postgres:5432/golden
+    commands:
+      - apk add --no-cache bash >/dev/null
+      - luarocks install lpeg 1.1.0-2 >/dev/null && luarocks install pgmoon 1.18.0-1 >/dev/null && luarocks install lua-resty-openssl 1.9.0-1 >/dev/null
+      - bash scripts/ci/golden-integration.sh lua
+
   - name: trunk-upload
     image: alpine:3.20
     when:
       - event: [manual, cron]
         status: [success, failure]
-        evaluate: 'SMOKE_ONLY != "smoke" && RUN_FIXTURES != "0" && (FIXTURE_LANES == "" || (" " + FIXTURE_LANES + " ") contains " integration-python " || (" " + FIXTURE_LANES + " ") contains " integration-node " || (" " + FIXTURE_LANES + " ") contains " integration-jvm " || (" " + FIXTURE_LANES + " ") contains " integration-kotlin " || (" " + FIXTURE_LANES + " ") contains " integration-scala " || (" " + FIXTURE_LANES + " ") contains " integration-clojure " || (" " + FIXTURE_LANES + " ") contains " integration-go " || (" " + FIXTURE_LANES + " ") contains " integration-rust " || (" " + FIXTURE_LANES + " ") contains " integration-dotnet " || (" " + FIXTURE_LANES + " ") contains " integration-ruby " || (" " + FIXTURE_LANES + " ") contains " integration-php " || (" " + FIXTURE_LANES + " ") contains " integration-beam " || (" " + FIXTURE_LANES + " ") contains " integration-perl ")'
+        evaluate: 'SMOKE_ONLY != "smoke" && RUN_FIXTURES != "0" && (FIXTURE_LANES == "" || (" " + FIXTURE_LANES + " ") contains " integration-python " || (" " + FIXTURE_LANES + " ") contains " integration-node " || (" " + FIXTURE_LANES + " ") contains " integration-jvm " || (" " + FIXTURE_LANES + " ") contains " integration-kotlin " || (" " + FIXTURE_LANES + " ") contains " integration-scala " || (" " + FIXTURE_LANES + " ") contains " integration-clojure " || (" " + FIXTURE_LANES + " ") contains " integration-go " || (" " + FIXTURE_LANES + " ") contains " integration-rust " || (" " + FIXTURE_LANES + " ") contains " integration-dotnet " || (" " + FIXTURE_LANES + " ") contains " integration-ruby " || (" " + FIXTURE_LANES + " ") contains " integration-php " || (" " + FIXTURE_LANES + " ") contains " integration-beam " || (" " + FIXTURE_LANES + " ") contains " integration-perl " || (" " + FIXTURE_LANES + " ") contains " integration-lua ")'
     environment:
       TRUNK_API_TOKEN:
         from_secret: trunk_org_token

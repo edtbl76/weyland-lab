@@ -46,3 +46,12 @@ tap() { printf '#!/usr/bin/env perl\nprint <<"TAP";\n%s\nTAP\n' "$2" > "$SANDBOX
   [ "$status" -eq 2 ]
   [[ "$output" == *"usage: tap2junit.pl"* ]]   # the reason, not just the status: perl also exits 2 for a missing script
 }
+
+@test "TAP_EXEC runs each file with another interpreter (B268: Lua's tests run under resty)" {
+  printf '#!/bin/sh\n# a stand-in interpreter that prints TAP whatever the file says\necho "1..1"; echo "ok 1 - ran under $(basename "$0") $1"\n' > "$SANDBOX/fake-resty"
+  chmod +x "$SANDBOX/fake-resty"
+  : > "$SANDBOX/items.lua"
+  TAP_EXEC="$SANDBOX/fake-resty -I lua" run perl "$T2J" "$SANDBOX/report.xml" "$SANDBOX/items.lua"
+  [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+  grep -q 'name="ran under fake-resty -I"' "$SANDBOX/report.xml" || { cat "$SANDBOX/report.xml"; return 1; }
+}

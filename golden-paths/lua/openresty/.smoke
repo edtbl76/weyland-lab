@@ -1,1 +1,1 @@
-sh smoke.sh
+sh smoke/v2_smoke.sh openresty -p /app -c /app/nginx.conf -g "daemon off;"

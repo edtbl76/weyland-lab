@@ -79,7 +79,7 @@ the reason; the path still meets the behaviour with plain code, it just has no f
 | julia/oxygen | StructTypes / JSON3 | middleware | `@middleware` | closure | `serve` hooks | DI (none) |
 | perl/mojolicious | `Mojolicious::Validator` + the tags rule | `answer()` for `Golden::ApiError`; `before_render` turns `not_found`/`exception` into the envelope | `around_dispatch` hook | the app's `runtime` attribute | the script: store open before listen; SIGTERM: `Mojo::IOLoop->stop_gracefully`, then close | OpenAPI |
 | r/plumber | manual | `pr_set_error` | filters | closure | `pr_hooks` | validation lib (none idiomatic) |
-| lua/openresty | manual + cjson | `error_page` + Lua | nginx phases (`access_by_lua`) | module tables | `init_worker_by_lua` | DI, validation lib |
+| lua/openresty | by hand (`golden.app`) | `handle()`: an API error table, or anything else as a 500 | `handle()` in `content_by_lua` (nginx's access log off) | the runtime passed to `handle()` | `init_worker_by_lua` opens; SIGQUIT drains; `exit_worker_by_lua` closes | DI, validation lib, OpenAPI, tracing (no published SDK) |
 | ada/aws | manual | callback errors | AWS dispatchers | packages | AWS server start/stop | DI, validation lib |
 | c/libmicrohttpd | manual (cJSON) | manual | request callback | manual | daemon start/stop | DI, validation, middleware (none) |
 | cpp/httplib | nlohmann/json | `set_exception_handler` | `set_pre_routing_handler` | manual | `listen`/`stop` | DI, validation lib |
@@ -364,6 +364,17 @@ weight (Python first, the long tail last); the clients (10-11) come after the se
   integration tier asserts it equals 0x676F6C64656E (a mistyped decimal was caught that way). **Gaps closed:** the
   integration runner waits only for the backends an ecosystem uses (the long tail: Postgres); `scripts/ci/tap2junit.pl`
   (core Perl's TAP::Parser) turns TAP into JUnit, failing closed on no tests, a short plan or a crash.
+- **B268, half 1: Lua (openresty), 2026-12-01:** on v2 (21 tests: 18 rows in-process through `golden.app`, the
+  handler nginx calls, under busted on OpenResty's LuaJIT; 3 with OpenResty for real: start and graceful stop, both
+  refusals, the drain, the drain shown Red when the quit is SIGTERM), image smoke OK (shared POSIX-sh smoke), integration
+  4/4 against a real Postgres (`integration-lua`, resty scripts as TAP through `tap2junit.pl`'s new `TAP_EXEC`; the race
+  test shown Red without the lock: 3 of 3 runs hit `pg_class_relname_nsp_index`), scaffold OK, luacheck clean. The base
+  is pinned to 1.27.1.2-13 (it floated on `alpine`), and the lanes moved from lua5.4 to that image's `-alpine-fat`
+  variant. C11 is skipped: opentelemetry-lua is not published to a registry (owner). Metrics are hand-written, not
+  nginx-lua-prometheus (it needs nginx shared memory, which the in-process specs do not have). Idiom notes: nginx
+  clears the environment, so each variable is named with `env`; `ngx.now()` is cached until `ngx.update_time()`;
+  SIGTERM is nginx's fast stop, so the image sets `STOPSIGNAL SIGQUIT`; pgmoon needs lua-resty-openssl for Postgres's
+  SCRAM-SHA-256 login (owner-approved, integration step only) and decodes `json` columns itself.
 
 ## Risks
 

@@ -210,6 +210,8 @@ spec:
                                                   # official image (the PHP Foundation project php/frankenphp publishes
                                                   # under its creator's namespace, so it is a one-account trust tier)
       - koalaman/shellcheck-alpine                # shellcheck
+      - openresty/openresty                       # Lua lanes + integration-lua (B268, owner 2026-12-01): OpenResty's
+                                                  # official image, published by the project's own organisation
       - mcr.microsoft.com/dotnet/sdk              # .NET lane (Microsoft's official SDK image)
       - pipelinecomponents/yamllint               # YAML lint
       - rocker/r-ver                              # R test + scan lanes (Rocker project)

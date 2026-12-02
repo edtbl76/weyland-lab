@@ -616,3 +616,35 @@ perl_path() { # perl_path <fw>: a Perl golden path with integration/*.t
   [ "$status" -eq 2 ]
   [[ "$output" == *"postgres"*"unreachable"* ]]
 }
+
+lua_path() { # lua_path <fw>: an OpenResty golden path with integration/*.lua
+  mkdir -p "$SANDBOX/golden-paths/lua/$1/integration" "$SANDBOX/golden-paths/lua/$1/lua"
+  : > "$SANDBOX/golden-paths/lua/$1/integration/items_backends.lua"
+}
+
+resty_stub() { # resty_stub <exit when asked to load pgmoon>: a TAP-printing stand-in for OpenResty's CLI
+  cat > "$SANDBOX/bin/resty" <<EOF
+#!/usr/bin/env bash
+echo "resty \$*" >> "$STUB_LOG"
+case "\$*" in *pgmoon*) exit $1 ;; esac
+echo "1..1"; echo "ok 1 - the handler on Postgres"
+EOF
+  chmod +x "$SANDBOX/bin/resty"
+}
+
+@test "lua: Postgres only; the files run under resty -I lua through tap2junit, with a JUnit report (B268)" {
+  lua_path openresty; resty_stub 0
+  unset GOLDEN_VALKEY_URL GOLDEN_KAFKA_BOOTSTRAP GOLDEN_S3_ENDPOINT
+  run bash "$RUNNER" lua
+  [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+  grep -qE '^resty -I lua .*integration/items_backends.lua$' "$STUB_LOG"
+  grep -q 'name="the handler on Postgres"' "$SANDBOX/junit/integration-lua/lua-openresty.xml"
+}
+
+@test "lua: pgmoon not loadable is the client install, before any test runs (B268)" {
+  lua_path openresty; resty_stub 1
+  run bash "$RUNNER" lua
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"lua/openresty (client install)"* ]]
+  ! grep -q 'integration/items_backends.lua' "$STUB_LOG"
+}

@@ -5,7 +5,8 @@
 #
 # Fail closed: exit 1 when any test fails, and when a file verified nothing (no tests, a plan it did not meet, a
 # non-zero exit or a parse error), naming the file; exit 2 for usage. A file runs as `perl -Ilib <file>` from the
-# current directory, as `prove -l` runs it.
+# current directory, as `prove -l` runs it, unless TAP_EXEC names another interpreter and its arguments (Lua: `resty -I
+# lua`), split on spaces.
 # Tests: scripts/tests/tap2junit.bats.
 use strict;
 use warnings;
@@ -21,7 +22,8 @@ sub xml { my $s = shift // ''; $s =~ s/&/&amp;/g; $s =~ s/</&lt;/g; $s =~ s/>/&g
 
 my ($bad, @suites) = (0);
 for my $file (@files) {
-    my $parser = TAP::Parser->new({exec => [$^X, '-Ilib', $file], merge => 1});
+    my @exec = length($ENV{TAP_EXEC} // '') ? split(' ', $ENV{TAP_EXEC}) : ($^X, '-Ilib');
+    my $parser = TAP::Parser->new({exec => [@exec, $file], merge => 1});
     my (@cases, $failures);
     while (my $result = $parser->next) {
         print $result->as_string, "\n";

@@ -268,27 +268,26 @@ steps:
       - sh scripts/ci/apt-install.sh --no-install-recommends cppcheck >/dev/null
       - bash scripts/run-lang-scan.sh cpp
 
+  # B268: the Lua path's specs run on OpenResty's own LuaJIT (cjson, ngx for the process specs, which start the real
+  # server), so the lane runs in the pinned OpenResty image whose -fat variant carries luarocks (1.31.9.1 is under 14
+  # days old). busted 2.2.0 and luacheck 1.2.0 are pinned.
   - name: test-lua
     when: [{event: [manual, cron], evaluate: 'SMOKE_ONLY != "smoke" && RUN_FIXTURES != "0" && (FIXTURE_LANES == "" || (" " + FIXTURE_LANES + " ") contains " lua ")'}]
-    image: alpine:3.20
+    image: openresty/openresty:1.27.1.2-13-alpine-fat
     environment:
       LANG_JUNIT_DIR: reports/junit
     commands:
-      # OpenResty ships LuaJIT but no luarocks; busted runs on lua5.4 (the handlers are pure string ops,
-      # version-agnostic) — install lua5.4 + luarocks + a C toolchain (busted's deps have C parts).
-      - apk add --no-cache bash lua5.4 lua5.4-dev luarocks5.4 gcc musl-dev make   # bash: the lane driver uses arrays (alpine ships only busybox sh)
-      - luarocks-5.4 install busted
-      - ln -sf /usr/bin/lua5.4 /usr/local/bin/lua
+      - apk add --no-cache bash curl >/dev/null   # bash: the lane driver uses arrays; curl: the process specs
+      - luarocks install busted 2.2.0-1 >/dev/null
       - bash scripts/run-lang-tests.sh lua --self-check
       - bash scripts/run-lang-tests.sh lua
 
   - name: scan-lua
     when: [{event: [manual, cron], evaluate: 'SMOKE_ONLY != "smoke" && RUN_FIXTURES != "0" && (FIXTURE_LANES == "" || (" " + FIXTURE_LANES + " ") contains " lua ")'}]
-    image: alpine:3.20
+    image: openresty/openresty:1.27.1.2-13-alpine-fat
     commands:
-      - apk add --no-cache bash lua5.4 lua5.4-dev luarocks5.4 gcc musl-dev make   # bash: the lane driver uses arrays (alpine ships only busybox sh)
-      - luarocks-5.4 install luacheck
-      - ln -sf /usr/bin/lua5.4 /usr/local/bin/lua
+      - apk add --no-cache bash >/dev/null
+      - luarocks install luacheck 1.2.0-1 >/dev/null
       - bash scripts/run-lang-scan.sh lua
 
   # B266: the Slim path runs under FrankenPHP worker mode, and its process tests start the real server, so the lane runs
