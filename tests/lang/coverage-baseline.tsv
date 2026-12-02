@@ -39,3 +39,5 @@ php:golden-paths/php/slim	88.04
 elixir:golden-paths/elixir/phoenix	81.31
 elixir:golden-paths/elixir/plug	85.49
 erlang:golden-paths/erlang/cowboy	59
+perl:golden-paths/perl/mojolicious	92.5
+lua:golden-paths/lua/openresty	96.35
