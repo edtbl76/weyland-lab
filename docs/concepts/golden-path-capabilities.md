@@ -392,6 +392,12 @@ weight (Python first, the long tail last); the clients (10-11) come after the se
   running (an in-flight request answered 500), so the drain is on SIGUSR2 through a libuv signal watcher and the
   image's `STOPSIGNAL` (its handle must be zeroed: Julia walks every handle at exit); a typed `id::Int` path parameter
   that fails to parse is Oxygen's own 500, so the id is validated by hand.
+- **Rust coverage baselines re-measured, 2026-12-02 (owner):** test-rust ran on the floating `rust:1-slim`, and
+  llvm-cov counts code regions differently per rustc, so the ratchet flipped with whichever toolchain a node had cached
+  (rocket 62.01 / 61.43 in #769 and #778; the tests are deterministic: four runs per path under one toolchain gave one
+  figure each). test-rust is pinned to `rust:1.99.1-slim` and prints `rustc --version`; the Rust rows were reset to the
+  1.99.1 figures (axum 64.62, actix 65.04, rocket 61.45; rocket's is lower by a compiler recount, not lost tests). A
+  Rust bump re-measures those rows in the same commit.
 
 ## Risks
 

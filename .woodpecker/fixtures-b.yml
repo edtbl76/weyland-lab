@@ -137,7 +137,10 @@ steps:
 
   - name: test-rust
     when: [{event: [manual, cron], evaluate: 'SMOKE_ONLY != "smoke" && RUN_FIXTURES != "0" && (FIXTURE_LANES == "" || (" " + FIXTURE_LANES + " ") contains " rust ")'}]
-    image: rust:1-slim
+    # Pinned (2026-12-02, owner): llvm-cov counts code regions differently per rustc, so the floating rust:1-slim made
+    # the coverage ratchet flip with whichever toolchain a node had cached (rocket 62.01 / 61.43, #769 and #778). A Rust
+    # bump is now a deliberate change that re-measures tests/lang/coverage-baseline.tsv's rust rows in the same commit.
+    image: rust:1.99.1-slim
     # B88 #6 — persist CARGO_HOME (registry + cargo-installed bins, so cargo-llvm-cov is not recompiled
     # every run). PATH is set LITERALLY (image PATH + the cache bin) rather than with $PATH, so the
     # scripts' `command -v cargo-llvm-cov` finds the cached binary; RUSTUP_HOME stays the image default.
@@ -158,6 +161,7 @@ steps:
           limits:
             memory: 4Gi
     commands:
+      - rustc --version   # the toolchain the coverage figures below were counted with
       # B189 phase 2b: cargo-nextest (owner-approved 0.9.149) writes JUnit for Trunk. Release binary, checked against
       # GitHub's published sha256 before use, into the IMAGE's cargo bin (not the persistent cache, so no stale version
       # outlives a bump). The slim image has no curl.
