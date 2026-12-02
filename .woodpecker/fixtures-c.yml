@@ -60,16 +60,17 @@ steps:
 
   - name: test-julia
     when: [{event: [manual, cron], evaluate: 'SMOKE_ONLY != "smoke" && RUN_FIXTURES != "0" && (FIXTURE_LANES == "" || (" " + FIXTURE_LANES + " ") contains " julia ")'}]
-    image: julia:1.11
+    image: julia:1.11.9   # B268: pinned (it floated on 1.11)
     environment:
       LANG_JUNIT_DIR: reports/junit
     commands:
       - bash scripts/run-lang-tests.sh julia --self-check
       - bash scripts/run-lang-tests.sh julia
+      - bash scripts/coverage-ratchet.sh run julia    # B268: Julia's own --code-coverage, merged across processes
 
   - name: scan-julia
     when: [{event: [manual, cron], evaluate: 'SMOKE_ONLY != "smoke" && RUN_FIXTURES != "0" && (FIXTURE_LANES == "" || (" " + FIXTURE_LANES + " ") contains " julia ")'}]
-    image: julia:1.11
+    image: julia:1.11.9
     commands:
       - bash scripts/run-lang-scan.sh julia
 

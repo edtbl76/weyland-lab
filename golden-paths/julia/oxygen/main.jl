@@ -1,5 +1,5 @@
-# Container entrypoint — boots the Oxygen.jl golden-path server on :8080 (blocking).
-# Run with: julia --project=. main.jl
+# Container entrypoint: the Oxygen.jl golden-path server on $PORT (default 8080). Stop it with SIGUSR2 (the image's
+# STOPSIGNAL) for a graceful drain. Run with: julia --project=. main.jl
 using OxygenGolden
 
-OxygenGolden.start()
+OxygenGolden.main()

@@ -648,3 +648,36 @@ EOF
   [[ "$output" == *"lua/openresty (client install)"* ]]
   ! grep -q 'integration/items_backends.lua' "$STUB_LOG"
 }
+
+julia_path() { # julia_path <fw>: an Oxygen golden path with integration/*.jl
+  mkdir -p "$SANDBOX/golden-paths/julia/$1/integration"
+  : > "$SANDBOX/golden-paths/julia/$1/integration/items_backends.jl"
+}
+
+julia_stub() { # julia_stub <exit when asked to install the integration environment>: a TAP-printing stand-in
+  cat > "$SANDBOX/bin/julia" <<EOF
+#!/usr/bin/env bash
+echo "julia \$*" >> "$STUB_LOG"
+case "\$*" in *instantiate*) exit $1 ;; esac
+echo "1..1"; echo "ok 1 - the handler on Postgres"
+EOF
+  chmod +x "$SANDBOX/bin/julia"
+}
+
+@test "julia: Postgres only; the files run in the integration environment through tap2junit, with a JUnit report (B268)" {
+  julia_path oxygen; julia_stub 0
+  unset GOLDEN_VALKEY_URL GOLDEN_KAFKA_BOOTSTRAP GOLDEN_S3_ENDPOINT
+  run bash "$RUNNER" julia
+  [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+  grep -qE '^julia --project=integration .*instantiate.*LibPQ' "$STUB_LOG" || { cat "$STUB_LOG"; return 1; }
+  grep -qE '^julia --project=integration -t 4 .*integration/items_backends.jl$' "$STUB_LOG" || { cat "$STUB_LOG"; return 1; }
+  grep -q 'name="the handler on Postgres"' "$SANDBOX/junit/integration-julia/julia-oxygen.xml"
+}
+
+@test "julia: an integration environment that does not install is the client install, before any test runs (B268)" {
+  julia_path oxygen; julia_stub 1
+  run bash "$RUNNER" julia
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"julia/oxygen (client install)"* ]] || { echo "$output"; return 1; }
+  ! grep -q 'integration/items_backends.jl' "$STUB_LOG"
+}

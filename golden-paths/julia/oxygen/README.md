@@ -1,89 +1,48 @@
 # Golden path — Julia / Oxygen.jl
 
-The blessed paved-road Oxygen.jl service. **Runnable · ephemeral · extendable.** Conforms to the
-golden-path contract ([docs/design/golden-paths.md](../../../docs/design/golden-paths.md)):
-`GET /health` · `/ready` · `/metrics` · `/hello` on port 8080.
-
-## Run it (locally)
+Blessed paved-road Oxygen.jl service. **Runnable · ephemeral · extendable.** Meets the golden-path contract
+([docs/design/golden-paths.md](../../../docs/design/golden-paths.md): `/health` `/ready` `/metrics` `/hello`) and deep
+contract v2 ([docs/concepts/golden-path-capabilities.md](../../../docs/concepts/golden-path-capabilities.md)), B268.
 
 ```
-julia --project=. -e 'using Pkg; Pkg.instantiate()'   # first time: resolve the pinned Manifest
-julia --project=. main.jl                             # then: curl localhost:8080/hello
-#   -> {"service":"golden-julia-oxygen","message":"hello, weyland"}
+julia --project=. -e 'using Pkg; Pkg.test()'      # the contract in-process and main.jl for real (test/runtests.jl)
+GOLDEN_SELFCHECK=1 julia --project=. -e 'using Pkg; Pkg.test()'   # the deliberate failure (proves the lane propagates)
+julia --project=integration -t 4 integration/items_backends.jl   # Postgres (the integration-julia CI step; after
+                                                                 # Pkg.instantiate() in integration/)
+julia --project=. main.jl                         # serve on $PORT (default 8080); stop with SIGUSR2
 ```
 
-## Test it (the CI lane runs exactly this)
+## Deep contract v2, in Oxygen's idiom
 
-```
-julia --project=. -e 'using Pkg; Pkg.test()'                     # 11 contract assertions over the four routes
-GOLDEN_SELFCHECK=1 julia --project=. -e 'using Pkg; Pkg.test()'  # the deliberate failure (proves the lane propagates; exits non-zero)
-```
-
-The self-test starts the real Oxygen server on an ephemeral port and drives `/health` `/ready`
-`/hello` `/metrics` over HTTP (`test/runtests.jl`). The **selfcheck** set is excluded from a normal run
-and only runs under `GOLDEN_SELFCHECK=1` (or `Pkg.test(test_args=["selfcheck"])`); it is fail-closed —
-a green selfcheck run means the failure did not surface and the lane is broken.
-
-## Ephemeral Job (spin up in-cluster to exercise, then tear down)
-
-`scripts/run-golden-path-jobs.sh` builds `registry.weyland.lab/golden-julia-oxygen` via buildkit, applies
-a run-to-completion Job that starts the image, asserts `/ready` + `/hello`'s known payload (via
-`.smoke` → `smoke.sh`), exits 0, and is deleted. Never a Deployment.
-
-## Scaffold a REAL service FROM this
-
-```
-scripts/new-service.sh julia/oxygen <your-service>
-```
-
-Rewrites `SERVICE_NAME` (`OxygenGolden.SERVICE_NAME` in `src/OxygenGolden.jl`), drops the selfcheck, and
-fills the onboarding declaration below. The declaration is what makes the scaffolded service pass the
-onboarding gates (B154/B155) **by construction** — fill each `<...>` and the guards go green:
-
-```yaml
-# --- applications.yaml (append under `applications:`) — check-onboarding-completeness.sh ---
-- {key: <your-service>, deployed: true, metrics: true, ingress: <true|false>, name: <Your Service>,
-   group: <ai-serving|data-platform|serving|...>, datahub_application: false, owns: [],
-   capabilities: [], likec4: <yourServiceCamelId>, port_component: <your-service>,
-   description: "<one line>"}
-
-# --- apis.yaml (append under `apis:`) — check-api-lifecycle.sh ---
-# Oxygen can serve an OpenAPI doc + Swagger UI (start(...) here sets docs=false to keep the contract
-# surface minimal). To make the scaffold OpenAPI-captured, enable Oxygen's docs (serve(docs=true)),
-# snapshot /openapi.json, and use kind: openapi. Otherwise declare kind: none.
-- {id: <your-service>, owner: <your-service>, kind: openapi, status: published, version: "1.0",
-   base: "http://<your-service>.weyland.svc:8080",
-   spec: docs/api/specs/<your-service>.openapi.json,
-   spec_source: "http://<your-service>.weyland.svc:8080/openapi.json", consumers: []}
-```
-
-```
-# --- weyland.likec4 (add to the right zone) ---
-yourServiceCamelId = component "Your Service" "<one line>"
-```
-
-After scaffolding: capture the OpenAPI snapshot if OpenAPI is enabled
-(`curl .../openapi.json > docs/api/specs/<svc>.openapi.json`), run `scripts/gen-api-contract-lock.sh`,
-and the onboarding + API-lifecycle guards pass.
-
-## Contract compliance
-
-| Facet | This golden path |
+| Row | Here |
 |---|---|
-| HTTP surface | `/health` `/ready` `/metrics` `/hello` (`src/OxygenGolden.jl`, Oxygen `@get` routes) |
-| Self-test | `test/runtests.jl` (real server + HTTP client over all four) + selfcheck (deliberate fail under `GOLDEN_SELFCHECK=1`) |
-| Build | multi-stage non-root `Dockerfile` (julia build → julia runtime, precompiled depot) → `registry.weyland.lab/golden-julia-oxygen` |
-| Observability | structured request logging (Oxygen) + `/metrics` (hand-rolled Prometheus counter `golden_hello_requests_total`) |
-| Scan | `JuliaFormatter` check (proposed; non-standard — needs `JuliaFormatter` in the lane image): `julia -e 'using JuliaFormatter; exit(format(".", overwrite=false) ? 0 : 1)'` |
+| C1 routing | Oxygen's `@get`/`@post`: `GET /items`, `GET /items/{id}`, `POST /items` (`src/app.jl`) |
+| C2 validation | by hand over JSON3 (no validation library in common use); a bad body, query, id or JSON is a 422 naming the field; the id arrives as a string, because a typed `id::Int` that fails to parse is Oxygen's own 500 |
+| C3 errors | a route throws an `ApiError`; one middleware answers it, and anything else as a 500 whose detail goes to the log. `serve` and `internalrequest` both run with `catch_errors=false`, so every exception reaches that middleware; the router's plain 404 and 405 become the envelope too |
+| C4 middleware | the same middleware: `X-Request-ID` + one JSON access-log line (Oxygen's own access log is off) |
+| C5 metrics | Prometheus text written by hand (`src/metrics.jl`), by the template the router matched (`req.context[:route]`) |
+| C6 config | `settings_from_env` at startup: a bad value prints the reason and exits 1 |
+| C7 DI | the installed `Runtime`: its store, settings and metrics (Julia has no native DI) |
+| C8 lifecycle | the store opens before serving; SIGUSR2 (the image's `STOPSIGNAL`): not ready, HTTP.jl's graceful close (waits for in-flight requests), then the store closes (`src/server.jl`) |
+| C9 tests | in-process through `Oxygen.internalrequest` (the router and middleware the server runs), and `main.jl` for real |
+| C10 OpenAPI | Oxygen's own document, `GET /openapi.json` |
+| C11 tracing | skipped: no maintained OpenTelemetry SDK for Julia (owner, 2026-12-01) |
 
-## Lane wiring (for the harness engineer — NOT yet wired into shared files)
+**Why SIGUSR2.** Julia's runtime ends the process on SIGTERM itself (it prints `signal 15: Terminated` and exits 143,
+with no hook and no `atexit`), and it delivers SIGINT as an `InterruptException` into whichever task is running, so an
+in-flight request answers 500. `src/server.jl` watches SIGUSR2 with libuv's own signal handle on Julia's event loop,
+and the Dockerfile's `STOPSIGNAL SIGUSR2` makes Kubernetes and `docker stop` send it. OpenResty's path does the same
+with SIGQUIT.
 
-| Fact | Value |
-|---|---|
-| Toolchain image | `julia:1.11` (also builds on `julia:1.10`) |
-| Root marker | `Project.toml` |
-| Test-file glob | `test/runtests.jl` (Pkg.test convention) |
-| Test command | `julia --project=. -e 'using Pkg; Pkg.test()'` |
-| Selfcheck command | `GOLDEN_SELFCHECK=1 julia --project=. -e 'using Pkg; Pkg.test()'` (must exit non-zero) |
-| Scan command | `JuliaFormatter` check (above) — no standard weyland scanner for Julia yet |
-| Image | `registry.weyland.lab/golden-julia-oxygen`, port 8080 |
+**Dependencies:** the Manifest pins every package. Postgres (the integration tier) is the `GoldenPgStoreExt` package
+extension on a weak dependency, LibPQ 1.18.0: `Pkg.instantiate()` never installs it, the Dockerfile fails if it is
+there, and a configured `GOLDEN_DATABASE_URL` stops startup instead of falling back to memory. `integration/` is its
+own environment: this path, LibPQ, and the main Manifest's versions unchanged (TimeZones held at 1.22.4 for the 14-day
+rule). The long tail's integration tier is Postgres only, by design.
+
+**Coverage:** Julia's own `--code-coverage`, ratcheted in the test lane; the servers the process tests start write
+their own `.cov` files, merged per line with the test process's.
+
+**Image:** `julia:1.11.9`, rootless (uid 10001). `.smoke`: `sh smoke/v2_smoke.sh julia --project=. main.jl` (the long
+tail's shared POSIX-sh smoke, a synced copy of [golden-paths-shared/longtail/](../../../golden-paths-shared/longtail/)).
+Scaffold: `scripts/new-service.sh julia/oxygen <your-service>`.

@@ -8,8 +8,17 @@ HTTP = "cd3eb016-35fb-5094-929b-558a96fad6f3"
 JSON3 = "0f8b85d8-7281-11e9-16c2-39a750bddbf1"
 Oxygen = "df9a0d86-3283-4920-82dc-4555fc0d1d8b"
 
+# B268: Postgres (the integration tier) is a package extension on a WEAK dependency, so the image never installs LibPQ;
+# the integration environment (integration/) adds it, which loads GoldenPgStoreExt.
+[weakdeps]
+LibPQ = "194296ae-ab2e-5f79-8cd4-7183a0a5a0d1"
+
+[extensions]
+GoldenPgStoreExt = "LibPQ"
+
 [compat]
 HTTP = "1"
+LibPQ = "1.18"
 JSON3 = "1"
 Oxygen = "1"
 julia = "1.10"
@@ -17,7 +26,8 @@ julia = "1.10"
 # Test deps in [extras]+[targets] (the standard Pkg.test pattern) rather than a nested test/Project.toml —
 # a nested Project.toml is a discovery marker, so the lane treated test/ as a second project (false fail).
 [extras]
+Sockets = "6462fe0b-24de-5631-8697-dd941f90decc"
 Test = "8dfed614-e22c-5e08-85e1-65c5234f0b40"
 
 [targets]
-test = ["Test"]
+test = ["Test", "Sockets"]

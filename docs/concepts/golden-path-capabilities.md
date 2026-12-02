@@ -76,7 +76,7 @@ the reason; the path still meets the behaviour with plain code, it just has no f
 | swift/vapor-app | `Validatable` + `Content` | `ErrorMiddleware` | `AsyncMiddleware` | `Application` storage | lifecycle handlers | — |
 | dart/shelf | manual + `json_serializable` | middleware | `Pipeline` middleware | closure | `serve` + signal | validation lib |
 | haskell/scotty | aeson `FromJSON` | `defaultHandler` | WAI middleware | `ScottyT` reader | `bracket` | — |
-| julia/oxygen | StructTypes / JSON3 | middleware | `@middleware` | closure | `serve` hooks | DI (none) |
+| julia/oxygen | by hand over JSON3 | one middleware (`catch_errors=false`): an `ApiError`, or anything else as a 500 | that middleware (route from `req.context[:route]`) | the installed `Runtime` | open before `serve`; SIGUSR2 (STOPSIGNAL): graceful `close`, then the store | DI (none), tracing (no maintained SDK) |
 | perl/mojolicious | `Mojolicious::Validator` + the tags rule | `answer()` for `Golden::ApiError`; `before_render` turns `not_found`/`exception` into the envelope | `around_dispatch` hook | the app's `runtime` attribute | the script: store open before listen; SIGTERM: `Mojo::IOLoop->stop_gracefully`, then close | OpenAPI |
 | r/plumber | manual | `pr_set_error` | filters | closure | `pr_hooks` | validation lib (none idiomatic) |
 | lua/openresty | by hand (`golden.app`) | `handle()`: an API error table, or anything else as a 500 | `handle()` in `content_by_lua` (nginx's access log off) | the runtime passed to `handle()` | `init_worker_by_lua` opens; SIGQUIT drains; `exit_worker_by_lua` closes | DI, validation lib, OpenAPI, tracing (no published SDK) |
@@ -379,6 +379,19 @@ weight (Python first, the long tail last); the clients (10-11) come after the se
   (CI #774 failed on the sidecar's short name; reproduced locally only once the container had Kubernetes'
   `ndots:5`, because Docker's networks set `ndots:0` and never search). Coverage: luacov (Lua) and Devel::Cover
   (Perl, the statement figure) in the test lanes, ratcheted.
+- **B268, half 1: Julia (oxygen), 2026-12-02:** on v2 (76 assertions: 57 in-process through `Oxygen.internalrequest`,
+  the router and middleware the server runs; 19 with `main.jl` for real: start and graceful stop, both refusals, the
+  drain, shown Red when the store closes before the server), image smoke OK (shared POSIX-sh smoke), integration 4/4
+  against a real Postgres (`integration-julia`; the race test shown Red without the lock: 3 of 3 runs hit
+  `pg_type_typname_nsp_index`), scaffold OK, JuliaFormatter clean, coverage 98.58% (Julia's own `--code-coverage`, the
+  child servers' `.cov` files merged per line). C10 is native (Oxygen's document at `/openapi.json`); C11 is skipped
+  (owner). Postgres is a package extension on a weak dependency (LibPQ 1.18.0), so the image never installs it; the
+  integration environment keeps the main Manifest's versions and adds LibPQ's 31 packages, each checked against the
+  14-day rule (TimeZones held at 1.22.4). The base is pinned to julia 1.11.9 (it floated on 1.11). Idiom notes:
+  Julia's runtime exits on SIGTERM with no hook and turns SIGINT into an `InterruptException` inside whichever task is
+  running (an in-flight request answered 500), so the drain is on SIGUSR2 through a libuv signal watcher and the
+  image's `STOPSIGNAL` (its handle must be zeroed: Julia walks every handle at exit); a typed `id::Int` path parameter
+  that fails to parse is Oxygen's own 500, so the id is validated by hand.
 
 ## Risks
 

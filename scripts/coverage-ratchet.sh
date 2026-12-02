@@ -86,7 +86,7 @@ An unparseable figure means extraction failed; treating it as 0 or as a skip wou
 # a broken lane (exit 2), never a silent pass.
 # supports <lang> — has a MEANINGFUL coverage extractor. Shell is deliberately absent: see
 # EXCLUDED_SHELL below. Everything else in the test-lane set is ratcheted.
-supports() { case "$1" in python|java|go|rust|typescript|javascript|react|nextjs|dotnet|ruby|php|elixir|erlang|perl|lua) return 0 ;; *) return 1 ;; esac; }
+supports() { case "$1" in python|java|go|rust|typescript|javascript|react|nextjs|dotnet|ruby|php|elixir|erlang|perl|lua|julia) return 0 ;; *) return 1 ;; esac; }
 
 # SHELL IS INTENTIONALLY NOT RATCHETED, and this is a decision, not an oversight.
 #  (1) kcov (the only shell line-coverage tool) is not in Alpine repos, and the shell test lane runs
@@ -192,6 +192,17 @@ cov_lua() { # busted --coverage (luacov); .luacov names what is measured; the re
     luacov >/dev/null 2>&1 && awk '$1=="Total"{gsub(/%/,"",$4); print $4; exit}' luacov.report.out )
 }
 
+cov_julia() { # Julia's own --code-coverage (Pkg.test(coverage=true)): one .cov per source file PER PROCESS (the servers
+  # the process tests start inherit the flag), merged per line: code if any process says so, covered if any ran it
+  need julia julia
+  ( cd "$1" && find src -name '*.cov' -delete 2>/dev/null
+    julia --project=. -e 'using Pkg; Pkg.test(coverage=true)' >/dev/null 2>&1
+    set -- src/*.cov; [ -f "$1" ] || exit 0
+    awk '{ k = FILENAME; sub(/\.[0-9]+\.cov$/, "", k); k = k ":" FNR }
+         $1 != "-" { code[k] = 1 } $1 + 0 > 0 { hit[k] = 1 }
+         END { for (k in code) n++; for (k in hit) h++; if (n) printf "%.2f\n", 100 * h / n }' "$@" )
+}
+
 extract() { # extract <lang> <dir>
   case "$1" in
     go) cov_go "$2" ;;
@@ -206,6 +217,7 @@ extract() { # extract <lang> <dir>
     erlang) cov_erlang "$2" ;;
     perl) cov_perl "$2" ;;
     lua) cov_lua "$2" ;;
+    julia) cov_julia "$2" ;;
     *) return 1 ;;
   esac
 }
@@ -220,7 +232,7 @@ run_lang() {
     exit 0
   fi
   supports "$lang" || die "unknown language: '$lang'
-valid (ratcheted): python java go rust typescript javascript react nextjs dotnet ruby php elixir erlang perl lua   (shell: excluded by design)"
+valid (ratcheted): python java go rust typescript javascript react nextjs dotnet ruby php elixir erlang perl lua julia   (shell: excluded by design)"
   local fixture; fixture="$(resolve_fixture "$lang" "$REPO_ROOT")"
   local -a targets=("$fixture")
   local d

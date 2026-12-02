@@ -485,6 +485,15 @@ YML
   [[ "$output" == *"FIXTURE_LANES='integration-perl perl'"* ]] || { echo "$output"; return 1; }
 }
 
+@test "--plan: a change to the Julia golden path selects integration-julia (B268)" {
+  plan_wp_integration "$STUB_DIR/wp.yml"
+  printf '  - name: test-julia\n    when: [{event: [manual, cron], evaluate: \x27RUN_FIXTURES != "0"\x27}]\n    commands: [bash scripts/run-lang-tests.sh julia]\n  - name: integration-julia\n    when: [{event: [manual, cron], evaluate: \x27RUN_FIXTURES != "0"\x27}]\n    commands: [bash scripts/ci/golden-integration.sh julia]\n' >> "$STUB_DIR/wp.yml"
+  SELECT_CHANGED_FILES='golden-paths/julia/oxygen/ext/GoldenPgStoreExt.jl' SELECT_WOODPECKER_HEAD="$STUB_DIR/wp.yml" \
+    SELECT_LANG_ROOTS=$'javascript golden-paths/node/express\njulia golden-paths/julia/oxygen' CI_LANGS_FILE="$MANIFEST" run bash "$GUARD" --plan
+  [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+  [[ "$output" == *"FIXTURE_LANES='integration-julia julia'"* ]] || { echo "$output"; return 1; }
+}
+
 @test "--plan: a change to the Lua golden path selects integration-lua (B268)" {
   plan_wp_integration "$STUB_DIR/wp.yml"
   printf '  - name: test-lua\n    when: [{event: [manual, cron], evaluate: \x27RUN_FIXTURES != "0"\x27}]\n    commands: [bash scripts/run-lang-tests.sh lua]\n  - name: integration-lua\n    when: [{event: [manual, cron], evaluate: \x27RUN_FIXTURES != "0"\x27}]\n    commands: [bash scripts/ci/golden-integration.sh lua]\n' >> "$STUB_DIR/wp.yml"

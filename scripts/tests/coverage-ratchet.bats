@@ -265,6 +265,30 @@ STUB
   [[ "$output" == *"RATCHET BROKEN"* ]] || { echo "$output"; return 1; }
 }
 
+@test "julia: the .cov files of every process are merged per source line (B268)" {
+  mkdir -p "$SANDBOX/p/src"
+  # Two processes (the test process and a server it started) each wrote a .cov for src/a.jl: line 1 is not code,
+  # lines 2-4 are; process 100 ran line 2, process 200 ran line 3, nobody ran line 4 -> 2 of 3 lines = 66.67.
+  cat > "$STUB_DIR/julia" <<'STUB'
+#!/usr/bin/env bash
+printf '        - # comment\n        3 f() = 1\n        0 g() = 2\n        0 h() = 3\n' > src/a.jl.100.cov
+printf '        - # comment\n        0 f() = 1\n        2 g() = 2\n        0 h() = 3\n' > src/a.jl.200.cov
+STUB
+  chmod +x "$STUB_DIR/julia"
+  run bash "$R" measure julia "$SANDBOX/p"
+  [ "$status" -eq 0 ] && [ "$output" = "66.67" ] || { echo "$output"; return 1; }
+}
+
+@test "julia: .cov files left by an earlier run are cleared, never counted (B268)" {
+  mkdir -p "$SANDBOX/p/src"
+  printf '        5 f() = 1\n' > "$SANDBOX/p/src/old.jl.9.cov"
+  printf '#!/usr/bin/env bash\nexit 0\n' > "$STUB_DIR/julia"
+  chmod +x "$STUB_DIR/julia"
+  run bash "$R" measure julia "$SANDBOX/p"
+  [ "$status" -eq 2 ] || { echo "$output"; return 1; }
+  [[ "$output" == *"RATCHET BROKEN"* ]] || { echo "$output"; return 1; }
+}
+
 @test "a tool that wrote no report is a BROKEN ratchet (2), never 0% (B266)" {
   mkdir -p "$SANDBOX/p"
   printf '#!/usr/bin/env bash\nexit 0\n' > "$STUB_DIR/bundle"; chmod +x "$STUB_DIR/bundle"

@@ -44,12 +44,13 @@ case "$ecosystem" in
   # B268: the long tail is Postgres only, by design (the catalog: Valkey, Kafka and S3 are matrix cost without lab value).
   perl)   dirs=("$root"/perl/*/)   pattern='integration/*.t' ;;
   lua)    dirs=("$root"/lua/*/)    pattern='integration/*.lua' ;;
-  *) echo "golden-integration: unknown ecosystem '$ecosystem' (known: python, node, jvm, kotlin, scala, clojure, go, rust, dotnet, ruby, php, beam, perl, lua)" >&2; exit 2 ;;
+  julia)  dirs=("$root"/julia/*/)  pattern='integration/*.jl' ;;
+  *) echo "golden-integration: unknown ecosystem '$ecosystem' (known: python, node, jvm, kotlin, scala, clojure, go, rust, dotnet, ruby, php, beam, perl, lua, julia)" >&2; exit 2 ;;
 esac
 
 # The backends an ecosystem's integration tier needs: all four, or Postgres alone for the long tail (B268).
 case "$ecosystem" in
-  perl|lua) backends="postgres" ;;
+  perl|lua|julia) backends="postgres" ;;
   *)    backends="postgres valkey redpanda minio" ;;
 esac
 
@@ -260,6 +261,18 @@ run_lua() {
     echo "golden-integration: pgmoon does not load in $1 (the integration-lua step installs it)" >&2; return 10; }
   local rc=0
   (cd "$1" && TAP_EXEC="resty -I lua" perl "$scripts_dir/ci/tap2junit.pl" "$2" integration/*.lua) || rc=1
+  grep -qs '<testcase' "$2" || return 11
+  return "$rc"
+}
+
+# Julia (B268): each path's integration/ environment (the path + LibPQ, its own Manifest) is installed here, since it
+# lives in the path rather than the image; the tests print TAP, turned into JUnit by tap2junit. Four threads, so the
+# concurrent-open test's tasks run in parallel.
+run_julia() {
+  (cd "$1" && julia --project=integration -e 'using Pkg; Pkg.instantiate(); using LibPQ') || {
+    echo "golden-integration: the integration environment does not install in $1" >&2; return 10; }
+  local rc=0
+  (cd "$1" && TAP_EXEC="julia --project=integration -t 4" perl "$scripts_dir/ci/tap2junit.pl" "$2" integration/*.jl) || rc=1
   grep -qs '<testcase' "$2" || return 11
   return "$rc"
 }
