@@ -4,7 +4,17 @@
 -- nginx's keepalive pool (OpenResty's own pattern). Proven against a real Postgres (integration/, the integration-lua
 -- CI step), never a mock.
 local cjson = require("cjson.safe")
+local ffi = require("ffi")
 local pgmoon = require("pgmoon")
+
+ffi.cdef[[
+struct golden_addrinfo { int ai_flags, ai_family, ai_socktype, ai_protocol; unsigned int ai_addrlen;
+  struct golden_sockaddr_in *ai_addr; char *ai_canonname; struct golden_addrinfo *ai_next; };
+struct golden_sockaddr_in { unsigned short sin_family, sin_port; unsigned char sin_addr[4]; };
+int getaddrinfo(const char *node, const char *service, const struct golden_addrinfo *hints,
+  struct golden_addrinfo **res);
+void freeaddrinfo(struct golden_addrinfo *res);
+]]
 
 local M = {needs_cosocket = true}
 M.__index = M
@@ -20,11 +30,28 @@ CREATE TABLE IF NOT EXISTS items (
     tags TEXT[] NOT NULL DEFAULT '{}'
 )]]
 
--- postgresql://user:password@host:port/database as pgmoon's options
+-- The host's IPv4 address through libc (getaddrinfo), once, when the store is built. nginx's own resolver, which a
+-- cosocket uses, reads only the nameservers: it applies neither /etc/resolv.conf's search domains nor /etc/hosts, so a
+-- Kubernetes short name (`postgres`, the CI sidecar) is "Host not found" to it (found in CI #774). libc is what every
+-- other ecosystem's client resolves with.
+function M.resolve(host)
+  local hints = ffi.new("struct golden_addrinfo")
+  hints.ai_family = 2      -- AF_INET
+  hints.ai_socktype = 1    -- SOCK_STREAM
+  local res = ffi.new("struct golden_addrinfo *[1]")
+  local rc = ffi.C.getaddrinfo(host, nil, hints, res)
+  if rc ~= 0 then error(("postgres: cannot resolve %s (getaddrinfo %d)"):format(host, rc), 0) end
+  local a = res[0].ai_addr.sin_addr
+  local ip = ("%d.%d.%d.%d"):format(a[0], a[1], a[2], a[3])
+  ffi.C.freeaddrinfo(res[0])
+  return ip
+end
+
+-- postgresql://user:password@host:port/database as pgmoon's options (the host resolved through libc)
 function M.options(url)
   local user, password, host, port, database = url:match("^postgres[%a]*://([^:@/]*):?([^@/]*)@([^:/]+):?(%d*)/(.+)$")
   assert(host, "GOLDEN_DATABASE_URL is not a postgresql:// URL")
-  return {host = host, port = tonumber(port) or 5432, user = user, password = password, database = database}
+  return {host = M.resolve(host), port = tonumber(port) or 5432, user = user, password = password, database = database}
 end
 
 function M.new(url) return setmetatable({url = url, opts = M.options(url)}, M) end

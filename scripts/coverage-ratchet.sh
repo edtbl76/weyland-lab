@@ -86,7 +86,7 @@ An unparseable figure means extraction failed; treating it as 0 or as a skip wou
 # a broken lane (exit 2), never a silent pass.
 # supports <lang> — has a MEANINGFUL coverage extractor. Shell is deliberately absent: see
 # EXCLUDED_SHELL below. Everything else in the test-lane set is ratcheted.
-supports() { case "$1" in python|java|go|rust|typescript|javascript|react|nextjs|dotnet|ruby|php|elixir|erlang) return 0 ;; *) return 1 ;; esac; }
+supports() { case "$1" in python|java|go|rust|typescript|javascript|react|nextjs|dotnet|ruby|php|elixir|erlang|perl|lua) return 0 ;; *) return 1 ;; esac; }
 
 # SHELL IS INTENTIONALLY NOT RATCHETED, and this is a decision, not an oversight.
 #  (1) kcov (the only shell line-coverage tool) is not in Alpine repos, and the shell test lane runs
@@ -179,6 +179,19 @@ cov_erlang() { # rebar3's own cover; the "total" row of `rebar3 cover --verbose`
     rebar3 cover --verbose 2>/dev/null | awk -F'|' '$2 ~ /^ *total *$/{gsub(/[ %]/,"",$3); print $3; exit}' )
 }
 
+cov_perl() { # Devel::Cover over prove; the summary's Total row, statement column (Perl has no line figure)
+  need prove prove; need cover Devel::Cover
+  ( cd "$1" && rm -rf cover_db
+    HARNESS_PERL_SWITCHES='-MDevel::Cover=-silent,1,+select,^lib/,+ignore,^t/' prove -l t/ >/dev/null 2>&1
+    cover -summary -select '^lib/' 2>/dev/null | awk '$1=="Total"{print $2; exit}' )
+}
+
+cov_lua() { # busted --coverage (luacov); .luacov names what is measured; the report's Total row
+  need busted busted; need luacov luacov
+  ( cd "$1" && rm -f luacov.stats.out luacov.report.out && busted --coverage >/dev/null 2>&1
+    luacov >/dev/null 2>&1 && awk '$1=="Total"{gsub(/%/,"",$4); print $4; exit}' luacov.report.out )
+}
+
 extract() { # extract <lang> <dir>
   case "$1" in
     go) cov_go "$2" ;;
@@ -191,6 +204,8 @@ extract() { # extract <lang> <dir>
     php) cov_php "$2" ;;
     elixir) cov_elixir "$2" ;;
     erlang) cov_erlang "$2" ;;
+    perl) cov_perl "$2" ;;
+    lua) cov_lua "$2" ;;
     *) return 1 ;;
   esac
 }
@@ -205,7 +220,7 @@ run_lang() {
     exit 0
   fi
   supports "$lang" || die "unknown language: '$lang'
-valid (ratcheted): python java go rust typescript javascript react nextjs dotnet ruby php elixir erlang   (shell: excluded by design)"
+valid (ratcheted): python java go rust typescript javascript react nextjs dotnet ruby php elixir erlang perl lua   (shell: excluded by design)"
   local fixture; fixture="$(resolve_fixture "$lang" "$REPO_ROOT")"
   local -a targets=("$fixture")
   local d

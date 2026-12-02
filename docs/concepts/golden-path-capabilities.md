@@ -374,7 +374,11 @@ weight (Python first, the long tail last); the clients (10-11) come after the se
   nginx-lua-prometheus (it needs nginx shared memory, which the in-process specs do not have). Idiom notes: nginx
   clears the environment, so each variable is named with `env`; `ngx.now()` is cached until `ngx.update_time()`;
   SIGTERM is nginx's fast stop, so the image sets `STOPSIGNAL SIGQUIT`; pgmoon needs lua-resty-openssl for Postgres's
-  SCRAM-SHA-256 login (owner-approved, integration step only) and decodes `json` columns itself.
+  SCRAM-SHA-256 login (owner-approved, integration step only) and decodes `json` columns itself; a cosocket resolves
+  through nginx's resolver, which ignores search domains, so the store resolves its host through libc `getaddrinfo`
+  (CI #774 failed on the sidecar's short name; reproduced locally only once the container had Kubernetes'
+  `ndots:5`, because Docker's networks set `ndots:0` and never search). Coverage: luacov (Lua) and Devel::Cover
+  (Perl, the statement figure) in the test lanes, ratcheted.
 
 ## Risks
 

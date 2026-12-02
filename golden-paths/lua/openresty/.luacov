@@ -1,0 +1,1 @@
+include = {"lua/golden/"}   -- coverage measures the service modules (B268); spec/ and integration/ are not

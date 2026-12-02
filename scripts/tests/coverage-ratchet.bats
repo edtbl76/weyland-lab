@@ -212,6 +212,59 @@ STUB
   [ "$status" -eq 0 ] && [ "$output" = "73" ] || { echo "$output"; return 1; }
 }
 
+# ── B268: the long tail. The stubs print what Devel::Cover 1.52 and luacov 0.16.0 printed for the real golden paths. ──
+
+@test "perl: Devel::Cover's Total row, statement column, is the figure (B268)" {
+  mkdir -p "$SANDBOX/p"
+  printf '#!/usr/bin/env bash\nexit 0\n' > "$STUB_DIR/prove"
+  cat > "$STUB_DIR/cover" <<'STUB'
+#!/usr/bin/env bash
+cat <<'REPORT'
+---------------------------- ------ ------ ------ ------ ------ ------
+File                           stmt   bran   cond    sub   time  total
+---------------------------- ------ ------ ------ ------ ------ ------
+lib/Golden/Http.pm            100.0   92.8   76.9  100.0    0.8   96.0
+Total                          92.5   70.0   62.5   94.6  100.0   88.1
+---------------------------- ------ ------ ------ ------ ------ ------
+REPORT
+STUB
+  chmod +x "$STUB_DIR/prove" "$STUB_DIR/cover"
+  run bash "$R" measure perl "$SANDBOX/p"
+  [ "$status" -eq 0 ] && [ "$output" = "92.5" ] || { echo "$output"; return 1; }
+}
+
+@test "lua: luacov's report Total row is the figure (B268)" {
+  mkdir -p "$SANDBOX/p"
+  printf '#!/usr/bin/env bash\n: > luacov.stats.out\n' > "$STUB_DIR/busted"
+  cat > "$STUB_DIR/luacov" <<'STUB'
+#!/usr/bin/env bash
+cat > luacov.report.out <<'REPORT'
+Summary
+==============================================================================
+
+File                    Hits Missed Coverage
+--------------------------------------------
+lua/golden/app.lua      88   6      93.62%
+--------------------------------------------
+Total                   211  8      96.35%
+REPORT
+STUB
+  chmod +x "$STUB_DIR/busted" "$STUB_DIR/luacov"
+  run bash "$R" measure lua "$SANDBOX/p"
+  [ "$status" -eq 0 ] && [ "$output" = "96.35" ] || { echo "$output"; return 1; }
+}
+
+@test "lua: a leftover report from an earlier run is never read as this run's figure (B268)" {
+  mkdir -p "$SANDBOX/p"
+  printf 'Total                   1  0      99.99%%\n' > "$SANDBOX/p/luacov.report.out"
+  printf '#!/usr/bin/env bash\nexit 0\n' > "$STUB_DIR/busted"
+  printf '#!/usr/bin/env bash\nexit 1\n' > "$STUB_DIR/luacov"
+  chmod +x "$STUB_DIR/busted" "$STUB_DIR/luacov"
+  run bash "$R" measure lua "$SANDBOX/p"
+  [ "$status" -eq 2 ] || { echo "$output"; return 1; }
+  [[ "$output" == *"RATCHET BROKEN"* ]] || { echo "$output"; return 1; }
+}
+
 @test "a tool that wrote no report is a BROKEN ratchet (2), never 0% (B266)" {
   mkdir -p "$SANDBOX/p"
   printf '#!/usr/bin/env bash\nexit 0\n' > "$STUB_DIR/bundle"; chmod +x "$STUB_DIR/bundle"

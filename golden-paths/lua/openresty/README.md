@@ -37,7 +37,10 @@ in-process; `golden.server` is the glue that hosts it in nginx's phases.
 
 **nginx notes.** nginx clears the environment for Lua, so `nginx.conf` names every variable with `env`. `ngx.now()` is
 a cached clock: `golden.app` calls `ngx.update_time()` first, or every duration reads 0. SIGTERM is nginx's FAST stop
-(it does not drain), which is why the image sets `STOPSIGNAL SIGQUIT`.
+(it does not drain), which is why the image sets `STOPSIGNAL SIGQUIT`. A cosocket resolves names with nginx's own
+resolver, which ignores `/etc/resolv.conf`'s search domains and `/etc/hosts`; a Kubernetes short name such as
+`postgres` is "Host not found" to it. The Postgres store therefore resolves its host once through libc
+(`getaddrinfo`, over LuaJIT's FFI) when it is built.
 
 **Dependencies:** none in the image beyond OpenResty itself. The integration tier's client (pgmoon 1.18.0 with lpeg
 1.1.0, plus lua-resty-openssl 1.9.0 for Postgres's SCRAM-SHA-256 login) is installed by the integration step only:

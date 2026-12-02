@@ -218,6 +218,10 @@ golden-paths/frontend/*/coverage/
 golden-paths/frontend/*/dist/
 golden-paths/frontend/*/build/
 golden-paths/frontend/*/.next/
+
+# B268 long-tail coverage output (Devel::Cover, luacov): written by the coverage ratchet in the test lanes.
+golden-paths/perl/*/cover_db/
+golden-paths/lua/*/luacov.*.out
 golden-paths/frontend/*/.astro/
 golden-paths/frontend/*/.angular/
 golden-paths/frontend/*/.react-router/
