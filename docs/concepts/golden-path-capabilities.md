@@ -397,7 +397,11 @@ weight (Python first, the long tail last); the clients (10-11) come after the se
   (rocket 62.01 / 61.43 in #769 and #778; the tests are deterministic: four runs per path under one toolchain gave one
   figure each). test-rust is pinned to `rust:1.99.1-slim` and prints `rustc --version`; the Rust rows were reset to the
   1.99.1 figures (axum 64.62, actix 65.04, rocket 61.45; rocket's is lower by a compiler recount, not lost tests). A
-  Rust bump re-measures those rows in the same commit.
+  Rust bump re-measures those rows in the same commit. **Follow-up, 2026-12-02 (CI #781):** rocket still fell to
+  61.02 under the pinned rustc, because the step installed cargo-llvm-cov unpinned into a cached `CARGO_HOME` that
+  keeps whatever version a node first installed; the tool's version moves the count as rustc's does. Pinned to 0.9.1
+  (`cargo install --version` replaces any other cached version) with `cargo llvm-cov --version` printed; under it the
+  three figures equal the committed baselines, so no baseline changed.
 - **B268, half 1: R (plumber), 2026-12-02:** on v2 (83 assertions: in-process through `golden_call`, the router
   httpuv calls, and `run.sh` for real: start and stop, both refusals, the drain, an exported span; the drain shown Red
   when run.sh passes SIGTERM straight to R, the span Red when no span starts), image smoke OK (shared POSIX-sh smoke),

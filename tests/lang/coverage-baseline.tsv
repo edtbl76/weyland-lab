@@ -43,3 +43,4 @@ perl:golden-paths/perl/mojolicious	92.5
 lua:golden-paths/lua/openresty	96.35
 julia:golden-paths/julia/oxygen	98.58
 r:golden-paths/r/plumber	80.58
+dart:golden-paths/dart/shelf	75.60

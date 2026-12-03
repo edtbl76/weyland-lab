@@ -14,7 +14,8 @@
 //   scripts/new-service.sh swift/vapor-app <your-service>
 //
 // Two test targets on the one `swift test` runner:
-//   AppTests       — the 4 contract tests (XCTVapor over /health /ready /metrics /hello).
+//   AppTests       — deep contract v2 (B268): in-process through XCTVapor (ContractTests) and the built Run binary
+//                    for real (ProcessTests).
 //   SelfCheckTests — the deliberately-failing lane probe. Gated by GOLDEN_SELFCHECK=1 so a
 //                    bare `swift test` SKIPS it (all green); the lane runs it with
 //                    `GOLDEN_SELFCHECK=1 swift test --filter SelfCheckTests` and it FAILS.
@@ -25,12 +26,26 @@ let package = Package(
     platforms: [.macOS(.v13)],
     dependencies: [
         .package(url: "https://github.com/vapor/vapor.git", from: "4.100.0"),
+        // C11 (B268, owner-approved): OpenTelemetry over OTLP/HTTP
+        .package(url: "https://github.com/swift-otel/swift-otel.git", exact: "1.6.0"),
+        // already in Vapor's tree (Package.resolved pins them); declared because App imports Tracing and ServiceLifecycle
+        .package(url: "https://github.com/apple/swift-distributed-tracing.git", from: "1.1.0"),
+        .package(url: "https://github.com/swift-server/swift-service-lifecycle.git", from: "2.0.0"),
+        // held for the 14-day rule (swift-otel would resolve 2.13.3 and 1.42.1, both under 14 days old); not used directly
+        .package(url: "https://github.com/grpc/grpc-swift-nio-transport.git", exact: "2.13.0"),
+        .package(url: "https://github.com/apple/swift-protobuf.git", exact: "1.41.0"),
+        // swift-otel needs swift-distributed-tracing 1.7+, which absorbed ServiceContextModule; swift-service-context 1.3
+        // (Vapor's) still declares it too ("conflicting name"); 1.4+ defers to tracing. 1.5.1: the newest 14+ days old.
+        .package(url: "https://github.com/apple/swift-service-context.git", exact: "1.5.1"),
     ],
     targets: [
         .target(
             name: "App",
             dependencies: [
                 .product(name: "Vapor", package: "vapor"),
+                .product(name: "OTel", package: "swift-otel"),
+                .product(name: "Tracing", package: "swift-distributed-tracing"),
+                .product(name: "ServiceLifecycle", package: "swift-service-lifecycle"),
             ]
         ),
         .executableTarget(

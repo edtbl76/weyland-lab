@@ -178,7 +178,10 @@ steps:
       # Coverage ratchet — cargo-llvm-cov (the standard Rust line-coverage tool) is not in the base
       # image, so install it here. A missing tool is a BROKEN lane (exit 2), never a silent pass.
       - rustup component add llvm-tools-preview >/dev/null 2>&1 || true
-      - cargo install cargo-llvm-cov --quiet 2>/dev/null || true
+      # B268: pinned like the toolchain (the cached CARGO_HOME kept whatever version was first installed, per node,
+      # and rocket's figure followed it: 61.02 under an older one, 61.45 under 0.9.1); --version replaces any other
+      - cargo install cargo-llvm-cov --version 0.9.1 --locked --quiet
+      - cargo llvm-cov --version
       - bash scripts/coverage-ratchet.sh run rust
 
   # ── 1e. per-language SCANNERS (B88 Phase 2) ─────────────────────────────────
