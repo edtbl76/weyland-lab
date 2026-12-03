@@ -147,6 +147,19 @@ write_junit() {
 }
 
 fail=0; broken=0
+# B268 (CI #780): the buildkitd service can still be starting when this step begins (shard 2's first two builds got
+# "connection refused", the rest of the shard built). Wait for it to answer before building; if it never does, nothing
+# was built, which is a broken run (exit 2), never a list of build failures.
+if [ "$DRY" -eq 0 ]; then
+  tries="${GOLDEN_PATH_BUILDKIT_TRIES:-60}"; pause="${GOLDEN_PATH_BUILDKIT_RETRY_SLEEP:-2}"; try=1
+  until buildctl --addr "$BUILDKIT" debug workers >/dev/null 2>&1; do
+    [ "$try" -lt "$tries" ] || {
+      echo "buildkitd did not answer at $BUILDKIT after $tries tries: nothing was built" >&2; exit 2; }
+    try=$((try + 1))
+    sleep "$pause"
+  done
+fi
+
 for p in "${paths[@]}"; do
   name="golden-$(printf '%s' "$p" | tr '/' '-')"      # golden-paths/python/fastapi -> golden-python-fastapi
   image="$REGISTRY/$name:latest"
@@ -159,7 +172,10 @@ for p in "${paths[@]}"; do
   [ -n "$smoke" ] || { echo "no .smoke command for $p (add golden-paths/$p/.smoke)" >&2; exit 2; }
   # The smoke Job's memory limit: 256Mi, unless the path asks for more in `.smoke-memory` (B267: the Elixir smokes run
   # two BEAM VMs, the driver and the server, and were OOMKilled at 256Mi on the 16-core node in CI #770).
-  memory="$(tr -d '[:space:]' < "$GP_DIR/$p/.smoke-memory" 2>/dev/null || true)"
+  # (the file test first: a `< missing-file` redirection fails before any 2>/dev/null applies, which printed
+  # "No such file" for every path without one, CI #780)
+  memory=""
+  [ -f "$GP_DIR/$p/.smoke-memory" ] && memory="$(tr -d '[:space:]' < "$GP_DIR/$p/.smoke-memory")"
   memory="${memory:-256Mi}"
   [[ "$memory" =~ ^[1-9][0-9]*(Mi|Gi)$ ]] || {
     echo "golden-paths/$p/.smoke-memory must be a Mi/Gi quantity such as 512Mi, not '$memory'" >&2; exit 2; }

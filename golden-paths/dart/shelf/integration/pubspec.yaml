@@ -1,0 +1,14 @@
+# The integration tier of the Dart golden path (B268): this path plus the Postgres client, a package of its own because
+# Dart has no optional dependencies; the image builds the service package alone, so it never carries postgres.
+name: golden_dart_shelf_integration
+publish_to: none
+
+environment:
+  sdk: ^3.5.0
+
+dependencies:
+  golden_dart_shelf:
+    path: ..
+  # owner-approved 3.6.0 (3.7.0 is under 14 days old); exact, as pubspec.lock pins its tree
+  postgres: 3.6.0
+  shelf: ^1.4.2   # the tests build Requests; already in the service's tree, declared because it is imported

@@ -46,12 +46,13 @@ case "$ecosystem" in
   lua)    dirs=("$root"/lua/*/)    pattern='integration/*.lua' ;;
   julia)  dirs=("$root"/julia/*/)  pattern='integration/*.jl' ;;
   r)      dirs=("$root"/r/*/)      pattern='integration/*.R' ;;
-  *) echo "golden-integration: unknown ecosystem '$ecosystem' (known: python, node, jvm, kotlin, scala, clojure, go, rust, dotnet, ruby, php, beam, perl, lua, julia, r)" >&2; exit 2 ;;
+  dart)   dirs=("$root"/dart/*/)   pattern='integration/bin/*.dart' ;;
+  *) echo "golden-integration: unknown ecosystem '$ecosystem' (known: python, node, jvm, kotlin, scala, clojure, go, rust, dotnet, ruby, php, beam, perl, lua, julia, r, dart)" >&2; exit 2 ;;
 esac
 
 # The backends an ecosystem's integration tier needs: all four, or Postgres alone for the long tail (B268).
 case "$ecosystem" in
-  perl|lua|julia|r) backends="postgres" ;;
+  perl|lua|julia|r|dart) backends="postgres" ;;
   *)    backends="postgres valkey redpanda minio" ;;
 esac
 
@@ -285,6 +286,17 @@ run_r() {
     echo "golden-integration: RPostgres does not load in $1 (the integration-r step installs it)" >&2; return 10; }
   local rc=0
   (cd "$1" && TAP_EXEC="Rscript" perl "$scripts_dir/ci/tap2junit.pl" "$2" integration/*.R) || rc=1
+  grep -qs '<testcase' "$2" || return 11
+  return "$rc"
+}
+
+# Dart (B268): integration/ is a package of its own (the path + postgres; Dart has no optional dependencies), installed
+# from its lock here; its bin/ scripts print TAP, turned into JUnit by tap2junit.
+run_dart() {
+  (cd "$1/integration" && dart pub get --enforce-lockfile) || {
+    echo "golden-integration: the integration package does not install in $1" >&2; return 10; }
+  local rc=0
+  (cd "$1/integration" && TAP_EXEC="dart run" perl "$scripts_dir/ci/tap2junit.pl" "$2" bin/*.dart) || rc=1
   grep -qs '<testcase' "$2" || return 11
   return "$rc"
 }

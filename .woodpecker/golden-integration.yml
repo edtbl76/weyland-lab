@@ -359,12 +359,26 @@ steps:
       - Rscript -e 'install.packages(c("plumber", "jsonlite", "RPostgres", "DBI"), quiet = TRUE); stopifnot(packageVersion("RPostgres") == "1.4.10", packageVersion("DBI") == "1.3.0")'
       - bash scripts/ci/golden-integration.sh r
 
+  # B268: Dart on Postgres. The runner installs each path's integration/ package (the path + postgres 3.6.0) from its
+  # lock; perl (Debian's, for TAP::Parser) runs tap2junit, since the dart image ships only perl-base.
+  - name: integration-dart
+    when: [{event: [manual, cron], evaluate: 'SMOKE_ONLY != "smoke" && RUN_FIXTURES != "0" && (FIXTURE_LANES == "" || (" " + FIXTURE_LANES + " ") contains " integration-dart ")'}]
+    image: dart:3.14.0
+    environment:
+      LANG_JUNIT_DIR: reports/junit
+      GOLDEN_DATABASE_URL: postgresql://postgres:golden@postgres:5432/golden
+    commands:
+      - sh scripts/ci/apt-install.sh --no-install-recommends perl
+      - bash scripts/ci/golden-integration.sh dart
+      # the integration package's own analysis (the service's scan excludes it: it needs this package's install)
+      - for d in golden-paths/dart/*/integration; do (cd "$d" && dart analyze --fatal-infos) || exit 1; done
+
   - name: trunk-upload
     image: alpine:3.20
     when:
       - event: [manual, cron]
         status: [success, failure]
-        evaluate: 'SMOKE_ONLY != "smoke" && RUN_FIXTURES != "0" && (FIXTURE_LANES == "" || (" " + FIXTURE_LANES + " ") contains " integration-python " || (" " + FIXTURE_LANES + " ") contains " integration-node " || (" " + FIXTURE_LANES + " ") contains " integration-jvm " || (" " + FIXTURE_LANES + " ") contains " integration-kotlin " || (" " + FIXTURE_LANES + " ") contains " integration-scala " || (" " + FIXTURE_LANES + " ") contains " integration-clojure " || (" " + FIXTURE_LANES + " ") contains " integration-go " || (" " + FIXTURE_LANES + " ") contains " integration-rust " || (" " + FIXTURE_LANES + " ") contains " integration-dotnet " || (" " + FIXTURE_LANES + " ") contains " integration-ruby " || (" " + FIXTURE_LANES + " ") contains " integration-php " || (" " + FIXTURE_LANES + " ") contains " integration-beam " || (" " + FIXTURE_LANES + " ") contains " integration-perl " || (" " + FIXTURE_LANES + " ") contains " integration-lua " || (" " + FIXTURE_LANES + " ") contains " integration-julia " || (" " + FIXTURE_LANES + " ") contains " integration-r ")'
+        evaluate: 'SMOKE_ONLY != "smoke" && RUN_FIXTURES != "0" && (FIXTURE_LANES == "" || (" " + FIXTURE_LANES + " ") contains " integration-python " || (" " + FIXTURE_LANES + " ") contains " integration-node " || (" " + FIXTURE_LANES + " ") contains " integration-jvm " || (" " + FIXTURE_LANES + " ") contains " integration-kotlin " || (" " + FIXTURE_LANES + " ") contains " integration-scala " || (" " + FIXTURE_LANES + " ") contains " integration-clojure " || (" " + FIXTURE_LANES + " ") contains " integration-go " || (" " + FIXTURE_LANES + " ") contains " integration-rust " || (" " + FIXTURE_LANES + " ") contains " integration-dotnet " || (" " + FIXTURE_LANES + " ") contains " integration-ruby " || (" " + FIXTURE_LANES + " ") contains " integration-php " || (" " + FIXTURE_LANES + " ") contains " integration-beam " || (" " + FIXTURE_LANES + " ") contains " integration-perl " || (" " + FIXTURE_LANES + " ") contains " integration-lua " || (" " + FIXTURE_LANES + " ") contains " integration-julia " || (" " + FIXTURE_LANES + " ") contains " integration-r " || (" " + FIXTURE_LANES + " ") contains " integration-dart ")'
     environment:
       TRUNK_API_TOKEN:
         from_secret: trunk_org_token

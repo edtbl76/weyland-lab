@@ -159,6 +159,10 @@ scan_dart() {
   local root="$1"; local rc=0
   # dart analyze — the standard Dart static analysis (analysis_options.yaml). Issues are advisory
   # FINDINGS; the lane fails (exit 2) only if dart itself is missing (fail-closed).
+  # B268: the analysis needs the package's dependencies; without `dart pub get` every import is
+  # uri_does_not_exist and ~200 lines of resolution errors read as findings. A fetch that fails is a broken lane.
+  command -v dart >/dev/null 2>&1 || { printf 'LANE BROKEN: dart is not on PATH\n' >&2; return 2; }
+  (cd "$root" && dart pub get >/dev/null 2>&1) || { printf 'LANE BROKEN: dart pub get failed in %s\n' "$root" >&2; return 2; }
   run_tool dart-analyze "$root" dart dart analyze || rc=2
   return $rc
 }

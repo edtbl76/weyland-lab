@@ -370,3 +370,50 @@ limit_of() { # limit_of <dry-run output>: the smoke container's memory limit in 
   [ "$status" -eq 2 ]
   [[ "$output" == *".smoke-memory"*"lots"* ]] || { echo "$output"; return 1; }
 }
+
+# ── B268, CI #780: shard 2's first two builds hit "connection refused" from the buildkitd service, which was not yet
+#    listening when the step started; the rest of the shard built. The runner waits for buildkitd before it builds. ──
+buildctl_answering_after() { # buildctl_answering_after <failed tries before `debug workers` answers>
+  cat > "$STUB_DIR/buildctl" <<EOF
+#!/usr/bin/env bash
+echo "buildctl \$*" >> "$STUB_DIR/buildctl.calls"
+if [[ "\$*" == *"debug workers"* ]]; then
+  n=\$(cat "$STUB_DIR/workers.tries" 2>/dev/null || echo 0); n=\$((n + 1)); echo "\$n" > "$STUB_DIR/workers.tries"
+  [ "\$n" -gt $1 ] || { echo 'failed to list workers: connection refused' >&2; exit 1; }
+fi
+exit 0
+EOF
+  chmod +x "$STUB_DIR/buildctl"
+}
+
+@test "a path without .smoke-memory says nothing about it (B268: CI #780 printed 'No such file' for each)" {
+  mkpath demo/plain
+  run bash "$EX" --dry-run demo/plain
+  [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+  [[ "$output" != *"No such file"* ]] || { echo "$output"; return 1; }
+}
+
+@test "a buildkitd that answers only after a few tries is waited for, then every path builds (B268)" {
+  mkpath demo/one
+  setup_stubs
+  buildctl_answering_after 2
+  stub_dispatch kubectl
+  stub_case kubectl 'wait' 0 ''
+  GOLDEN_PATH_BUILDKIT_TRIES=5 GOLDEN_PATH_BUILDKIT_RETRY_SLEEP=0 run bash "$EX"
+  [ "$status" -eq 0 ] || { echo "$output"; teardown_stubs; return 1; }
+  [ "$(cat "$STUB_DIR/workers.tries")" = 3 ] || { cat "$STUB_DIR/buildctl.calls"; teardown_stubs; return 1; }
+  grep -q 'golden-demo-one' "$STUB_DIR/buildctl.calls" || { cat "$STUB_DIR/buildctl.calls"; teardown_stubs; return 1; }
+  teardown_stubs
+}
+
+@test "a buildkitd that never answers fails closed before any build, with a reason (exit 2) (B268)" {
+  mkpath demo/one
+  setup_stubs
+  buildctl_answering_after 99
+  stub_dispatch kubectl
+  GOLDEN_PATH_BUILDKIT_TRIES=3 GOLDEN_PATH_BUILDKIT_RETRY_SLEEP=0 run bash "$EX"
+  [ "$status" -eq 2 ] || { echo "$output"; teardown_stubs; return 1; }
+  [[ "$output" == *"buildkitd did not answer"* ]] || { echo "$output"; teardown_stubs; return 1; }
+  ! grep -q 'golden-demo-one' "$STUB_DIR/buildctl.calls" || { teardown_stubs; return 1; }
+  teardown_stubs
+}

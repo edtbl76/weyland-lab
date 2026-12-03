@@ -195,7 +195,7 @@ INTEGRATION_LANGS = {"python": {"python"}, "node": {"javascript", "typescript"},
                      "kotlin": {"kotlin"}, "scala": {"scala"}, "clojure": {"clojure"},
                      "go": {"go"}, "rust": {"rust"}, "dotnet": {"dotnet"}, "ruby": {"ruby"},
                      "php": {"php"}, "beam": {"elixir", "erlang"},
-                     "perl": {"perl"}, "lua": {"lua"}, "julia": {"julia"}, "r": {"r"}}  # B264-B268
+                     "perl": {"perl"}, "lua": {"lua"}, "julia": {"julia"}, "r": {"r"}, "dart": {"dart"}}  # B264-B268
 
 def lane_table():
     """{lane key: {languages}} from the fixture-gated steps that run run-lang-(tests|scan).sh <lang> (key: the name

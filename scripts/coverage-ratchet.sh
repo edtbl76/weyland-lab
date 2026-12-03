@@ -86,7 +86,7 @@ An unparseable figure means extraction failed; treating it as 0 or as a skip wou
 # a broken lane (exit 2), never a silent pass.
 # supports <lang> — has a MEANINGFUL coverage extractor. Shell is deliberately absent: see
 # EXCLUDED_SHELL below. Everything else in the test-lane set is ratcheted.
-supports() { case "$1" in python|java|go|rust|typescript|javascript|react|nextjs|dotnet|ruby|php|elixir|erlang|perl|lua|julia|r) return 0 ;; *) return 1 ;; esac; }
+supports() { case "$1" in python|java|go|rust|typescript|javascript|react|nextjs|dotnet|ruby|php|elixir|erlang|perl|lua|julia|r|dart) return 0 ;; *) return 1 ;; esac; }
 
 # SHELL IS INTENTIONALLY NOT RATCHETED, and this is a decision, not an oversight.
 #  (1) kcov (the only shell line-coverage tool) is not in Alpine repos, and the shell test lane runs
@@ -212,6 +212,13 @@ cov_r() { # covr::file_coverage: R/*.R (# nocov marks what the unit lane cannot 
       | awk '/^covr-total: /{print $2; exit}' )
 }
 
+cov_dart() { # coverage's test_with_coverage (globally activated in the lane): lcov over the package's lib/, LH/LF summed
+  need dart dart
+  local out; out="$(mktemp -d)"
+  ( cd "$1" && dart pub global run coverage:test_with_coverage --out "$out" >/dev/null 2>&1
+    [ -f "$out/lcov.info" ] && awk -F: '/^LF:/{lf+=$2} /^LH:/{lh+=$2} END{if (lf) printf "%.2f\n", 100 * lh / lf}' "$out/lcov.info" )
+}
+
 extract() { # extract <lang> <dir>
   case "$1" in
     go) cov_go "$2" ;;
@@ -228,6 +235,7 @@ extract() { # extract <lang> <dir>
     lua) cov_lua "$2" ;;
     julia) cov_julia "$2" ;;
     r) cov_r "$2" ;;
+    dart) cov_dart "$2" ;;
     *) return 1 ;;
   esac
 }
@@ -242,7 +250,7 @@ run_lang() {
     exit 0
   fi
   supports "$lang" || die "unknown language: '$lang'
-valid (ratcheted): python java go rust typescript javascript react nextjs dotnet ruby php elixir erlang perl lua julia r   (shell: excluded by design)"
+valid (ratcheted): python java go rust typescript javascript react nextjs dotnet ruby php elixir erlang perl lua julia r dart   (shell: excluded by design)"
   local fixture; fixture="$(resolve_fixture "$lang" "$REPO_ROOT")"
   local -a targets=("$fixture")
   local d

@@ -74,7 +74,7 @@ the reason; the path still meets the behaviour with plain code, it just has no f
 | elixir/plug | schemaless Ecto changeset (`ItemInput`) | `Golden.RequestPlug.answer/2` for `ApiError`; `Plug.ErrorHandler` for the rest | `Golden.RequestPlug` (route from `:plug_route`) | the installed `Golden.Runtime` | `Golden.Runtime.Server` first child, `prep_stop` + Bandit `shutdown_timeout` | OpenAPI |
 | erlang/cowboy | hand validation (`golden_http`) | one handler: a thrown `api_error` or anything else becomes the envelope | cowboy middlewares around `cowboy_handler` | the installed `golden_runtime` | `start/2` opens the store; `prep_stop/1` suspends the listener and drains; `stop/1` closes | validation lib (none idiomatic), OpenAPI |
 | swift/vapor-app | `Validatable` + `Content` | `ErrorMiddleware` | `AsyncMiddleware` | `Application` storage | lifecycle handlers | — |
-| dart/shelf | manual + `json_serializable` | middleware | `Pipeline` middleware | closure | `serve` + signal | validation lib |
+| dart/shelf | by hand over dart:convert | the Pipeline middleware: an `ApiError`, or anything else as a 500; the router's not-found handler | `Pipeline` middleware (each route records its template) | the `Runtime` the handler is built with | open before serving; SIGTERM: stop accepting, wait for no active connection, close | validation lib, OpenAPI |
 | haskell/scotty | aeson `FromJSON` | `defaultHandler` | WAI middleware | `ScottyT` reader | `bracket` | — |
 | julia/oxygen | by hand over JSON3 | one middleware (`catch_errors=false`): an `ApiError`, or anything else as a 500 | that middleware (route from `req.context[:route]`) | the installed `Runtime` | open before `serve`; SIGUSR2 (STOPSIGNAL): graceful `close`, then the store | DI (none), tracing (no maintained SDK) |
 | perl/mojolicious | `Mojolicious::Validator` + the tags rule | `answer()` for `Golden::ApiError`; `before_render` turns `not_found`/`exception` into the envelope | `around_dispatch` hook | the app's `runtime` attribute | the script: store open before listen; SIGTERM: `Mojo::IOLoop->stop_gracefully`, then close | OpenAPI |
@@ -410,6 +410,21 @@ weight (Python first, the long tail last); the clients (10-11) come after the se
   into a stop file the service loop checks between requests; plumber's hooks never see a handler's returned response
   (the serialize step is skipped), so C4/C5 wrap `pr$call`; plumber's JSON parser turns malformed JSON into a 500, so
   `POST /items` takes no parser; RPostgres does not expand a URI given as `dbname`; otelsdk links `libprotobuf32t64`.
+- **B268, half 1: Dart (shelf), 2026-12-02:** on v2 (22 tests: in-process through `buildHandler`, the Pipeline the
+  server runs, and the compiled server for real: start and stop, both refusals, the drain, an exported span; the drain
+  shown Red without the wait for active connections, the span Red with tracing off or with the server calling exit()),
+  image smoke OK, integration 4/4 against a real Postgres (`integration-dart`, plus the integration package's own
+  `dart analyze`; the race test shown Red without the lock: 3 of 3 runs), scaffold OK, analyzer clean, coverage 75.60%
+  (coverage 1.16.0, `test_with_coverage`). C10 is skipped (shelf has no native document); C11 is opentelemetry
+  0.18.11+1 (owner-approved), OTLP/HTTP protobuf. Pinned: Dart 3.14.0 and `debian:trixie-20261104-slim`. Postgres is
+  `integration/`, a package of its own that registers its store (Dart has no optional dependencies, so the image's
+  build has no Postgres client at all). Idiom notes: `HttpServer.close()` returns before requests finish, so the stop
+  waits on `connectionsInfo().active`; the OTel SDK's flush returns nothing to await, so the server ends when its event
+  loop is empty rather than calling `exit()`; shelf_router has no 405. **Gaps closed:** the Dart scan ran `dart analyze`
+  with no dependencies fetched, so every import failed and ~200 lines of resolution errors counted as findings (`rc=3`,
+  green, since B160): it now runs `dart pub get` first and fails closed when that fails. The golden-path smoke runner
+  now waits for buildkitd before building (CI #780: shard 2's first two builds hit "connection refused" while the
+  service started) and no longer prints "No such file" for each path without a `.smoke-memory`.
 
 ## Risks
 

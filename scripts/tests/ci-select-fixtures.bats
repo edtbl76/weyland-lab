@@ -485,6 +485,15 @@ YML
   [[ "$output" == *"FIXTURE_LANES='integration-perl perl'"* ]] || { echo "$output"; return 1; }
 }
 
+@test "--plan: a change to the Dart golden path selects integration-dart (B268)" {
+  plan_wp_integration "$STUB_DIR/wp.yml"
+  printf '  - name: test-dart\n    when: [{event: [manual, cron], evaluate: \x27RUN_FIXTURES != "0"\x27}]\n    commands: [bash scripts/run-lang-tests.sh dart]\n  - name: integration-dart\n    when: [{event: [manual, cron], evaluate: \x27RUN_FIXTURES != "0"\x27}]\n    commands: [bash scripts/ci/golden-integration.sh dart]\n' >> "$STUB_DIR/wp.yml"
+  SELECT_CHANGED_FILES='golden-paths/dart/shelf/integration/lib/pg_store.dart' SELECT_WOODPECKER_HEAD="$STUB_DIR/wp.yml" \
+    SELECT_LANG_ROOTS=$'javascript golden-paths/node/express\ndart golden-paths/dart/shelf' CI_LANGS_FILE="$MANIFEST" run bash "$GUARD" --plan
+  [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+  [[ "$output" == *"FIXTURE_LANES='dart integration-dart'"* ]] || { echo "$output"; return 1; }
+}
+
 @test "--plan: a change to the R golden path selects integration-r (B268)" {
   plan_wp_integration "$STUB_DIR/wp.yml"
   printf '  - name: test-r\n    when: [{event: [manual, cron], evaluate: \x27RUN_FIXTURES != "0"\x27}]\n    commands: [bash scripts/run-lang-tests.sh r]\n  - name: integration-r\n    when: [{event: [manual, cron], evaluate: \x27RUN_FIXTURES != "0"\x27}]\n    commands: [bash scripts/ci/golden-integration.sh r]\n' >> "$STUB_DIR/wp.yml"

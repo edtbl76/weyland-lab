@@ -10,6 +10,8 @@ environment:
   sdk: ^3.5.0
 
 dependencies:
+  # C11 (B268, owner-approved): OpenTelemetry over OTLP/HTTP; exact, as pubspec.lock pins its tree
+  opentelemetry: 0.18.11+1
   shelf: ^1.4.2
   shelf_router: ^1.1.4
 

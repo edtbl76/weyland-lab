@@ -130,3 +130,35 @@ NPX_EOF
   [ "$status" -eq 2 ]
   [[ "$output" == *"LANE BROKEN: eslint crashed"* ]]
 }
+
+# ── B268: dart analyze ran with no dependencies fetched, so every import was "uri_does_not_exist" and the lane counted
+#    ~200 lines of resolution errors as findings (rc=3, green). The scan must fetch them first, and fail CLOSED when it
+#    cannot. ──
+dart_fixture() {
+  mkdir -p "$SANDBOX/fix/dart/test"
+  printf 'name: fixture\n' > "$SANDBOX/fix/dart/pubspec.yaml"
+  : > "$SANDBOX/fix/dart/test/contract_test.dart"
+  cat > "$STUB_DIR/dart" <<EOF
+#!/usr/bin/env bash
+echo "dart \$*" >> "$SANDBOX/dart.log"
+case "\$*" in "pub get"*) [ "$1" = ok ] || { echo "Because fixture depends on x, version solving failed."; exit 69; } ;; esac
+echo "No issues found!"
+EOF
+  chmod +x "$STUB_DIR/dart"
+}
+
+@test "dart: dependencies are fetched before the analysis (B268)" {
+  dart_fixture ok
+  run env WEYLAND_LANG_FIXTURE_DIR="$SANDBOX/fix" WEYLAND_LANG_SCAN_ROOT="$SANDBOX/empty" bash "$SCAN" dart
+  [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+  [ "$(sed -n 1p "$SANDBOX/dart.log")" = "dart pub get" ] || { cat "$SANDBOX/dart.log"; return 1; }
+  grep -qx 'dart analyze' "$SANDBOX/dart.log" || { cat "$SANDBOX/dart.log"; return 1; }
+}
+
+@test "dart: dependencies that do not fetch fail the lane CLOSED, never a finding count (B268)" {
+  dart_fixture broken
+  run env WEYLAND_LANG_FIXTURE_DIR="$SANDBOX/fix" WEYLAND_LANG_SCAN_ROOT="$SANDBOX/empty" bash "$SCAN" dart
+  [ "$status" -eq 2 ] || { echo "$output"; return 1; }
+  [[ "$output" == *"LANE BROKEN: dart pub get failed"* ]] || { echo "$output"; return 1; }
+  ! grep -qx 'dart analyze' "$SANDBOX/dart.log"
+}

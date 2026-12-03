@@ -713,3 +713,36 @@ EOF
   [[ "$output" == *"r/plumber (client install)"* ]] || { echo "$output"; return 1; }
   ! grep -q 'integration/items_backends.R' "$STUB_LOG"
 }
+
+dart_path() { # dart_path <fw>: a shelf golden path whose integration/ package has bin/*.dart
+  mkdir -p "$SANDBOX/golden-paths/dart/$1/integration/bin"
+  : > "$SANDBOX/golden-paths/dart/$1/integration/bin/items_backends.dart"
+}
+
+dart_stub() { # dart_stub <exit for `dart pub get`>: a TAP-printing stand-in for the dart tool
+  cat > "$SANDBOX/bin/dart" <<EOF
+#!/usr/bin/env bash
+echo "dart \$* (in \$(basename "\$PWD"))" >> "$STUB_LOG"
+case "\$*" in "pub get"*) exit $1 ;; esac
+echo "1..1"; echo "ok 1 - the handler on Postgres"
+EOF
+  chmod +x "$SANDBOX/bin/dart"
+}
+
+@test "dart: Postgres only; the integration package installs, then its bin/ runs through tap2junit (B268)" {
+  dart_path shelf; dart_stub 0
+  unset GOLDEN_VALKEY_URL GOLDEN_KAFKA_BOOTSTRAP GOLDEN_S3_ENDPOINT
+  run bash "$RUNNER" dart
+  [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+  grep -qE '^dart pub get --enforce-lockfile \(in integration\)$' "$STUB_LOG" || { cat "$STUB_LOG"; return 1; }
+  grep -qE '^dart run bin/items_backends.dart \(in integration\)$' "$STUB_LOG" || { cat "$STUB_LOG"; return 1; }
+  grep -q 'name="the handler on Postgres"' "$SANDBOX/junit/integration-dart/dart-shelf.xml"
+}
+
+@test "dart: an integration package that does not install is the client install, before any test runs (B268)" {
+  dart_path shelf; dart_stub 1
+  run bash "$RUNNER" dart
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"dart/shelf (client install)"* ]] || { echo "$output"; return 1; }
+  ! grep -q 'items_backends.dart' "$STUB_LOG"
+}

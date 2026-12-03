@@ -116,22 +116,26 @@ steps:
     commands:
       - bash scripts/run-lang-scan.sh flutter
 
+  # B268: pinned to Dart 3.14.0 (it floated on dart:stable). coverage 1.16.0 (owner-approved) is activated like
+  # junitreport, outside the project, for the coverage ratchet.
   - name: test-dart
     when: [{event: [manual, cron], evaluate: 'SMOKE_ONLY != "smoke" && RUN_FIXTURES != "0" && (FIXTURE_LANES == "" || (" " + FIXTURE_LANES + " ") contains " dart ")'}]
-    image: dart:stable
+    image: dart:3.14.0
     environment:
       LANG_JUNIT_DIR: reports/junit
     commands:
       # B189 phase 2b: junitreport (owner-approved 2.0.2) converts `dart test --file-reporter json:` output to JUnit.
       # Global activation sits outside the project; the PATH export lasts the step (its commands share one shell).
       - dart pub global activate junitreport 2.0.2
+      - dart pub global activate coverage 1.16.0
       - export PATH="$PATH:$HOME/.pub-cache/bin"
       - bash scripts/run-lang-tests.sh dart --self-check
       - bash scripts/run-lang-tests.sh dart
+      - bash scripts/coverage-ratchet.sh run dart      # B268: lcov over lib/ (test_with_coverage)
 
   - name: scan-dart
     when: [{event: [manual, cron], evaluate: 'SMOKE_ONLY != "smoke" && RUN_FIXTURES != "0" && (FIXTURE_LANES == "" || (" " + FIXTURE_LANES + " ") contains " dart ")'}]
-    image: dart:stable
+    image: dart:3.14.0
     commands:
       - bash scripts/run-lang-scan.sh dart
 

@@ -311,6 +311,30 @@ STUB
   [[ "$output" == *"RATCHET BROKEN"* ]] || { echo "$output"; return 1; }
 }
 
+@test "dart: test_with_coverage's lcov, LH over LF summed across files, is the figure (B268)" {
+  mkdir -p "$SANDBOX/p"
+  # writes lcov.info into the --out directory, as coverage 1.16.0's test_with_coverage does
+  cat > "$STUB_DIR/dart" <<'STUB'
+#!/usr/bin/env bash
+out=""; while [ $# -gt 0 ]; do [ "$1" = "--out" ] && out="$2"; shift; done
+mkdir -p "$out"
+printf 'SF:/p/lib/src/a.dart\nDA:1,1\nLF:100\nLH:80\nend_of_record\nSF:/p/lib/src/b.dart\nLF:109\nLH:78\nend_of_record\n' > "$out/lcov.info"
+STUB
+  chmod +x "$STUB_DIR/dart"
+  run bash "$R" measure dart "$SANDBOX/p"
+  [ "$status" -eq 0 ] && [ "$output" = "75.60" ] || { echo "$output"; return 1; }
+}
+
+@test "dart: a run that wrote no lcov is a BROKEN ratchet (B268)" {
+  mkdir -p "$SANDBOX/p/coverage"
+  printf 'LF:10\nLH:10\n' > "$SANDBOX/p/coverage/lcov.info"   # an earlier run's report, never read
+  printf '#!/usr/bin/env bash\nexit 1\n' > "$STUB_DIR/dart"
+  chmod +x "$STUB_DIR/dart"
+  run bash "$R" measure dart "$SANDBOX/p"
+  [ "$status" -eq 2 ] || { echo "$output"; return 1; }
+  [[ "$output" == *"RATCHET BROKEN"* ]] || { echo "$output"; return 1; }
+}
+
 @test "a tool that wrote no report is a BROKEN ratchet (2), never 0% (B266)" {
   mkdir -p "$SANDBOX/p"
   printf '#!/usr/bin/env bash\nexit 0\n' > "$STUB_DIR/bundle"; chmod +x "$STUB_DIR/bundle"
