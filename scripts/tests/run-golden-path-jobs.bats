@@ -256,7 +256,9 @@ mkpath() {
   stub_case kubectl 'wait' 1 ''
   run bash "$EX"
   [ "$status" -eq 2 ] || { echo "$output"; teardown_stubs; return 1; }
-  [[ "$output" == *"SMOKE FAILED for demo/two"* ]]
+  # failed once in CI #785 (passed 8/8 locally, CI's variables included): print what the runner said, so a recurrence
+  # shows its cause
+  [[ "$output" == *"SMOKE FAILED for demo/two"* ]] || { echo "$output"; cat "$STUB_LOG"; teardown_stubs; return 1; }
   teardown_stubs
 }
 

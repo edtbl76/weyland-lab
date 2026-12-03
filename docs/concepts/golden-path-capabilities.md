@@ -451,8 +451,8 @@ weight (Python first, the long tail last); the clients (10-11) come after the se
   runs, 4 with the executable for real: start and stop, both refusals, the drain, an exported span; the drain shown Red
   when the store closes before the socket, the span Red with tracing off), image smoke OK, integration 4/4 against a
   real Postgres (`integration-haskell`; the race test shown Red without the lock in 2 of 3 runs, weaker than the other
-  ecosystems' 3 of 3), scaffold OK, hlint clean, 0 GHC warnings, coverage 77.96% (hpc: the contract suite's
-  expressions over the library). C10 is skipped (Scotty has no native document); C11 is hs-opentelemetry 1.0.0.0
+  ecosystems' 3 of 3), scaffold OK, hlint clean, 0 GHC warnings, coverage 77.92% as CI measures it (hpc: the contract
+  suite's expressions over the library; 77.96 locally). C10 is skipped (Scotty has no native document); C11 is hs-opentelemetry 1.0.0.0
   (owner-approved). Pinned: haskell 9.8.4, and `index-state` 2026-11-19 in `cabal.project`, so the solver only sees
   versions at least 14 days old (54 packages added with OpenTelemetry, none of the 139 pinned before moved).
   postgresql-libpq is held at 0.10.2.0: 0.11 needs libpq 14.12 and the image has libpq 13. Idiom notes: Scotty does
