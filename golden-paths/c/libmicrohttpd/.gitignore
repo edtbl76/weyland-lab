@@ -1,0 +1,3 @@
+# CMake build trees: the lane's build/ and the coverage ratchet's build-cov/ (both regenerated).
+/build/
+/build-cov/

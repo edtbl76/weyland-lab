@@ -856,3 +856,39 @@ EOF
   [[ "$output" == *"ada/aws (client install)"* ]] || { echo "$output"; return 1; }
   [ ! -e "$SANDBOX/golden-paths/ada/aws/integration/bin/items_backends" ]
 }
+
+c_path() { # c_path <fw>: a C golden path with an integration/ CMake project
+  mkdir -p "$SANDBOX/golden-paths/c/$1/integration"
+  : > "$SANDBOX/golden-paths/c/$1/integration/CMakeLists.txt"
+}
+
+c_cmake_stub() { # c_cmake_stub <exit for the build>: builds a TAP-printing build/items_backends where cmake would
+  cat > "$SANDBOX/bin/cmake" <<EOF
+#!/usr/bin/env bash
+echo "cmake \$* (in \$(basename "\$PWD"))" >> "$STUB_LOG"
+case "\$*" in
+  "--build build"*) [ "$1" = 0 ] || exit $1
+                    printf '#!/usr/bin/env bash\\necho "1..1"; echo "ok 1 - the handler on Postgres"\\n' > build/items_backends
+                    chmod +x build/items_backends ;;
+  "-S . -B build"*) mkdir -p build ;;
+esac
+EOF
+  chmod +x "$SANDBOX/bin/cmake"
+}
+
+@test "c: Postgres only; the integration project builds, then its executable runs through tap2junit (B268)" {
+  c_path libmicrohttpd; c_cmake_stub 0
+  unset GOLDEN_VALKEY_URL GOLDEN_KAFKA_BOOTSTRAP GOLDEN_S3_ENDPOINT
+  run bash "$RUNNER" c
+  [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+  grep -qE '^cmake --build build.* \(in integration\)$' "$STUB_LOG" || { cat "$STUB_LOG"; return 1; }
+  grep -q 'name="the handler on Postgres"' "$SANDBOX/junit/integration-c/c-libmicrohttpd.xml"
+}
+
+@test "c: an integration project that does not build is the client install, before any test runs (B268)" {
+  c_path libmicrohttpd; c_cmake_stub 1
+  run bash "$RUNNER" c
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"c/libmicrohttpd (client install)"* ]] || { echo "$output"; return 1; }
+  [ ! -e "$SANDBOX/golden-paths/c/libmicrohttpd/integration/build/items_backends" ]
+}

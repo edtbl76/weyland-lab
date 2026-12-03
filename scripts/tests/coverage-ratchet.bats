@@ -377,6 +377,44 @@ STUB
   [[ "$output" == *"RATCHET BROKEN"* ]] || { echo "$output"; return 1; }
 }
 
+@test "c: gcov over the project's own src/*.c from a coverage build, summed, is the figure (B268)" {
+  mkdir -p "$SANDBOX/p/src"
+  : > "$SANDBOX/p/src/app.c"; : > "$SANDBOX/p/src/main.c"
+  # configure must ask for the instrumented build; gcov names files by absolute path (observed: gcc 14.3's gcov), and
+  # it also reports the system headers' inline code, which is not the project's
+  cat > "$STUB_DIR/cmake" <<'STUB'
+#!/usr/bin/env bash
+case "$*" in
+  "-S . -B build-cov -DGOLDEN_COVERAGE=ON") mkdir -p build-cov ;;
+  "--build build-cov --target unit_tests"*)
+    mkdir -p build-cov/CMakeFiles/core.dir/src
+    : > build-cov/CMakeFiles/core.dir/src/app.c.gcda; : > build-cov/CMakeFiles/core.dir/src/main.c.gcda
+    printf '#!/bin/sh\nexit 0\n' > build-cov/unit_tests; chmod +x build-cov/unit_tests ;;
+  *) echo "cmake stub: unexpected $*" >&2; exit 1 ;;
+esac
+STUB
+  cat > "$STUB_DIR/gcov" <<'STUB'
+#!/usr/bin/env bash
+[ "$1" = -n ] || { echo "gcov stub: expected -n" >&2; exit 1; }
+echo "File '$PWD/src/app.c'"; echo "Lines executed:90.00% of 200"
+echo "File '/usr/include/x86_64-linux-gnu/bits/stdio2.h'"; echo "Lines executed:10.00% of 1000"
+echo "File '$PWD/src/main.c'"; echo "Lines executed:50.00% of 40"
+STUB
+  chmod +x "$STUB_DIR/cmake" "$STUB_DIR/gcov"
+  run bash "$R" measure c "$SANDBOX/p"
+  # (180 + 20) / (200 + 40)
+  [ "$status" -eq 0 ] && [ "$output" = "83.33" ] || { echo "$output"; return 1; }
+}
+
+@test "c: a coverage build that fails is a BROKEN ratchet, never a figure (B268)" {
+  mkdir -p "$SANDBOX/p/src"
+  printf '#!/usr/bin/env bash\ncase "$*" in --build*) exit 1 ;; esac\n' > "$STUB_DIR/cmake"
+  printf '#!/usr/bin/env bash\necho "File '"'"'$PWD/src/a.c'"'"'"; echo "Lines executed:100.00%% of 9"\n' > "$STUB_DIR/gcov"
+  chmod +x "$STUB_DIR/cmake" "$STUB_DIR/gcov"
+  run bash "$R" measure c "$SANDBOX/p"
+  [ "$status" -eq 2 ] && [[ "$output" == *"RATCHET BROKEN"* ]] || { echo "$output"; return 1; }
+}
+
 @test "ada: gcov's executed lines over the service's own src/*.adb, summed, are the figure (B268)" {
   mkdir -p "$SANDBOX/p/src" "$SANDBOX/p/bin"
   : > "$SANDBOX/p/src/golden-app.adb"; : > "$SANDBOX/p/src/server.adb"; : > "$SANDBOX/p/src/golden-app.ads"

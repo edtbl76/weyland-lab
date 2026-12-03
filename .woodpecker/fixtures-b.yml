@@ -247,17 +247,18 @@ steps:
 
   - name: test-c
     when: [{event: [manual, cron], evaluate: 'SMOKE_ONLY != "smoke" && RUN_FIXTURES != "0" && (FIXTURE_LANES == "" || (" " + FIXTURE_LANES + " ") contains " c ")'}]
-    image: gcc:14
+    image: gcc:14.3.0   # B268: pinned (gcc:14 moved to 14.4 on 2026-11-25, inside the 14-day rule)
     environment:
       LANG_JUNIT_DIR: reports/junit
     commands:
-      - sh scripts/ci/apt-install.sh --no-install-recommends cmake pkg-config libmicrohttpd-dev >/dev/null
+      - sh scripts/ci/apt-install.sh --no-install-recommends cmake pkg-config libmicrohttpd-dev libcjson-dev >/dev/null
       - bash scripts/run-lang-tests.sh c --self-check
       - bash scripts/run-lang-tests.sh c
+      - bash scripts/coverage-ratchet.sh run c   # B268: gcov over the project's own src/*.c (a build-cov/ tree)
 
   - name: scan-c
     when: [{event: [manual, cron], evaluate: 'SMOKE_ONLY != "smoke" && RUN_FIXTURES != "0" && (FIXTURE_LANES == "" || (" " + FIXTURE_LANES + " ") contains " c ")'}]
-    image: gcc:14
+    image: gcc:14.3.0   # B268: pinned (gcc:14 moved to 14.4 on 2026-11-25, inside the 14-day rule)
     commands:
       - sh scripts/ci/apt-install.sh --no-install-recommends cppcheck >/dev/null
       - bash scripts/run-lang-scan.sh c

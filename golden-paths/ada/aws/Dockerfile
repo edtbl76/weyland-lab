@@ -7,7 +7,8 @@
 #   * libssl.so.3 / libcrypto.so.3    -> AWS links OpenSSL 3; curl pulls it into the runtime.
 # The runtime base is Ubuntu 24.04 (noble, the same dated tag) to match the build base's glibc (2.39) and its OpenSSL 3.0 — a
 # newer/older runtime is the glibc/openssl-skew trap the C golden path documents.
-FROM ubuntu:noble-20261110 AS build   # 24.04, pinned (B268: a dated tag at least 14 days old)
+# Ubuntu 24.04, pinned to a dated tag at least 14 days old (B268)
+FROM ubuntu:noble-20261110 AS build
 ENV DEBIAN_FRONTEND=noninteractive
 WORKDIR /app
 

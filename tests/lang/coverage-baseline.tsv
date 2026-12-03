@@ -47,3 +47,4 @@ dart:golden-paths/dart/shelf	75.60
 swift:golden-paths/swift/vapor-app	97.03
 swift:golden-paths/mobile/swift-ios	100.00
 haskell:golden-paths/haskell/scotty	77.92
+ada:golden-paths/ada/aws	97.47

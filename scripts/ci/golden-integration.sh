@@ -50,12 +50,13 @@ case "$ecosystem" in
   swift)  dirs=("$root"/swift/*/)  pattern='integration/Package.swift' ;;
   haskell) dirs=("$root"/haskell/*/) pattern='integration/cabal.project' ;;
   ada)     dirs=("$root"/ada/*/)     pattern='integration/alire.toml' ;;
-  *) echo "golden-integration: unknown ecosystem '$ecosystem' (known: python, node, jvm, kotlin, scala, clojure, go, rust, dotnet, ruby, php, beam, perl, lua, julia, r, dart, swift, haskell, ada)" >&2; exit 2 ;;
+  c)       dirs=("$root"/c/*/)       pattern='integration/CMakeLists.txt' ;;
+  *) echo "golden-integration: unknown ecosystem '$ecosystem' (known: python, node, jvm, kotlin, scala, clojure, go, rust, dotnet, ruby, php, beam, perl, lua, julia, r, dart, swift, haskell, ada, c)" >&2; exit 2 ;;
 esac
 
 # The backends an ecosystem's integration tier needs: all four, or Postgres alone for the long tail (B268).
 case "$ecosystem" in
-  perl|lua|julia|r|dart|swift|haskell|ada) backends="postgres" ;;
+  perl|lua|julia|r|dart|swift|haskell|ada|c) backends="postgres" ;;
   *)    backends="postgres valkey redpanda minio" ;;
 esac
 
@@ -337,6 +338,19 @@ run_ada() {
   (cd "$1/integration" && alr -n build ${ADA_BUILD_JOBS:+-- -j"$ADA_BUILD_JOBS"}) || {
     echo "golden-integration: the integration crate does not build in $1" >&2; return 10; }
   local bin="$1/integration/bin/items_backends" rc=0
+  [ -x "$bin" ] || { echo "golden-integration: no items_backends executable at '$bin'" >&2; return 10; }
+  (cd "$1/integration" && TAP_EXEC="env" perl "$scripts_dir/ci/tap2junit.pl" "$2" "$bin") || rc=1
+  grep -qs '<testcase' "$2" || return 11
+  return "$rc"
+}
+
+# C (B268): integration/ is a CMake project of its own (the path's sources + the libpq store; libpq-dev from the step's
+# image), so the service's build never links libpq. A project that does not build is the client install, named, before
+# any test runs; its TAP program reports through tap2junit.
+run_c() {
+  (cd "$1/integration" && cmake -S . -B build >/dev/null && cmake --build build ${C_BUILD_JOBS:+-j "$C_BUILD_JOBS"}) || {
+    echo "golden-integration: the integration project does not build in $1" >&2; return 10; }
+  local bin="$1/integration/build/items_backends" rc=0
   [ -x "$bin" ] || { echo "golden-integration: no items_backends executable at '$bin'" >&2; return 10; }
   (cd "$1/integration" && TAP_EXEC="env" perl "$scripts_dir/ci/tap2junit.pl" "$2" "$bin") || rc=1
   grep -qs '<testcase' "$2" || return 11

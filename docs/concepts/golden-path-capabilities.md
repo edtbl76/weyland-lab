@@ -81,7 +81,7 @@ the reason; the path still meets the behaviour with plain code, it just has no f
 | r/plumber | by hand over jsonlite | `setErrorHandler` + `set404Handler` (and the 405 plumber renders) | `golden_call` around `pr$call` (hooks never see a returned response) | the runtime the router is built with | open before serving; `run.sh` turns SIGTERM into a stop file the service loop checks | validation lib (none idiomatic) |
 | lua/openresty | by hand (`golden.app`) | `handle()`: an API error table, or anything else as a 500 | `handle()` in `content_by_lua` (nginx's access log off) | the runtime passed to `handle()` | `init_worker_by_lua` opens; SIGQUIT drains; `exit_worker_by_lua` closes | DI, validation lib, OpenAPI, tracing (no published SDK) |
 | ada/aws | by hand over GNATCOLL.JSON | a `Problem` answered by the dispatcher (any exception a 500) | `Dispatch` around the route table | an AWS dispatcher holding the `Runtime` | SIGTERM (protected handler): not ready, wait for in-flight, `Shutdown`, close (AWS's `Shutdown` cuts requests) | OpenAPI, tracing |
-| c/libmicrohttpd | manual (cJSON) | manual | request callback | manual | daemon start/stop | DI, validation, middleware (none) |
+| c/libmicrohttpd | cJSON + rules by hand | a `golden_problem` answered by the handler (an internal error a 500) | `golden_handle` around the route table | a `golden_runtime` with a store interface (a function table) | SIGTERM via `sigwait`: not ready, quiesce, wait for in-flight, stop, close (`MHD_stop_daemon` cuts requests) | OpenAPI, tracing |
 | cpp/httplib | nlohmann/json | `set_exception_handler` | `set_pre_routing_handler` | manual | `listen`/`stop` | DI, validation lib |
 
 The long-tail rows (dart through cpp) carry the most skips: their frameworks are thin, which is itself what the path
@@ -474,6 +474,17 @@ weight (Python first, the long tail last); the clients (10-11) come after the se
   the socket of every slot not closed, a request mid-response included), so the stop waits for the in-flight count
   first; GNATCOLL.SQL.Exec records a failed statement instead of raising, so the store checks every one; GNAT 14.2
   crashes on `'Reduce` over a filtered aggregate (a loop instead).
+- **B268, half 2: C (libmicrohttpd), 2026-12-03:** on v2 (83 checks: in-process over libmicrohttpd on a free port with
+  a raw-socket client, so no libcurl, and the built server as a process: both refusals, SIGTERM stop, the drain; the
+  drain shown Red without the in-flight wait, the stop Red with SIGTERM left to its default), image smoke OK,
+  integration 4/4 against a real Postgres (`integration-c`, libpq; the race test shown Red without the lock in 3 of 3
+  runs), scaffold OK, 0 GCC warnings (`-Wall -Wextra`), cppcheck clean, coverage 98.10% (gcov over `src/*.c`). C10 and
+  C11 are skipped (owner-approved). cJSON 1.7.18 from Debian trixie parses bodies (owner-approved). Pinned: `gcc:14.3.0`
+  (gcc:14 moved to 14.4 on 2026-11-25, inside the 14-day rule) and `debian:trixie-20261104-slim`; the old runtime
+  installed `libmicrohttpd12`, which trixie no longer has (it is `libmicrohttpd12t64`). Idiom notes: SIGTERM is blocked
+  in every thread and taken with `sigwait` in `main`, so nothing runs in a signal context; **`MHD_stop_daemon` does not
+  drain**, so the stop quiesces, waits for the in-flight count, then stops; one thread per connection, so a slow
+  request holds only its own.
 
 ## Risks
 
