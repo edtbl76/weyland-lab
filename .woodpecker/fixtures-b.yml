@@ -265,17 +265,18 @@ steps:
 
   - name: test-cpp
     when: [{event: [manual, cron], evaluate: 'SMOKE_ONLY != "smoke" && RUN_FIXTURES != "0" && (FIXTURE_LANES == "" || (" " + FIXTURE_LANES + " ") contains " cpp ")'}]
-    image: gcc:14   # trixie-based; cmake + git for FetchContent (cpp-httplib + doctest)
+    image: gcc:14.3.0   # trixie-based; B268: pinned (gcc:14 moved to 14.4 on 2026-11-25); cmake + git for FetchContent
     environment:
       LANG_JUNIT_DIR: reports/junit
     commands:
-      - sh scripts/ci/apt-install.sh --no-install-recommends cmake git >/dev/null
+      - sh scripts/ci/apt-install.sh --no-install-recommends cmake git nlohmann-json3-dev >/dev/null
       - bash scripts/run-lang-tests.sh cpp --self-check
       - bash scripts/run-lang-tests.sh cpp
+      - bash scripts/coverage-ratchet.sh run cpp   # B268: gcov over the project's own src/*.cpp (a build-cov/ tree)
 
   - name: scan-cpp
     when: [{event: [manual, cron], evaluate: 'SMOKE_ONLY != "smoke" && RUN_FIXTURES != "0" && (FIXTURE_LANES == "" || (" " + FIXTURE_LANES + " ") contains " cpp ")'}]
-    image: gcc:14
+    image: gcc:14.3.0   # B268: pinned
     commands:
       - sh scripts/ci/apt-install.sh --no-install-recommends cppcheck >/dev/null
       - bash scripts/run-lang-scan.sh cpp

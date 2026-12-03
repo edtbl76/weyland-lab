@@ -892,3 +892,24 @@ EOF
   [[ "$output" == *"c/libmicrohttpd (client install)"* ]] || { echo "$output"; return 1; }
   [ ! -e "$SANDBOX/golden-paths/c/libmicrohttpd/integration/build/items_backends" ]
 }
+
+cpp_path() { # cpp_path <fw>: a C++ golden path with an integration/ CMake project
+  mkdir -p "$SANDBOX/golden-paths/cpp/$1/integration"
+  : > "$SANDBOX/golden-paths/cpp/$1/integration/CMakeLists.txt"
+}
+
+@test "cpp: Postgres only; the integration project builds, then its executable runs through tap2junit (B268)" {
+  cpp_path httplib; c_cmake_stub 0
+  unset GOLDEN_VALKEY_URL GOLDEN_KAFKA_BOOTSTRAP GOLDEN_S3_ENDPOINT
+  run bash "$RUNNER" cpp
+  [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+  grep -qE '^cmake --build build.* \(in integration\)$' "$STUB_LOG" || { cat "$STUB_LOG"; return 1; }
+  grep -q 'name="the handler on Postgres"' "$SANDBOX/junit/integration-cpp/cpp-httplib.xml"
+}
+
+@test "cpp: an integration project that does not build is the client install, before any test runs (B268)" {
+  cpp_path httplib; c_cmake_stub 1
+  run bash "$RUNNER" cpp
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"cpp/httplib (client install)"* ]] || { echo "$output"; return 1; }
+}

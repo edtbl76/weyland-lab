@@ -587,17 +587,20 @@ mod tests {
             Arc::new(|_| {}),
         ));
         let deadline = Duration::from_secs(30); // a broken server fails this test, never hangs it
+
+        // Ready only after the store opens, which happens while the server listens: so one connect, no retry. (A
+        // connect-and-retry loop here made the coverage figure depend on whether the first attempt won the race with
+        // liftoff: 61.45% or 61.02%, CI #782 vs #788 on the same toolchain.)
+        tokio::time::timeout(deadline, async {
+            while !ready.load(Ordering::SeqCst) {
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        })
+        .await
+        .expect("the server never became ready");
         let client = std::thread::spawn(move || {
-            let start = Instant::now();
-            let mut s = loop {
-                match std::net::TcpStream::connect(("127.0.0.1", port)) {
-                    Ok(s) => break s,
-                    Err(e) if start.elapsed() > Duration::from_secs(20) => {
-                        panic!("never listened: {e}")
-                    }
-                    Err(_) => std::thread::sleep(Duration::from_millis(50)),
-                }
-            };
+            let mut s =
+                std::net::TcpStream::connect(("127.0.0.1", port)).expect("ready, so listening");
             s.set_read_timeout(Some(Duration::from_secs(30))).unwrap();
             write!(
                 s,

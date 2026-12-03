@@ -453,12 +453,25 @@ steps:
       - sh scripts/ci/apt-install.sh --no-install-recommends cmake pkg-config libmicrohttpd-dev libcjson-dev libpq-dev perl >/dev/null
       - bash scripts/ci/golden-integration.sh c
 
+  # B268: C++ on Postgres. integration/ is a CMake project of its own (the path's sources + a libpqxx store; libpqxx
+  # 8.0.2 is fetched at its tag and built against Debian's libpq-dev), so the service's build never links libpq.
+  - name: integration-cpp
+    when: [{event: [manual, cron], evaluate: 'SMOKE_ONLY != "smoke" && RUN_FIXTURES != "0" && (FIXTURE_LANES == "" || (" " + FIXTURE_LANES + " ") contains " integration-cpp ")'}]
+    image: gcc:14.3.0
+    environment:
+      LANG_JUNIT_DIR: reports/junit
+      C_BUILD_JOBS: "4"
+      GOLDEN_DATABASE_URL: postgresql://postgres:golden@postgres:5432/golden
+    commands:
+      - sh scripts/ci/apt-install.sh --no-install-recommends cmake git nlohmann-json3-dev libpq-dev perl >/dev/null
+      - bash scripts/ci/golden-integration.sh cpp
+
   - name: trunk-upload
     image: alpine:3.20
     when:
       - event: [manual, cron]
         status: [success, failure]
-        evaluate: 'SMOKE_ONLY != "smoke" && RUN_FIXTURES != "0" && (FIXTURE_LANES == "" || (" " + FIXTURE_LANES + " ") contains " integration-python " || (" " + FIXTURE_LANES + " ") contains " integration-node " || (" " + FIXTURE_LANES + " ") contains " integration-jvm " || (" " + FIXTURE_LANES + " ") contains " integration-kotlin " || (" " + FIXTURE_LANES + " ") contains " integration-scala " || (" " + FIXTURE_LANES + " ") contains " integration-clojure " || (" " + FIXTURE_LANES + " ") contains " integration-go " || (" " + FIXTURE_LANES + " ") contains " integration-rust " || (" " + FIXTURE_LANES + " ") contains " integration-dotnet " || (" " + FIXTURE_LANES + " ") contains " integration-ruby " || (" " + FIXTURE_LANES + " ") contains " integration-php " || (" " + FIXTURE_LANES + " ") contains " integration-beam " || (" " + FIXTURE_LANES + " ") contains " integration-perl " || (" " + FIXTURE_LANES + " ") contains " integration-lua " || (" " + FIXTURE_LANES + " ") contains " integration-julia " || (" " + FIXTURE_LANES + " ") contains " integration-r " || (" " + FIXTURE_LANES + " ") contains " integration-dart " || (" " + FIXTURE_LANES + " ") contains " integration-swift " || (" " + FIXTURE_LANES + " ") contains " integration-haskell " || (" " + FIXTURE_LANES + " ") contains " integration-ada " || (" " + FIXTURE_LANES + " ") contains " integration-c ")'
+        evaluate: 'SMOKE_ONLY != "smoke" && RUN_FIXTURES != "0" && (FIXTURE_LANES == "" || (" " + FIXTURE_LANES + " ") contains " integration-python " || (" " + FIXTURE_LANES + " ") contains " integration-node " || (" " + FIXTURE_LANES + " ") contains " integration-jvm " || (" " + FIXTURE_LANES + " ") contains " integration-kotlin " || (" " + FIXTURE_LANES + " ") contains " integration-scala " || (" " + FIXTURE_LANES + " ") contains " integration-clojure " || (" " + FIXTURE_LANES + " ") contains " integration-go " || (" " + FIXTURE_LANES + " ") contains " integration-rust " || (" " + FIXTURE_LANES + " ") contains " integration-dotnet " || (" " + FIXTURE_LANES + " ") contains " integration-ruby " || (" " + FIXTURE_LANES + " ") contains " integration-php " || (" " + FIXTURE_LANES + " ") contains " integration-beam " || (" " + FIXTURE_LANES + " ") contains " integration-perl " || (" " + FIXTURE_LANES + " ") contains " integration-lua " || (" " + FIXTURE_LANES + " ") contains " integration-julia " || (" " + FIXTURE_LANES + " ") contains " integration-r " || (" " + FIXTURE_LANES + " ") contains " integration-dart " || (" " + FIXTURE_LANES + " ") contains " integration-swift " || (" " + FIXTURE_LANES + " ") contains " integration-haskell " || (" " + FIXTURE_LANES + " ") contains " integration-ada " || (" " + FIXTURE_LANES + " ") contains " integration-c " || (" " + FIXTURE_LANES + " ") contains " integration-cpp ")'
     environment:
       TRUNK_API_TOKEN:
         from_secret: trunk_org_token

@@ -86,7 +86,7 @@ An unparseable figure means extraction failed; treating it as 0 or as a skip wou
 # a broken lane (exit 2), never a silent pass.
 # supports <lang> — has a MEANINGFUL coverage extractor. Shell is deliberately absent: see
 # EXCLUDED_SHELL below. Everything else in the test-lane set is ratcheted.
-supports() { case "$1" in python|java|go|rust|typescript|javascript|react|nextjs|dotnet|ruby|php|elixir|erlang|perl|lua|julia|r|dart|swift|haskell|ada|c) return 0 ;; *) return 1 ;; esac; }
+supports() { case "$1" in python|java|go|rust|typescript|javascript|react|nextjs|dotnet|ruby|php|elixir|erlang|perl|lua|julia|r|dart|swift|haskell|ada|c|cpp) return 0 ;; *) return 1 ;; esac; }
 
 # SHELL IS INTENTIONALLY NOT RATCHETED, and this is a decision, not an oversight.
 #  (1) kcov (the only shell line-coverage tool) is not in Alpine repos, and the shell test lane runs
@@ -268,11 +268,16 @@ cov_ada() { # GCC's gcov: build with GOLDEN_COVERAGE=yes (the project's own unit
              END { if (all > 0) printf "%.2f\n", 100 * run / all }' )
 }
 
-cov_c() { # GCC's gcov: a separate coverage build (-DGOLDEN_COVERAGE=ON, build-cov/), the test program run (its process
-  # tests run the instrumented server too), then gcov over every .gcda the run wrote, keeping the project's own
-  # src/*.c (gcov names files by absolute path, and reports system headers' inline code too); lines summed. The
-  # program's pass/fail is the test lane's verdict
+cov_c() { cov_cmake_gcov "$1" c; }
+cov_cpp() { cov_cmake_gcov "$1" cpp; }
+
+cov_cmake_gcov() { # <dir> <ext>: GCC's gcov for a CMake project (C, C++): a separate coverage build
+  # (-DGOLDEN_COVERAGE=ON, build-cov/), the test program run (its process tests run the instrumented server too), then
+  # gcov over every .gcda the run wrote, keeping the project's own src/*.<ext> (gcov names files by absolute path, and
+  # reports headers, fetched libraries and the system's inline code too); lines summed. The program's pass/fail is the
+  # test lane's verdict
   need cmake cmake; need gcov gcov
+  local ext="$2"
   ( cd "$1" && rm -rf build-cov
     cmake -S . -B build-cov -DGOLDEN_COVERAGE=ON >/dev/null 2>&1 || exit 0
     cmake --build build-cov --target unit_tests ${C_BUILD_JOBS:+-j "$C_BUILD_JOBS"} >/dev/null 2>&1 || exit 0
@@ -281,7 +286,8 @@ cov_c() { # GCC's gcov: a separate coverage build (-DGOLDEN_COVERAGE=ON, build-c
     mapfile -t data < <(find build-cov -name '*.gcda' | sort)
     [ "${#data[@]}" -gt 0 ] || exit 0
     gcov -n "${data[@]}" 2>/dev/null \
-      | awk -v src="$PWD/src/" '/^File /{ f = $2; gsub(/'"'"'/, "", f); own = (index(f, src) == 1 && f ~ /\.c$/ \
+      | awk -v src="$PWD/src/" -v ext=".$ext" '/^File /{ f = $2; gsub(/'"'"'/, "", f); own = (index(f, src) == 1 \
+                                                && substr(f, length(f) - length(ext) + 1) == ext \
                                                 && index(substr(f, length(src) + 1), "/") == 0); next }
              own && /^Lines executed:/{ split($2, a, ":"); pct = a[2]; sub(/%/, "", pct); run += pct * $4 / 100; all += $4; own = 0 }
              END { if (all > 0) printf "%.2f\n", 100 * run / all }' )
@@ -308,6 +314,7 @@ extract() { # extract <lang> <dir>
     haskell) cov_haskell "$2" ;;
     ada) cov_ada "$2" ;;
     c) cov_c "$2" ;;
+    cpp) cov_cpp "$2" ;;
     *) return 1 ;;
   esac
 }
@@ -322,7 +329,7 @@ run_lang() {
     exit 0
   fi
   supports "$lang" || die "unknown language: '$lang'
-valid (ratcheted): python java go rust typescript javascript react nextjs dotnet ruby php elixir erlang perl lua julia r dart swift haskell ada c   (shell: excluded by design)"
+valid (ratcheted): python java go rust typescript javascript react nextjs dotnet ruby php elixir erlang perl lua julia r dart swift haskell ada c cpp   (shell: excluded by design)"
   local fixture; fixture="$(resolve_fixture "$lang" "$REPO_ROOT")"
   local -a targets=("$fixture")
   local d

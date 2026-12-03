@@ -1,0 +1,2 @@
+# CMake build trees of the integration tier (built fresh in the integration-cpp step).
+/build/

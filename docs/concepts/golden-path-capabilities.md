@@ -82,7 +82,7 @@ the reason; the path still meets the behaviour with plain code, it just has no f
 | lua/openresty | by hand (`golden.app`) | `handle()`: an API error table, or anything else as a 500 | `handle()` in `content_by_lua` (nginx's access log off) | the runtime passed to `handle()` | `init_worker_by_lua` opens; SIGQUIT drains; `exit_worker_by_lua` closes | DI, validation lib, OpenAPI, tracing (no published SDK) |
 | ada/aws | by hand over GNATCOLL.JSON | a `Problem` answered by the dispatcher (any exception a 500) | `Dispatch` around the route table | an AWS dispatcher holding the `Runtime` | SIGTERM (protected handler): not ready, wait for in-flight, `Shutdown`, close (AWS's `Shutdown` cuts requests) | OpenAPI, tracing |
 | c/libmicrohttpd | cJSON + rules by hand | a `golden_problem` answered by the handler (an internal error a 500) | `golden_handle` around the route table | a `golden_runtime` with a store interface (a function table) | SIGTERM via `sigwait`: not ready, quiesce, wait for in-flight, stop, close (`MHD_stop_daemon` cuts requests) | OpenAPI, tracing |
-| cpp/httplib | nlohmann/json | `set_exception_handler` | `set_pre_routing_handler` | manual | `listen`/`stop` | DI, validation lib |
+| cpp/httplib | nlohmann/json + rules by hand | `set_exception_handler` (an `ApiError`, or anything else as a 500) + `set_error_handler` | `set_pre_routing_handler` + `set_logger` | the `Runtime` `install()` wires in; an abstract `ItemStore` | SIGTERM via `sigwait`: not ready, `Server::stop()` (it drains), close | OpenAPI, tracing |
 
 The long-tail rows (dart through cpp) carry the most skips: their frameworks are thin, which is itself what the path
 should demonstrate honestly. They meet the behaviour of every row; the skip column only says no framework module exists.
@@ -485,6 +485,22 @@ weight (Python first, the long tail last); the clients (10-11) come after the se
   in every thread and taken with `sigwait` in `main`, so nothing runs in a signal context; **`MHD_stop_daemon` does not
   drain**, so the stop quiesces, waits for the in-flight count, then stops; one thread per connection, so a slow
   request holds only its own.
+- **B268, half 2: C++ (httplib), 2026-12-03:** on v2 (14 doctest cases, 119 assertions: in-process over
+  `httplib::Server` on a free port with `httplib::Client`, and the built server as a process: both refusals, SIGTERM
+  stop, the drain; the drain shown Red when the store closes before `stop()`, the stop Red with SIGTERM left to its
+  default), image smoke OK, integration 4/4 against a real Postgres (`integration-cpp`, libpqxx 8.0.2, owner-approved;
+  the race test shown Red without the lock in 3 of 3 runs), scaffold OK, 0 warnings (`-Wall -Wextra`), cppcheck clean,
+  coverage 96.91% (gcov over `src/*.cpp`). C10 and C11 are skipped (owner-approved). nlohmann/json 3.11.3 from Debian
+  trixie (owner-approved). Pinned: `gcc:14.3.0` and `debian:trixie-20261104-slim`. Idiom notes: the middleware is
+  cpp-httplib's own hooks (pre-routing, exception, error handler, logger), the request's state thread-local since one
+  pool thread serves it; **`Server::stop()` drains** (unlike AWS and libmicrohttpd: measured, the drain holds with no
+  wait of ours); `ordered_json`, since plain `json` sorts keys; libpqxx 8 yields `row_ref` from results. A test-only
+  trap: `bind_to_any_port` also listens, and `stop()` closes nothing on a server that never ran, so a "free port"
+  probe kept listening and, under `SO_REUSEPORT`, took connections meant for the server under test.
+- **B268: Rust rocket's coverage flake, 2026-12-03:** the figure read 61.45% (CI #782) and 61.02% (#788) on the same
+  pinned rustc and cargo-llvm-cov. Diffing per-line coverage across five identical runs found the drain test's
+  connect-retry branch, covered only when the first connect lost the race with liftoff. The test now waits on the
+  server's readiness and connects once: 61.85% on five runs.
 
 ## Risks
 

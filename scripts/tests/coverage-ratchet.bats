@@ -377,6 +377,32 @@ STUB
   [[ "$output" == *"RATCHET BROKEN"* ]] || { echo "$output"; return 1; }
 }
 
+@test "cpp: gcov over the project's own src/*.cpp from a coverage build, summed, is the figure (B268)" {
+  mkdir -p "$SANDBOX/p/src"
+  : > "$SANDBOX/p/src/app.cpp"; : > "$SANDBOX/p/src/golden.hpp"
+  # the C flow with .cpp sources; a header, the fetched libraries (build-cov/_deps) and the system's are not the figure
+  cat > "$STUB_DIR/cmake" <<'STUB'
+#!/usr/bin/env bash
+case "$*" in
+  "-S . -B build-cov -DGOLDEN_COVERAGE=ON") mkdir -p build-cov ;;
+  "--build build-cov --target unit_tests"*)
+    mkdir -p build-cov/CMakeFiles/core.dir/src; : > build-cov/CMakeFiles/core.dir/src/app.cpp.gcda
+    printf '#!/bin/sh\nexit 0\n' > build-cov/unit_tests; chmod +x build-cov/unit_tests ;;
+  *) echo "cmake stub: unexpected $*" >&2; exit 1 ;;
+esac
+STUB
+  cat > "$STUB_DIR/gcov" <<'STUB'
+#!/usr/bin/env bash
+echo "File '$PWD/src/app.cpp'"; echo "Lines executed:75.00% of 400"
+echo "File '$PWD/src/golden.hpp'"; echo "Lines executed:10.00% of 50"
+echo "File '$PWD/build-cov/_deps/httplib-src/httplib.h'"; echo "Lines executed:20.00% of 5000"
+echo "File '/usr/include/c++/14/bits/basic_string.h'"; echo "Lines executed:5.00% of 900"
+STUB
+  chmod +x "$STUB_DIR/cmake" "$STUB_DIR/gcov"
+  run bash "$R" measure cpp "$SANDBOX/p"
+  [ "$status" -eq 0 ] && [ "$output" = "75.00" ] || { echo "$output"; return 1; }
+}
+
 @test "c: gcov over the project's own src/*.c from a coverage build, summed, is the figure (B268)" {
   mkdir -p "$SANDBOX/p/src"
   : > "$SANDBOX/p/src/app.c"; : > "$SANDBOX/p/src/main.c"
