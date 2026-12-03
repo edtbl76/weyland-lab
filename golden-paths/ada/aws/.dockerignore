@@ -1,0 +1,6 @@
+# Local build trees stay out of the image context (built fresh inside the image); integration/ is the Postgres tier.
+obj/
+bin/
+alire/
+config/
+integration/

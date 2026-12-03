@@ -417,12 +417,36 @@ steps:
       - cabal update
       - bash scripts/ci/golden-integration.sh haskell
 
+  # B268: Ada on Postgres. integration/ is an Alire crate of its own (the path + gnatcoll_postgres 25.0.0), built with
+  # the same toolchain as test-ada (gnat_native 14.2.1 from Alire, AWS and gnatcoll from source), so the same memory
+  # floor, limit and job cap; gnatcoll_postgres links the system's libpq (libpq-dev, with pkg-config).
+  - name: integration-ada
+    when: [{event: [manual, cron], evaluate: 'SMOKE_ONLY != "smoke" && RUN_FIXTURES != "0" && (FIXTURE_LANES == "" || (" " + FIXTURE_LANES + " ") contains " integration-ada ")'}]
+    image: ubuntu:noble-20261110
+    environment:
+      ADA_BUILD_JOBS: "2"
+      LANG_JUNIT_DIR: reports/junit
+      GOLDEN_DATABASE_URL: postgresql://postgres:golden@postgres:5432/golden
+    backend_options:
+      kubernetes:
+        resources:
+          requests:
+            memory: 1Gi
+          limits:
+            memory: 6Gi
+    commands:
+      - sh scripts/ci/apt-install.sh --no-install-recommends build-essential libssl-dev git curl ca-certificates unzip libpq-dev pkg-config perl
+      - curl -fsSL --retry 5 --retry-all-errors --retry-delay 3 https://github.com/alire-project/alire/releases/download/v2.1.1/alr-2.1.1-bin-x86_64-linux.zip -o /tmp/alr.zip
+      - unzip -q /tmp/alr.zip -d /tmp/alr && install -m755 /tmp/alr/bin/alr /usr/local/bin/alr
+      - for i in 1 2 3 4 5; do alr -n --force toolchain --select gnat_native=14.2.1 gprbuild=26.0.1 && break; [ "$i" = 5 ] && { echo "alr toolchain failed after 5 attempts"; exit 1; }; echo "alr toolchain attempt $i/5 failed (transient 504?); retrying in 5s"; sleep 5; done
+      - bash scripts/ci/golden-integration.sh ada
+
   - name: trunk-upload
     image: alpine:3.20
     when:
       - event: [manual, cron]
         status: [success, failure]
-        evaluate: 'SMOKE_ONLY != "smoke" && RUN_FIXTURES != "0" && (FIXTURE_LANES == "" || (" " + FIXTURE_LANES + " ") contains " integration-python " || (" " + FIXTURE_LANES + " ") contains " integration-node " || (" " + FIXTURE_LANES + " ") contains " integration-jvm " || (" " + FIXTURE_LANES + " ") contains " integration-kotlin " || (" " + FIXTURE_LANES + " ") contains " integration-scala " || (" " + FIXTURE_LANES + " ") contains " integration-clojure " || (" " + FIXTURE_LANES + " ") contains " integration-go " || (" " + FIXTURE_LANES + " ") contains " integration-rust " || (" " + FIXTURE_LANES + " ") contains " integration-dotnet " || (" " + FIXTURE_LANES + " ") contains " integration-ruby " || (" " + FIXTURE_LANES + " ") contains " integration-php " || (" " + FIXTURE_LANES + " ") contains " integration-beam " || (" " + FIXTURE_LANES + " ") contains " integration-perl " || (" " + FIXTURE_LANES + " ") contains " integration-lua " || (" " + FIXTURE_LANES + " ") contains " integration-julia " || (" " + FIXTURE_LANES + " ") contains " integration-r " || (" " + FIXTURE_LANES + " ") contains " integration-dart " || (" " + FIXTURE_LANES + " ") contains " integration-swift " || (" " + FIXTURE_LANES + " ") contains " integration-haskell ")'
+        evaluate: 'SMOKE_ONLY != "smoke" && RUN_FIXTURES != "0" && (FIXTURE_LANES == "" || (" " + FIXTURE_LANES + " ") contains " integration-python " || (" " + FIXTURE_LANES + " ") contains " integration-node " || (" " + FIXTURE_LANES + " ") contains " integration-jvm " || (" " + FIXTURE_LANES + " ") contains " integration-kotlin " || (" " + FIXTURE_LANES + " ") contains " integration-scala " || (" " + FIXTURE_LANES + " ") contains " integration-clojure " || (" " + FIXTURE_LANES + " ") contains " integration-go " || (" " + FIXTURE_LANES + " ") contains " integration-rust " || (" " + FIXTURE_LANES + " ") contains " integration-dotnet " || (" " + FIXTURE_LANES + " ") contains " integration-ruby " || (" " + FIXTURE_LANES + " ") contains " integration-php " || (" " + FIXTURE_LANES + " ") contains " integration-beam " || (" " + FIXTURE_LANES + " ") contains " integration-perl " || (" " + FIXTURE_LANES + " ") contains " integration-lua " || (" " + FIXTURE_LANES + " ") contains " integration-julia " || (" " + FIXTURE_LANES + " ") contains " integration-r " || (" " + FIXTURE_LANES + " ") contains " integration-dart " || (" " + FIXTURE_LANES + " ") contains " integration-swift " || (" " + FIXTURE_LANES + " ") contains " integration-haskell " || (" " + FIXTURE_LANES + " ") contains " integration-ada ")'
     environment:
       TRUNK_API_TOKEN:
         from_secret: trunk_org_token

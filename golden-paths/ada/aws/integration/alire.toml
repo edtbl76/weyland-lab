@@ -1,0 +1,21 @@
+name = "golden_ada_aws_integration"
+description = "Golden path - Ada / AWS: the Postgres integration tier (B268)"
+version = "0.1.0-dev"
+
+authors = ["weyland"]
+maintainers = ["weyland <noreply@weyland.lab>"]
+maintainers-logins = ["weyland"]
+licenses = "MIT OR Apache-2.0 WITH LLVM-exception"
+
+# items_backends: the TAP program the integration-ada CI step runs against a real Postgres.
+executables = ["items_backends"]
+
+# This crate is the service (by path) + gnatcoll_postgres, so the service's own build never carries a Postgres client.
+# Exact versions, each released well over 14 days ago (B268); gnatcoll_postgres needs the system's libpq (libpq-dev).
+[[depends-on]]
+golden_ada_aws = "*"
+gnatcoll_postgres = "=25.0.0"
+gnatcoll_sql = "=25.0.0"
+
+[[pins]]
+golden_ada_aws = { path = ".." }

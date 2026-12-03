@@ -1,0 +1,5 @@
+# Alire / gprbuild build artifacts of the integration crate (built fresh in the integration-ada step).
+/obj/
+/bin/
+/alire/
+/config/

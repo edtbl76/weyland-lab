@@ -11,7 +11,7 @@ steps:
 
   - name: test-ada
     when: [{event: [manual, cron], evaluate: 'SMOKE_ONLY != "smoke" && RUN_FIXTURES != "0" && (FIXTURE_LANES == "" || (" " + FIXTURE_LANES + " ") contains " ada ")'}]
-    image: ubuntu:24.04
+    image: ubuntu:noble-20261110   # 24.04, pinned (B268)
     # Alire builds gnatcoll (AWS's dependency) FROM SOURCE — a source-builder like swift/haskell, and
     # best-effort by default, so gprbuild's $ncpus fan-out OOM-killed the step pod mid-compile (#124).
     # Memory request → Burstable; ADA_BUILD_JOBS forwards -j to gprbuild; 6Gi limit gives the gnatcoll
@@ -38,10 +38,11 @@ steps:
       - for i in 1 2 3 4 5; do alr -n --force toolchain --select gnat_native=14.2.1 gprbuild=26.0.1 && break; [ "$i" = 5 ] && { echo "alr toolchain failed after 5 attempts"; exit 1; }; echo "alr toolchain attempt $i/5 failed (transient 504?); retrying in 5s"; sleep 5; done
       - bash scripts/run-lang-tests.sh ada --self-check
       - bash scripts/run-lang-tests.sh ada
+      - bash scripts/coverage-ratchet.sh run ada   # B268: gcov over the service's own src/*.adb (alr exec -- gcov)
 
   - name: scan-ada
     when: [{event: [manual, cron], evaluate: 'SMOKE_ONLY != "smoke" && RUN_FIXTURES != "0" && (FIXTURE_LANES == "" || (" " + FIXTURE_LANES + " ") contains " ada ")'}]
-    image: ubuntu:24.04
+    image: ubuntu:noble-20261110   # 24.04, pinned (B268)
     # Same gnatcoll-from-source OOM class as test-ada (scan re-runs `alr build`): Burstable floor + -j cap.
     environment:
       ADA_BUILD_JOBS: "2"

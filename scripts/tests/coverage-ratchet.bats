@@ -377,6 +377,40 @@ STUB
   [[ "$output" == *"RATCHET BROKEN"* ]] || { echo "$output"; return 1; }
 }
 
+@test "ada: gcov's executed lines over the service's own src/*.adb, summed, are the figure (B268)" {
+  mkdir -p "$SANDBOX/p/src" "$SANDBOX/p/bin"
+  : > "$SANDBOX/p/src/golden-app.adb"; : > "$SANDBOX/p/src/server.adb"; : > "$SANDBOX/p/src/golden-app.ads"
+  # the build must be the instrumented one (GOLDEN_COVERAGE=yes); gcov comes from the Alire toolchain (alr exec), so it
+  # matches the compiler; runtime units gcov also reports (a-convec.adb) are not the service's
+  cat > "$STUB_DIR/alr" <<'STUB'
+#!/usr/bin/env bash
+case "$*" in
+  *"build"*) [ "${GOLDEN_COVERAGE:-}" = yes ] || { echo "alr stub: not a coverage build" >&2; exit 1; }
+             printf '#!/bin/sh\nexit 0\n' > bin/test_runner; chmod +x bin/test_runner ;;
+  "-n exec -- gcov -n -o obj src/golden-app.adb src/server.adb")
+    # gcov names each file by its absolute path (observed: GNAT 14.2's gcov)
+    echo "File '$PWD/src/golden-app.adb'"; echo "Lines executed:90.00% of 200"
+    echo "File '$PWD/src/golden-app.ads'"; echo "Lines executed:100.00% of 3"
+    echo "File '/opt/gnat/adainclude/a-convec.adb'"; echo "Lines executed:10.00% of 1000"
+    echo "File '$PWD/src/server.adb'"; echo "Lines executed:50.00% of 40" ;;
+  *"exec"*) echo "alr stub: unexpected $*" >&2; exit 1 ;;
+esac
+STUB
+  chmod +x "$STUB_DIR/alr"
+  run bash "$R" measure ada "$SANDBOX/p"
+  # (180 + 20) / (200 + 40)
+  [ "$status" -eq 0 ] && [ "$output" = "83.33" ] || { echo "$output"; return 1; }
+}
+
+@test "ada: a build that fails is a BROKEN ratchet, never a figure (B268)" {
+  mkdir -p "$SANDBOX/p/src"
+  : > "$SANDBOX/p/src/server.adb"
+  printf '#!/usr/bin/env bash\ncase "$*" in *build*) exit 1 ;; *) echo "File '"'"'src/server.adb'"'"'"; echo "Lines executed:100.00%% of 9" ;; esac\n' > "$STUB_DIR/alr"
+  chmod +x "$STUB_DIR/alr"
+  run bash "$R" measure ada "$SANDBOX/p"
+  [ "$status" -eq 2 ] && [[ "$output" == *"RATCHET BROKEN"* ]] || { echo "$output"; return 1; }
+}
+
 @test "haskell: hpc's expressions over the library, from the contract suite's tix, is the figure (B268)" {
   mkdir -p "$SANDBOX/p"
   # the layout cabal 3.14 writes for `cabal test contract --enable-coverage` (observed), and hpc report's own lines

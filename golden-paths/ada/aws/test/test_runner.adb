@@ -1,4 +1,4 @@
---  AUnit harness. A normal run executes the 4 contract tests and exits 0. `test_runner --selfcheck`
+--  AUnit harness. A normal run executes the contract and process suites and exits 0. `test_runner --selfcheck`
 --  flips Test_Config.Selfcheck BEFORE the suite is built, which registers the deliberate failure, so
 --  the run exits non-zero — proving the runner propagates failure. The exit status comes from
 --  Test_Runner_With_Status (not just a printed report), so a CI gate can read $? directly.

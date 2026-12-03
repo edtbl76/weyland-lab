@@ -80,7 +80,7 @@ the reason; the path still meets the behaviour with plain code, it just has no f
 | perl/mojolicious | `Mojolicious::Validator` + the tags rule | `answer()` for `Golden::ApiError`; `before_render` turns `not_found`/`exception` into the envelope | `around_dispatch` hook | the app's `runtime` attribute | the script: store open before listen; SIGTERM: `Mojo::IOLoop->stop_gracefully`, then close | OpenAPI |
 | r/plumber | by hand over jsonlite | `setErrorHandler` + `set404Handler` (and the 405 plumber renders) | `golden_call` around `pr$call` (hooks never see a returned response) | the runtime the router is built with | open before serving; `run.sh` turns SIGTERM into a stop file the service loop checks | validation lib (none idiomatic) |
 | lua/openresty | by hand (`golden.app`) | `handle()`: an API error table, or anything else as a 500 | `handle()` in `content_by_lua` (nginx's access log off) | the runtime passed to `handle()` | `init_worker_by_lua` opens; SIGQUIT drains; `exit_worker_by_lua` closes | DI, validation lib, OpenAPI, tracing (no published SDK) |
-| ada/aws | manual | callback errors | AWS dispatchers | packages | AWS server start/stop | DI, validation lib |
+| ada/aws | by hand over GNATCOLL.JSON | a `Problem` answered by the dispatcher (any exception a 500) | `Dispatch` around the route table | an AWS dispatcher holding the `Runtime` | SIGTERM (protected handler): not ready, wait for in-flight, `Shutdown`, close (AWS's `Shutdown` cuts requests) | OpenAPI, tracing |
 | c/libmicrohttpd | manual (cJSON) | manual | request callback | manual | daemon start/stop | DI, validation, middleware (none) |
 | cpp/httplib | nlohmann/json | `set_exception_handler` | `set_pre_routing_handler` | manual | `listen`/`stop` | DI, validation lib |
 
@@ -462,6 +462,18 @@ weight (Python first, the long tail last); the clients (10-11) come after the se
   answered, hiding the span). **Known issue:** haskell 9.8 images are Debian bullseye, past end of life (its security
   pool returns 404); the integration step reads libpq from Debian's archive, and a GHC on a supported Debian is the
   lasting fix.
+- **B268, half 2: Ada (aws), 2026-12-03:** on v2 (14 tests: 11 in-process over AWS on a free port with AWS.Client,
+  which is AWS's own test client since it has no mock request API; 3 with `bin/server` as a process: both refusals,
+  SIGTERM stop, the drain; the drain shown Red without the in-flight wait, the stop Red without the SIGTERM handler),
+  image smoke OK, integration 4/4 against a real Postgres (`integration-ada`, gnatcoll_postgres 25.0.0; the race test
+  shown Red without the lock in 3 of 3 runs), scaffold OK, 0 GNAT warnings, coverage 97.47% (gcov over `src/*.adb`).
+  C10 and C11 are skipped (owner-approved: no native document, no maintained OpenTelemetry SDK). Pinned: `alire.toml`
+  to exact versions (aws 25.2.0, aunit 24.0.0, gnatcoll/xmlada/libgpr 25.0.0; it had none, so every build resolved
+  the newest), and `ubuntu:noble-20261110` for the image and the lanes (it floated on 24.04). Idiom notes: the
+  dispatcher (`AWS.Dispatchers.Handler`) is how the `Runtime` is injected; **AWS's `Shutdown` does not drain** (it shuts
+  the socket of every slot not closed, a request mid-response included), so the stop waits for the in-flight count
+  first; GNATCOLL.SQL.Exec records a failed statement instead of raising, so the store checks every one; GNAT 14.2
+  crashes on `'Reduce` over a filtered aggregate (a loop instead).
 
 ## Risks
 

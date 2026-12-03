@@ -1,45 +1,64 @@
 # Golden path — Ada / AWS (Ada Web Server)
 
-A blessed paved-road **Ada** HTTP service on **AWS (the Ada Web Server)**, built with **Alire**
-(`alr`). **Runnable · ephemeral · extendable.** Conforms to the golden-path contract
-([docs/design/golden-paths.md](../../../docs/design/golden-paths.md)): `GET /health` · `/ready` ·
-`/metrics` · `/hello`. Binds `0.0.0.0:8080` (AWS's default host `""` is all interfaces).
-
-## Run it (locally)
+A blessed paved-road **Ada** HTTP service on **AWS (the Ada Web Server)**, built with **Alire** (`alr`).
+**Runnable · ephemeral · extendable.** Meets the golden-path contract
+([docs/design/golden-paths.md](../../../docs/design/golden-paths.md): `/health` `/ready` `/metrics` `/hello`) and deep
+contract v2 ([docs/concepts/golden-path-capabilities.md](../../../docs/concepts/golden-path-capabilities.md)), B268.
 
 ```
-alr build                 # resolves aws + aunit, builds bin/server and bin/test_runner
-./bin/server              # then: curl localhost:8080/hello -> {"service":"golden-ada-aws","message":"hello, weyland"}
+alr build                                    # bin/server and bin/test_runner
+./bin/test_runner                            # in-process (AWS + AWS.Client) and the built server as a process
+./bin/test_runner --selfcheck                # the deliberate failure (proves the lane propagates)
+(cd integration && alr build && ./bin/items_backends)   # Postgres (the integration-ada CI step; needs libpq-dev)
+./bin/server                                 # serve on $PORT (default 8080); SIGTERM drains and stops
 ```
 
-## Test it (the CI lane runs exactly this)
+## Deep contract v2, in AWS's idiom
 
-```
-alr build                            # builds the test_runner
-./bin/test_runner                    # 4 contract tests pass (exit 0)
-./bin/test_runner --selfcheck        # the deliberate failure — runs + exits non-zero (proves the lane propagates)
-```
+`Golden.Settings`, `Golden.Stores`, `Golden.Http` and `Golden.Metrics` hold the rules; `Golden.App` is an AWS
+dispatcher (`AWS.Dispatchers.Handler`, AWS's own extension point) built with the `Runtime` it serves; `server.adb` is
+the process.
 
-The tests assert the **pure payload builders** in `src/golden_handlers.adb` (the same C/C++ pattern —
-binding AWS in-process for a unit test is heavy, so AUnit tests the payloads and the `.smoke` curl
-proves the real AWS server end-to-end). The `--selfcheck` flag flips `Test_Config.Selfcheck` **before**
-the suite is built, which is the only thing that registers the deliberately-failing `Selfcheck_Tests`
-into the run. **Fail-closed:** if that guard in `test/golden_suite.adb` were removed, `--selfcheck`
-would run only the passing contract tests and exit 0 — the same fail-open trap the C and Elixir golden
-paths guard against — so the guard is what makes the self-check meaningful. The exit status comes from
-`AUnit.Run.Test_Runner_With_Status` (a real status, not just a printed report), so a CI gate reads `$?`
-directly.
+| Row | Here |
+|---|---|
+| C1 routing | the dispatcher's route table: `GET /items`, `GET /items/{id}`, `POST /items` |
+| C2 validation | GNATCOLL.JSON parses the body, rules by hand (`Golden.Http.Item_Body`); a bad body, query, id or JSON is a 422 naming the field; names count characters, not bytes |
+| C3 errors | a rule fills in a `Problem` and the dispatcher answers it as the envelope; any exception is a 500 whose detail goes to the log |
+| C4 middleware | `Dispatch` wraps every route: `X-Request-ID` (echoed, or 32 hex from `/dev/urandom`) + one JSON access-log line |
+| C5 metrics | Prometheus text by hand, in a protected object, by the route's template |
+| C6 config | `Golden.Settings.From_Env` at startup: a bad value prints the reason and exits 1 |
+| C7 DI | the dispatcher holds the `Runtime` (its store, settings, metrics); the store is an interface, memory by default |
+| C8 lifecycle | the store opens before serving; SIGTERM (a protected handler, `Attach_Handler`): not ready, wait until no request is in flight, then `AWS.Server.Shutdown`, then the store closes |
+| C9 tests | AUnit: in-process over AWS on a free port with `AWS.Client` (AWS has no mock request API), and `bin/server` as a process |
+| C10 OpenAPI | skipped: AWS produces no native document |
+| C11 tracing | skipped (owner-approved): no maintained OpenTelemetry SDK for Ada |
 
-**Scan lane:** the free-toolchain Ada scanner is `gnatcheck` (LKQL/`libadalang-tools`); where it is not
-installed the lane falls back to the compiler's own `-gnatwa -gnaty` warning + style enforcement (the
-`.gpr` already sets `-gnatwa`). There is **no SPARK/`gnatprove`** step — this is plain Ada, not SPARK.
+**The drain:** `AWS.Server.Shutdown` does not drain. It shuts the socket of every slot that is not closed, a request
+mid-response included (AWS 25.2, `Get_For_Shutdown`), so the stop waits for the in-flight count to reach zero first.
+The drain test proves it: without the wait, the request in flight is cut (`Socket closed by peer`).
+
+**Dependencies:** `alire.toml` pins exact versions, each released well over 14 days ago: aws 25.2.0, aunit 24.0.0, and
+the gnatcoll family at 25.0.0 (gnatcoll, xmlada, libgpr), with the toolchain at gnat_native 14.2.1 + gprbuild 26.0.1.
+Postgres (the integration tier) is `integration/`, an Alire crate of its own (this crate by path + gnatcoll_postgres
+25.0.0) that registers its store with `Golden.Stores.Register_Postgres_Store`; the image carries no Postgres client,
+and a configured `GOLDEN_DATABASE_URL` stops startup instead. GNATCOLL.SQL.Exec does not raise on a failed statement, so
+the store checks every one. The long tail's integration tier is Postgres only, by design.
+
+**Coverage:** GCC's gcov in the test lane, ratcheted: `GOLDEN_COVERAGE=yes` instruments this project's units only, and
+the figure is the executed lines of `src/*.adb`.
+
+**Image:** `bin/server` (built alone: no test runner, no AUnit) on `ubuntu:noble-20261110`, rootless (uid 10001).
+`.smoke`: `sh smoke/v2_smoke.sh /app/server` (the long tail's shared POSIX-sh smoke, a synced copy of
+[golden-paths-shared/longtail/](../../../golden-paths-shared/longtail/)).
+
+**Scan lane:** the free-toolchain Ada scanner is `gnatcheck` (LKQL/`libadalang-tools`); where it is not installed the
+lane falls back to the compiler's own `-gnatwa` warnings. There is no SPARK/`gnatprove` step: this is plain Ada.
 
 ## Ephemeral Job (spin up in-cluster to exercise, then tear down)
 
 Works as the Python FastAPI reference — see [../../python/fastapi/README.md](../../python/fastapi/README.md)
 and `scripts/run-golden-path-jobs.sh` (reads `.smoke`). buildkit builds
-`registry.weyland.lab/golden-ada-aws`, the run-to-completion Job starts it, asserts `/ready` +
-`/hello`'s known payload via `smoke.sh`, exits 0, and is deleted. Never a Deployment.
+`registry.weyland.lab/golden-ada-aws`, the run-to-completion Job starts it, runs the v2 smoke sequence (`smoke/v2_smoke.sh`), exits 0, and is deleted. Never a Deployment.
 
 ## Scaffold a REAL service FROM this
 
@@ -47,7 +66,7 @@ and `scripts/run-golden-path-jobs.sh` (reads `.smoke`). buildkit builds
 scripts/new-service.sh ada/aws <your-service>
 ```
 
-Rewrites `Service_Name` (in `src/golden_handlers.ads`), drops the selfcheck, and gives you a runnable,
+Rewrites the service name (`Golden.Service_Name` in `src/golden.ads`), and gives you a runnable,
 gate-passing starting point. The declaration below is what makes the scaffolded service pass the
 onboarding gates (B154/B155) **by construction** — fill each `<...>` and the guards go green:
 
@@ -78,7 +97,7 @@ and the onboarding + API-lifecycle guards pass.
 
 | Facet | This golden path |
 |---|---|
-| HTTP surface | `/health` `/ready` `/metrics` `/hello` (`src/server.adb` router over `src/golden_handlers.adb`) |
+| HTTP surface | `/health` `/ready` `/metrics` `/hello` + `/items` (`Golden.App`'s dispatcher) |
 | Self-test | `test/handlers_tests.adb` (4 AUnit cases over the payload builders) + `test/selfcheck_tests.adb` (deliberate fail, gated by `--selfcheck` via `test/golden_suite.adb`) |
 | Build | multi-stage non-root `Dockerfile` (Alire `gnat_native=14.2.1` + `gprbuild=26.x` build → `ubuntu:24.04` runtime) → `registry.weyland.lab/golden-ada-aws` |
 | Observability | structured JSON logging on startup + `/metrics` (Prometheus text exposition, hello counter) |

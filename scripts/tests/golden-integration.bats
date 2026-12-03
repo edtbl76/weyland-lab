@@ -820,3 +820,39 @@ EOF
   [[ "$output" == *"haskell/scotty (client install)"* ]] || { echo "$output"; return 1; }
   [ ! -e "$SANDBOX/golden-paths/haskell/scotty/integration/dist/items-backends" ]
 }
+
+ada_path() { # ada_path <fw>: an AWS golden path with an integration/ crate
+  mkdir -p "$SANDBOX/golden-paths/ada/$1/integration"
+  : > "$SANDBOX/golden-paths/ada/$1/integration/alire.toml"
+}
+
+alr_stub() { # alr_stub <exit for the build>: builds a TAP-printing bin/items_backends where alr would
+  cat > "$SANDBOX/bin/alr" <<EOF
+#!/usr/bin/env bash
+echo "alr \$* (in \$(basename "\$PWD"))" >> "$STUB_LOG"
+case "\$*" in
+  *build*) [ "$1" = 0 ] || exit $1
+           mkdir -p bin
+           printf '#!/usr/bin/env bash\\necho "1..1"; echo "ok 1 - the handler on Postgres"\\n' > bin/items_backends
+           chmod +x bin/items_backends ;;
+esac
+EOF
+  chmod +x "$SANDBOX/bin/alr"
+}
+
+@test "ada: Postgres only; the integration crate builds, then its executable runs through tap2junit (B268)" {
+  ada_path aws; alr_stub 0
+  unset GOLDEN_VALKEY_URL GOLDEN_KAFKA_BOOTSTRAP GOLDEN_S3_ENDPOINT
+  run bash "$RUNNER" ada
+  [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+  grep -qE '^alr -n build.* \(in integration\)$' "$STUB_LOG" || { cat "$STUB_LOG"; return 1; }
+  grep -q 'name="the handler on Postgres"' "$SANDBOX/junit/integration-ada/ada-aws.xml"
+}
+
+@test "ada: an integration crate that does not build is the client install, before any test runs (B268)" {
+  ada_path aws; alr_stub 1
+  run bash "$RUNNER" ada
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"ada/aws (client install)"* ]] || { echo "$output"; return 1; }
+  [ ! -e "$SANDBOX/golden-paths/ada/aws/integration/bin/items_backends" ]
+}

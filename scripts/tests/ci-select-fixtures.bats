@@ -485,6 +485,15 @@ YML
   [[ "$output" == *"FIXTURE_LANES='integration-perl perl'"* ]] || { echo "$output"; return 1; }
 }
 
+@test "--plan: a change to the Ada golden path selects integration-ada (B268)" {
+  plan_wp_integration "$STUB_DIR/wp.yml"
+  printf '  - name: test-ada\n    when: [{event: [manual, cron], evaluate: \x27RUN_FIXTURES != "0"\x27}]\n    commands: [bash scripts/run-lang-tests.sh ada]\n  - name: integration-ada\n    when: [{event: [manual, cron], evaluate: \x27RUN_FIXTURES != "0"\x27}]\n    commands: [bash scripts/ci/golden-integration.sh ada]\n' >> "$STUB_DIR/wp.yml"
+  SELECT_CHANGED_FILES='golden-paths/ada/aws/integration/src/pgstore.adb' SELECT_WOODPECKER_HEAD="$STUB_DIR/wp.yml" \
+    SELECT_LANG_ROOTS=$'javascript golden-paths/node/express\nada golden-paths/ada/aws' CI_LANGS_FILE="$MANIFEST" run bash "$GUARD" --plan
+  [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+  [[ "$output" == *"FIXTURE_LANES='ada integration-ada'"* ]] || { echo "$output"; return 1; }
+}
+
 @test "--plan: a change to the Haskell golden path selects integration-haskell (B268)" {
   plan_wp_integration "$STUB_DIR/wp.yml"
   printf '  - name: test-haskell\n    when: [{event: [manual, cron], evaluate: \x27RUN_FIXTURES != "0"\x27}]\n    commands: [bash scripts/run-lang-tests.sh haskell]\n  - name: integration-haskell\n    when: [{event: [manual, cron], evaluate: \x27RUN_FIXTURES != "0"\x27}]\n    commands: [bash scripts/ci/golden-integration.sh haskell]\n' >> "$STUB_DIR/wp.yml"

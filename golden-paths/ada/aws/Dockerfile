@@ -5,9 +5,9 @@
 #   * libgnat-14.so / libgnarl-14.so  -> the GNAT runtime, which lives INSIDE the Alire toolchain
 #     (not in any apt package), so they are copied out of the build stage explicitly.
 #   * libssl.so.3 / libcrypto.so.3    -> AWS links OpenSSL 3; curl pulls it into the runtime.
-# The runtime base is ubuntu:24.04 to match the build base's glibc (2.39) and its OpenSSL 3.0 — a
+# The runtime base is Ubuntu 24.04 (noble, the same dated tag) to match the build base's glibc (2.39) and its OpenSSL 3.0 — a
 # newer/older runtime is the glibc/openssl-skew trap the C golden path documents.
-FROM ubuntu:24.04 AS build
+FROM ubuntu:noble-20261110 AS build   # 24.04, pinned (B268: a dated tag at least 14 days old)
 ENV DEBIAN_FRONTEND=noninteractive
 WORKDIR /app
 
@@ -36,7 +36,10 @@ RUN alr -n settings --global --set toolchain.assistant false \
 COPY alire.toml golden_ada_aws.gpr ./
 COPY src src
 COPY test test
-RUN alr -n build --release
+# Only the server: the test runner (and AUnit) never reach the image.
+RUN alr -n settings --set build.auto_gpr_with false \
+ && alr -n build --release -- server.adb \
+ && test -x bin/server
 
 # Pull the GNAT runtime shared objects out of the toolchain so the runtime stage is self-contained.
 RUN mkdir -p /gnatlib \
@@ -45,10 +48,10 @@ RUN mkdir -p /gnatlib \
  && test -f /gnatlib/libgnat-14.so && test -f /gnatlib/libgnarl-14.so
 
 # ---- runtime ----
-FROM ubuntu:24.04
+FROM ubuntu:noble-20261110
 ENV DEBIAN_FRONTEND=noninteractive
 WORKDIR /app
-# curl for the .smoke harness; it also drags in libssl3/libcrypto3 (OpenSSL 3) that AWS needs.
+# curl for the .smoke harness (the long tail's shared POSIX-sh v2 smoke); it also drags in libssl3/libcrypto3 (OpenSSL 3) that AWS needs.
 RUN apt-get update \
  && apt-get install -y --no-install-recommends curl ca-certificates libssl3 \
  && rm -rf /var/lib/apt/lists/* \
@@ -56,7 +59,7 @@ RUN apt-get update \
 COPY --from=build /gnatlib/ /usr/local/lib/
 RUN ldconfig
 COPY --from=build /app/bin/server ./server
-COPY smoke.sh ./
+COPY smoke /app/smoke
 USER 10001
 EXPOSE 8080
 CMD ["./server"]

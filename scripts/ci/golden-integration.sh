@@ -49,12 +49,13 @@ case "$ecosystem" in
   dart)   dirs=("$root"/dart/*/)   pattern='integration/bin/*.dart' ;;
   swift)  dirs=("$root"/swift/*/)  pattern='integration/Package.swift' ;;
   haskell) dirs=("$root"/haskell/*/) pattern='integration/cabal.project' ;;
-  *) echo "golden-integration: unknown ecosystem '$ecosystem' (known: python, node, jvm, kotlin, scala, clojure, go, rust, dotnet, ruby, php, beam, perl, lua, julia, r, dart, swift, haskell)" >&2; exit 2 ;;
+  ada)     dirs=("$root"/ada/*/)     pattern='integration/alire.toml' ;;
+  *) echo "golden-integration: unknown ecosystem '$ecosystem' (known: python, node, jvm, kotlin, scala, clojure, go, rust, dotnet, ruby, php, beam, perl, lua, julia, r, dart, swift, haskell, ada)" >&2; exit 2 ;;
 esac
 
 # The backends an ecosystem's integration tier needs: all four, or Postgres alone for the long tail (B268).
 case "$ecosystem" in
-  perl|lua|julia|r|dart|swift|haskell) backends="postgres" ;;
+  perl|lua|julia|r|dart|swift|haskell|ada) backends="postgres" ;;
   *)    backends="postgres valkey redpanda minio" ;;
 esac
 
@@ -324,6 +325,19 @@ run_haskell() {
   local bin rc=0
   bin="$(cd "$1/integration" && cabal list-bin exe:items-backends 2>/dev/null)"
   [ -x "$bin" ] || { echo "golden-integration: no items-backends executable at '$bin'" >&2; return 10; }
+  (cd "$1/integration" && TAP_EXEC="env" perl "$scripts_dir/ci/tap2junit.pl" "$2" "$bin") || rc=1
+  grep -qs '<testcase' "$2" || return 11
+  return "$rc"
+}
+
+# Ada (B268): integration/ is an Alire crate of its own (the path by path pin + gnatcoll_postgres; libpq-dev from the
+# step's image), so the service's build never carries a Postgres client. A crate that does not build is the client
+# install, named, before any test runs; its TAP program reports through tap2junit like Haskell's.
+run_ada() {
+  (cd "$1/integration" && alr -n build ${ADA_BUILD_JOBS:+-- -j"$ADA_BUILD_JOBS"}) || {
+    echo "golden-integration: the integration crate does not build in $1" >&2; return 10; }
+  local bin="$1/integration/bin/items_backends" rc=0
+  [ -x "$bin" ] || { echo "golden-integration: no items_backends executable at '$bin'" >&2; return 10; }
   (cd "$1/integration" && TAP_EXEC="env" perl "$scripts_dir/ci/tap2junit.pl" "$2" "$bin") || rc=1
   grep -qs '<testcase' "$2" || return 11
   return "$rc"

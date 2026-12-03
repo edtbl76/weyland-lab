@@ -86,7 +86,7 @@ An unparseable figure means extraction failed; treating it as 0 or as a skip wou
 # a broken lane (exit 2), never a silent pass.
 # supports <lang> — has a MEANINGFUL coverage extractor. Shell is deliberately absent: see
 # EXCLUDED_SHELL below. Everything else in the test-lane set is ratcheted.
-supports() { case "$1" in python|java|go|rust|typescript|javascript|react|nextjs|dotnet|ruby|php|elixir|erlang|perl|lua|julia|r|dart|swift|haskell) return 0 ;; *) return 1 ;; esac; }
+supports() { case "$1" in python|java|go|rust|typescript|javascript|react|nextjs|dotnet|ruby|php|elixir|erlang|perl|lua|julia|r|dart|swift|haskell|ada) return 0 ;; *) return 1 ;; esac; }
 
 # SHELL IS INTENTIONALLY NOT RATCHETED, and this is a decision, not an oversight.
 #  (1) kcov (the only shell line-coverage tool) is not in Alpine repos, and the shell test lane runs
@@ -250,6 +250,24 @@ cov_haskell() { # GHC's hpc: the contract suite's tix over the library's mix (Ma
       | awk '/expressions used/{ gsub(/[()]/, "", $4); split($4, a, "/"); if (a[2]) printf "%.2f\n", 100 * a[1] / a[2]; exit }' )
 }
 
+cov_ada() { # GCC's gcov: build with GOLDEN_COVERAGE=yes (the project's own units instrumented, the dependencies as
+  # built), run the AUnit runner (its process tests run the instrumented server too), then gcov over the service's own
+  # src/*.adb; executed and instrumented lines summed. gcov from the Alire toolchain (alr exec), so it matches the GNAT
+  # that compiled; the runner's pass/fail is the test lane's verdict
+  need alr alr
+  ( cd "$1" && find obj -name '*.gcda' -delete 2>/dev/null
+    GOLDEN_COVERAGE=yes alr -n build ${ADA_BUILD_JOBS:+-- -j"$ADA_BUILD_JOBS"} >/dev/null 2>&1 || exit 0
+    [ -x bin/test_runner ] || exit 0
+    ./bin/test_runner >/dev/null 2>&1
+    mapfile -t units < <(find src -maxdepth 1 -name '*.adb' | sort)
+    [ "${#units[@]}" -gt 0 ] || exit 0
+    alr -n exec -- gcov -n -o obj "${units[@]}" 2>/dev/null \
+      | awk -v src="$PWD/src/" '/^File /{ f = $2; gsub(/'"'"'/, "", f); own = (index(f, src) == 1 && f ~ /\.adb$/ \
+                                                && index(substr(f, length(src) + 1), "/") == 0); next }
+             own && /^Lines executed:/{ split($2, a, ":"); pct = a[2]; sub(/%/, "", pct); run += pct * $4 / 100; all += $4; own = 0 }
+             END { if (all > 0) printf "%.2f\n", 100 * run / all }' )
+}
+
 extract() { # extract <lang> <dir>
   case "$1" in
     go) cov_go "$2" ;;
@@ -269,6 +287,7 @@ extract() { # extract <lang> <dir>
     dart) cov_dart "$2" ;;
     swift) cov_swift "$2" ;;
     haskell) cov_haskell "$2" ;;
+    ada) cov_ada "$2" ;;
     *) return 1 ;;
   esac
 }
@@ -283,7 +302,7 @@ run_lang() {
     exit 0
   fi
   supports "$lang" || die "unknown language: '$lang'
-valid (ratcheted): python java go rust typescript javascript react nextjs dotnet ruby php elixir erlang perl lua julia r dart swift haskell   (shell: excluded by design)"
+valid (ratcheted): python java go rust typescript javascript react nextjs dotnet ruby php elixir erlang perl lua julia r dart swift haskell ada   (shell: excluded by design)"
   local fixture; fixture="$(resolve_fixture "$lang" "$REPO_ROOT")"
   local -a targets=("$fixture")
   local d

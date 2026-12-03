@@ -112,6 +112,11 @@ stub_dispatch() {
     printf 'cases="%s"\n' "$STUB_DIR/.$name.cases"
     cat <<'BODY'
 argv="$*"
+# A command given `-f -` (kubectl apply -f -) reads all of stdin before it answers, as the real one does. A stub that
+# exited without reading raced its writer: when it won, the writer's write hit a closed pipe, and under pipefail the
+# caller saw a failed apply (run-golden-path-jobs.bats flaked in CI #785 and #786; a 0.2s delay in the writer made it
+# fail every time).
+case " $argv " in *" -f - "*) cat >/dev/null ;; esac
 while IFS='|' read -r pattern code payload; do
   [ -n "$pattern" ] || continue
   case "$argv" in

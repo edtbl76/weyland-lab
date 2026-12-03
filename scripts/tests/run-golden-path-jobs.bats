@@ -256,8 +256,7 @@ mkpath() {
   stub_case kubectl 'wait' 1 ''
   run bash "$EX"
   [ "$status" -eq 2 ] || { echo "$output"; teardown_stubs; return 1; }
-  # failed once in CI #785 (passed 8/8 locally, CI's variables included): print what the runner said, so a recurrence
-  # shows its cause
+  # (flaked in CI #785: the kubectl stub raced the manifest writer; fixed in helper.bash's stub_dispatch)
   [[ "$output" == *"SMOKE FAILED for demo/two"* ]] || { echo "$output"; cat "$STUB_LOG"; teardown_stubs; return 1; }
   teardown_stubs
 }
