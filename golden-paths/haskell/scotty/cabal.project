@@ -1,2 +1,6 @@
 -- Golden path — Haskell / Scotty. Single local package.
 packages: .
+
+-- B268: the solver sees Hackage as it stood here, so every version it picks is at least 14 days old (transitive ones
+-- included); cabal.project.freeze pins the result.
+index-state: hackage.haskell.org 2026-11-19T00:00:00Z

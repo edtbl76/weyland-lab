@@ -1,19 +1,22 @@
-# Golden path Haskell / Scotty. Multi-stage: haskell:9.8 build (cabal) -> debian:bullseye-slim run.
-# buildkit -> registry.weyland.lab/golden-haskell-scotty.
+# Golden path Haskell / Scotty (deep contract v2, B268). Multi-stage: haskell:9.8.4 build (cabal) -> debian
+# bookworm-slim run. Pinned to 9.8.4 (it floated on 9.8). buildkit -> registry.weyland.lab/golden-haskell-scotty. The
+# integration tier (integration/: the Postgres store) is a package of its own and is never built here: a configured
+# GOLDEN_DATABASE_URL stops startup instead.
 #
 # NOTE: GHC builds are SLOW — the Scotty dependency graph (warp/wai/aeson/...) compiles from
 # source on the first build (10-30 min cold). Dependencies are built in their own cached layer
 # (COPY the .cabal/project first, then `cabal build --only-dependencies`) so source edits reuse it.
 # bullseye-slim MATCHES haskell:9.8's own base (Debian 11), so the dynamically-linked binary's
 # glibc + libffi7 line up; a newer slim (bookworm libffi8) would break it at runtime.
-FROM haskell:9.8 AS build
+FROM haskell:9.8.4 AS build
 WORKDIR /app
 # One COPY: the executable depends on the in-package library, so --only-dependencies can't
 # pre-build deps without the sources anyway. cabal.project.freeze pins every version; the whole
 # Scotty graph compiles in a couple of minutes. Copy the produced binary to a stable path.
 # (.dockerignore keeps dist-newstyle out of the context.)
 COPY . .
-RUN cabal update \
+RUN if grep -q 'postgresql-simple' cabal.project.freeze; then echo "postgresql-simple is in the service's freeze" >&2; exit 1; fi \
+  && cabal update \
   && cabal build exe:golden-haskell-scotty \
   && cp "$(cabal list-bin exe:golden-haskell-scotty)" /app/server
 
@@ -31,7 +34,7 @@ RUN apt-get update \
   && useradd -u 10001 -m appuser
 COPY --from=build /usr/lib/x86_64-linux-gnu/libffi.so.7* /usr/lib/x86_64-linux-gnu/
 COPY --from=build /app/server /app/server
-COPY smoke.sh /app/smoke.sh
+COPY smoke /app/smoke
 USER 10001
 EXPOSE 8080
 CMD ["/app/server"]

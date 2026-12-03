@@ -86,7 +86,7 @@ An unparseable figure means extraction failed; treating it as 0 or as a skip wou
 # a broken lane (exit 2), never a silent pass.
 # supports <lang> — has a MEANINGFUL coverage extractor. Shell is deliberately absent: see
 # EXCLUDED_SHELL below. Everything else in the test-lane set is ratcheted.
-supports() { case "$1" in python|java|go|rust|typescript|javascript|react|nextjs|dotnet|ruby|php|elixir|erlang|perl|lua|julia|r|dart|swift) return 0 ;; *) return 1 ;; esac; }
+supports() { case "$1" in python|java|go|rust|typescript|javascript|react|nextjs|dotnet|ruby|php|elixir|erlang|perl|lua|julia|r|dart|swift|haskell) return 0 ;; *) return 1 ;; esac; }
 
 # SHELL IS INTENTIONALLY NOT RATCHETED, and this is a decision, not an oversight.
 #  (1) kcov (the only shell line-coverage tool) is not in Alpine repos, and the shell test lane runs
@@ -219,16 +219,35 @@ cov_dart() { # coverage's test_with_coverage (globally activated in the lane): l
     [ -f "$out/lcov.info" ] && awk -F: '/^LF:/{lf+=$2} /^LH:/{lh+=$2} END{if (lf) printf "%.2f\n", 100 * lh / lf}' "$out/lcov.info" )
 }
 
-cov_swift() { # swift test --enable-code-coverage: the codecov JSON, summed over the package's own Sources/ files
-  # (its totals cover every dependency); Perl's core JSON::PP reads it, since the swift image has no Python
-  need swift swift; need perl perl
-  ( cd "$1" && json="$(swift test --show-codecov-path 2>/dev/null)" && [ -n "$json" ] || exit 0
-    rm -f "$json"
-    swift test --enable-code-coverage ${SWIFT_BUILD_JOBS:+-j "$SWIFT_BUILD_JOBS"} >/dev/null 2>&1   # the lane's memory cap
-    [ -f "$json" ] && perl -MJSON::PP -e 'my $d = decode_json(do { local $/; <STDIN> })->{data}[0]; my ($n, $c) = (0, 0);
-      for my $f (@{ $d->{files} }) { next unless $f->{filename} =~ m{/Sources/} && $f->{filename} !~ m{/\.build/};
-        $n += $f->{summary}{lines}{count}; $c += $f->{summary}{lines}{covered} }
-      printf "%.2f\n", 100 * $c / $n if $n' < "$json" )
+cov_swift() { # the package's own Sources/ through llvm-cov. Not SwiftPM's codecov JSON: it covers every dependency, and
+  # building it outgrew the 4Gi step (CI #784, exit 137, after every test had passed). Build with coverage, run the tests
+  # with LLVM_PROFILE_FILE (the Run servers the process tests start inherit it), merge, report over Sources/ across the
+  # test objects and the package's executables; the TOTAL row's lines, to two decimals
+  need swift swift; need llvm-profdata llvm-profdata; need llvm-cov llvm-cov
+  ( cd "$1" && prof="$(mktemp -d)"
+    swift build --build-tests --enable-code-coverage ${SWIFT_BUILD_JOBS:+-j "$SWIFT_BUILD_JOBS"} >/dev/null 2>&1 || exit 0
+    LLVM_PROFILE_FILE="$prof/%p.profraw" swift test --skip-build >/dev/null 2>&1   # pass/fail is the test lane's verdict
+    set -- "$prof"/*.profraw; [ -f "$1" ] || exit 0
+    llvm-profdata merge -sparse "$@" -o "$prof/merged.profdata" 2>/dev/null || exit 0
+    bin="$(swift build --show-bin-path)"
+    mapfile -t objects < <(find "$bin" -maxdepth 1 -type f -perm -u+x \( -name '*.so' -o ! -name '*.*' \) ! -name '*-test-runner' | sort)
+    [ "${#objects[@]}" -gt 0 ] || exit 0
+    extra=(); for o in "${objects[@]:1}"; do extra+=(-object "$o"); done
+    mapfile -t sources < <(find "$PWD/Sources" -name '*.swift' | sort)
+    llvm-cov report "${objects[0]}" "${extra[@]}" -instr-profile "$prof/merged.profdata" "${sources[@]}" 2>/dev/null \
+      | awk '$1 == "TOTAL" && $8 > 0 { printf "%.2f\n", 100 * ($8 - $9) / $8; exit }' )
+}
+
+cov_haskell() { # GHC's hpc: the contract suite's tix over the library's mix (Main, the suite itself, excluded); the
+  # "expressions used" counts, to two decimals (hpc's own percentage is rounded to a whole number)
+  need cabal cabal; need hpc hpc
+  ( cd "$1" && find dist-newstyle -name '*.tix' -delete 2>/dev/null
+    cabal test contract --enable-coverage ${CABAL_BUILD_JOBS:+--jobs="$CABAL_BUILD_JOBS"} >/dev/null 2>&1
+    tix="$(find dist-newstyle -path '*/t/contract/hpc/vanilla/tix/contract.tix' 2>/dev/null | head -1)"
+    mix="$(find dist-newstyle -type d -path '*/build/extra-compilation-artifacts/hpc/vanilla/mix' -not -path '*/t/*' 2>/dev/null | head -1)"
+    [ -n "$tix" ] && [ -n "$mix" ] || exit 0
+    hpc report "$tix" --hpcdir="$mix" --exclude=Main 2>/dev/null \
+      | awk '/expressions used/{ gsub(/[()]/, "", $4); split($4, a, "/"); if (a[2]) printf "%.2f\n", 100 * a[1] / a[2]; exit }' )
 }
 
 extract() { # extract <lang> <dir>
@@ -249,6 +268,7 @@ extract() { # extract <lang> <dir>
     r) cov_r "$2" ;;
     dart) cov_dart "$2" ;;
     swift) cov_swift "$2" ;;
+    haskell) cov_haskell "$2" ;;
     *) return 1 ;;
   esac
 }
@@ -263,7 +283,7 @@ run_lang() {
     exit 0
   fi
   supports "$lang" || die "unknown language: '$lang'
-valid (ratcheted): python java go rust typescript javascript react nextjs dotnet ruby php elixir erlang perl lua julia r dart swift   (shell: excluded by design)"
+valid (ratcheted): python java go rust typescript javascript react nextjs dotnet ruby php elixir erlang perl lua julia r dart swift haskell   (shell: excluded by design)"
   local fixture; fixture="$(resolve_fixture "$lang" "$REPO_ROOT")"
   local -a targets=("$fixture")
   local d

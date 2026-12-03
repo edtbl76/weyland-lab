@@ -11,7 +11,7 @@ steps:
 
   - name: test-haskell
     when: [{event: [manual, cron], evaluate: 'SMOKE_ONLY != "smoke" && RUN_FIXTURES != "0" && (FIXTURE_LANES == "" || (" " + FIXTURE_LANES + " ") contains " haskell ")'}]
-    image: haskell:9.8
+    image: haskell:9.8.4   # B268: pinned (it floated on 9.8)
     # GHC rebuilds Scotty's whole dep graph cold (no cabal cache volume yet) — heavy + best-effort, so
     # full-parallelism ($ncpus packages at once) OOM-killed the step pod on the RAM-tight node (#122).
     # Memory request → Burstable (not first-to-die); CABAL_BUILD_JOBS caps package parallelism so peak
@@ -31,10 +31,11 @@ steps:
       - cabal update
       - bash scripts/run-lang-tests.sh haskell --self-check
       - bash scripts/run-lang-tests.sh haskell
+      - bash scripts/coverage-ratchet.sh run haskell   # B268: GHC's hpc, the contract suite over the library
 
   - name: scan-haskell
     when: [{event: [manual, cron], evaluate: 'SMOKE_ONLY != "smoke" && RUN_FIXTURES != "0" && (FIXTURE_LANES == "" || (" " + FIXTURE_LANES + " ") contains " haskell ")'}]
-    image: haskell:9.8
+    image: haskell:9.8.4   # B268: pinned (it floated on 9.8)
     # `cabal install hlint` builds hlint + its deps (aeson/conduit/yaml/vector/…) FROM SOURCE — the same
     # heavy source-build OOM class as test-haskell (#125), and best-effort by default. Burstable request +
     # --jobs=2 cap + 6Gi limit. run-lang-scan.sh's hlint run itself is light; the install is the heavy part.

@@ -1,0 +1,8 @@
+-- The integration tier of the Haskell golden path (B268): this path plus the Postgres client, a package of its own
+-- because Haskell has no optional dependencies; the image builds the service package alone, so it never carries
+-- postgresql-simple. The same index-state as the service: every version is at least 14 days old.
+packages: . ..
+index-state: hackage.haskell.org 2026-11-19T00:00:00Z
+-- postgresql-libpq 0.11's configure step requires libpq >= 14.12; the haskell 9.8 image is Debian bullseye (libpq 13).
+-- postgresql-simple 0.7.0.1 takes 0.10 too, which builds against the system libpq as found.
+constraints: postgresql-libpq ==0.10.2.0

@@ -335,36 +335,75 @@ STUB
   [[ "$output" == *"RATCHET BROKEN"* ]] || { echo "$output"; return 1; }
 }
 
-@test "swift: the codecov JSON's own Sources/ files are the figure, never its dependency-wide totals (B268)" {
-  mkdir -p "$SANDBOX/p"
-  # SwiftPM's JSON totals cover every dependency (observed: 6.83% over 2695 files); the service is its Sources/ files
+@test "swift: llvm-cov over the package's own Sources/, across its test object and executables, is the figure (B268)" {
+  mkdir -p "$SANDBOX/p/Sources/App" "$SANDBOX/p/bin"
+  : > "$SANDBOX/p/Sources/App/App.swift"
+  # SwiftPM's own codecov JSON covers every dependency and, building it, outgrew the 4Gi step (CI #784, exit 137):
+  # the extractor builds with coverage, runs the tests with LLVM_PROFILE_FILE, merges, and reports over Sources/.
   cat > "$STUB_DIR/swift" <<'STUB'
 #!/usr/bin/env bash
-json="$PWD/.build/codecov/p.json"
 case "$*" in
-  "test --show-codecov-path") echo "$json" ;;
-  "test --enable-code-coverage") mkdir -p "$(dirname "$json")"
-    printf '{"data":[{"totals":{"lines":{"count":1000,"covered":68}},"files":[%s,%s,%s]}]}' \
-      '{"filename":"/p/Sources/App/App.swift","summary":{"lines":{"count":300,"covered":290}}}' \
-      '{"filename":"/p/Sources/App/Http.swift","summary":{"lines":{"count":69,"covered":67}}}' \
-      '{"filename":"/p/.build/checkouts/vapor/Sources/Vapor/X.swift","summary":{"lines":{"count":631,"covered":0}}}' > "$json" ;;
+  "build --show-bin-path") echo "$PWD/bin" ;;
+  "build --build-tests --enable-code-coverage"*) printf 'x' > bin/AppTests.so; printf 'x' > bin/Run; chmod +x bin/AppTests.so bin/Run ;;
+  "test --skip-build") : > "${LLVM_PROFILE_FILE%%\%p.profraw}1.profraw" ;;
 esac
 STUB
-  chmod +x "$STUB_DIR/swift"
+  cat > "$STUB_DIR/llvm-profdata" <<'STUB'
+#!/usr/bin/env bash
+while [ $# -gt 0 ]; do [ "$1" = -o ] && : > "$2"; shift; done
+STUB
+  cat > "$STUB_DIR/llvm-cov" <<'STUB'
+#!/usr/bin/env bash
+case "$*" in *"-object"*"/Sources/App/App.swift"*) ;; *) echo "llvm-cov stub: unexpected $*" >&2; exit 1 ;; esac
+echo "Filename   Regions  Missed Regions  Cover  Functions  Missed Functions  Executed  Lines  Missed Lines  Cover"
+echo "TOTAL          197               13  93.40%        92                 7    92.39%    437            13  97.03%"
+STUB
+  chmod +x "$STUB_DIR/swift" "$STUB_DIR/llvm-profdata" "$STUB_DIR/llvm-cov"
   run bash "$R" measure swift "$SANDBOX/p"
-  [ "$status" -eq 0 ] && [ "$output" = "96.75" ] || { echo "$output"; return 1; }
+  [ "$status" -eq 0 ] && [ "$output" = "97.03" ] || { echo "$output"; return 1; }
 }
 
-@test "swift: a codecov JSON left by an earlier run is never read as this run's (B268)" {
-  mkdir -p "$SANDBOX/p/.build/codecov"
-  printf '{"data":[{"files":[{"filename":"/p/Sources/A.swift","summary":{"lines":{"count":10,"covered":10}}}]}]}' \
-    > "$SANDBOX/p/.build/codecov/p.json"
+@test "swift: a run that wrote no profiles is a BROKEN ratchet, never a figure (B268)" {
+  mkdir -p "$SANDBOX/p/Sources" "$SANDBOX/p/bin"
   cat > "$STUB_DIR/swift" <<'STUB'
 #!/usr/bin/env bash
-case "$*" in "test --show-codecov-path") echo "$PWD/.build/codecov/p.json" ;; *) exit 1 ;; esac
+case "$*" in "build --show-bin-path") echo "$PWD/bin" ;; "test --skip-build") exit 1 ;; esac
 STUB
-  chmod +x "$STUB_DIR/swift"
+  printf '#!/usr/bin/env bash\nexit 0\n' > "$STUB_DIR/llvm-profdata"
+  printf '#!/usr/bin/env bash\necho "TOTAL 1 0 100%% 1 0 100%% 10 0 100.00%%"\n' > "$STUB_DIR/llvm-cov"
+  chmod +x "$STUB_DIR/swift" "$STUB_DIR/llvm-profdata" "$STUB_DIR/llvm-cov"
   run bash "$R" measure swift "$SANDBOX/p"
+  [ "$status" -eq 2 ] || { echo "$output"; return 1; }
+  [[ "$output" == *"RATCHET BROKEN"* ]] || { echo "$output"; return 1; }
+}
+
+@test "haskell: hpc's expressions over the library, from the contract suite's tix, is the figure (B268)" {
+  mkdir -p "$SANDBOX/p"
+  # the layout cabal 3.14 writes for `cabal test contract --enable-coverage` (observed), and hpc report's own lines
+  cat > "$STUB_DIR/cabal" <<'STUB'
+#!/usr/bin/env bash
+d=dist-newstyle/build/x86_64-linux/ghc-9.8.4/p-0.1.0
+mkdir -p "$d/t/contract/hpc/vanilla/tix" "$d/build/extra-compilation-artifacts/hpc/vanilla/mix/p-0.1.0-inplace"
+: > "$d/t/contract/hpc/vanilla/tix/contract.tix"
+STUB
+  cat > "$STUB_DIR/hpc" <<'STUB'
+#!/usr/bin/env bash
+case "$*" in *"--exclude=Main"*) ;; *) echo "hpc: can not find p-0.1.0-inplace-contract/Main" >&2; exit 1 ;; esac
+printf ' 77%% expressions used (1008/1293)\n 55%% boolean coverage (10/18)\n 80%% top-level declarations used (69/86)\n'
+STUB
+  chmod +x "$STUB_DIR/cabal" "$STUB_DIR/hpc"
+  run bash "$R" measure haskell "$SANDBOX/p"
+  [ "$status" -eq 0 ] && [ "$output" = "77.96" ] || { echo "$output"; return 1; }
+}
+
+@test "haskell: a tix left by an earlier run is never read as this run's (B268)" {
+  d="$SANDBOX/p/dist-newstyle/build/x86_64-linux/ghc-9.8.4/p-0.1.0"
+  mkdir -p "$d/t/contract/hpc/vanilla/tix" "$d/build/extra-compilation-artifacts/hpc/vanilla/mix"
+  : > "$d/t/contract/hpc/vanilla/tix/contract.tix"
+  printf '#!/usr/bin/env bash\nexit 1\n' > "$STUB_DIR/cabal"
+  printf '#!/usr/bin/env bash\necho " 99%% expressions used (99/100)"\n' > "$STUB_DIR/hpc"
+  chmod +x "$STUB_DIR/cabal" "$STUB_DIR/hpc"
+  run bash "$R" measure haskell "$SANDBOX/p"
   [ "$status" -eq 2 ] || { echo "$output"; return 1; }
   [[ "$output" == *"RATCHET BROKEN"* ]] || { echo "$output"; return 1; }
 }

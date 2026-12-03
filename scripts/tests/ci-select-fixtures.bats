@@ -485,6 +485,15 @@ YML
   [[ "$output" == *"FIXTURE_LANES='integration-perl perl'"* ]] || { echo "$output"; return 1; }
 }
 
+@test "--plan: a change to the Haskell golden path selects integration-haskell (B268)" {
+  plan_wp_integration "$STUB_DIR/wp.yml"
+  printf '  - name: test-haskell\n    when: [{event: [manual, cron], evaluate: \x27RUN_FIXTURES != "0"\x27}]\n    commands: [bash scripts/run-lang-tests.sh haskell]\n  - name: integration-haskell\n    when: [{event: [manual, cron], evaluate: \x27RUN_FIXTURES != "0"\x27}]\n    commands: [bash scripts/ci/golden-integration.sh haskell]\n' >> "$STUB_DIR/wp.yml"
+  SELECT_CHANGED_FILES='golden-paths/haskell/scotty/integration/app/PgStore.hs' SELECT_WOODPECKER_HEAD="$STUB_DIR/wp.yml" \
+    SELECT_LANG_ROOTS=$'javascript golden-paths/node/express\nhaskell golden-paths/haskell/scotty' CI_LANGS_FILE="$MANIFEST" run bash "$GUARD" --plan
+  [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+  [[ "$output" == *"FIXTURE_LANES='haskell integration-haskell'"* ]] || { echo "$output"; return 1; }
+}
+
 @test "--plan: a change to the Swift golden path selects integration-swift (B268)" {
   plan_wp_integration "$STUB_DIR/wp.yml"
   printf '  - name: test-swift\n    when: [{event: [manual, cron], evaluate: \x27RUN_FIXTURES != "0"\x27}]\n    commands: [bash scripts/run-lang-tests.sh swift]\n  - name: integration-swift\n    when: [{event: [manual, cron], evaluate: \x27RUN_FIXTURES != "0"\x27}]\n    commands: [bash scripts/ci/golden-integration.sh swift]\n' >> "$STUB_DIR/wp.yml"

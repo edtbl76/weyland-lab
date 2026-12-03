@@ -783,3 +783,40 @@ EOF
   [[ "$output" == *"swift/vapor-app (client install)"* ]] || { echo "$output"; return 1; }
   [ ! -e "$SANDBOX/golden-paths/swift/vapor-app/integration/.build/debug/ItemsBackends" ]
 }
+
+haskell_path() { # haskell_path <fw>: a Scotty golden path with an integration/ package
+  mkdir -p "$SANDBOX/golden-paths/haskell/$1/integration"
+  : > "$SANDBOX/golden-paths/haskell/$1/integration/cabal.project"
+}
+
+cabal_stub() { # cabal_stub <exit for the build>: builds a TAP-printing items-backends where cabal would
+  cat > "$SANDBOX/bin/cabal" <<EOF
+#!/usr/bin/env bash
+echo "cabal \$* (in \$(basename "\$PWD"))" >> "$STUB_LOG"
+case "\$*" in
+  "list-bin exe:items-backends") echo "\$PWD/dist/items-backends" ;;
+  build*) [ "$1" = 0 ] || exit $1
+          mkdir -p dist
+          printf '#!/usr/bin/env bash\\necho "1..1"; echo "ok 1 - the handler on Postgres"\\n' > dist/items-backends
+          chmod +x dist/items-backends ;;
+esac
+EOF
+  chmod +x "$SANDBOX/bin/cabal"
+}
+
+@test "haskell: Postgres only; the integration package builds, then its executable runs through tap2junit (B268)" {
+  haskell_path scotty; cabal_stub 0
+  unset GOLDEN_VALKEY_URL GOLDEN_KAFKA_BOOTSTRAP GOLDEN_S3_ENDPOINT
+  run bash "$RUNNER" haskell
+  [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+  grep -qE '^cabal build .*exe:items-backends \(in integration\)$' "$STUB_LOG" || { cat "$STUB_LOG"; return 1; }
+  grep -q 'name="the handler on Postgres"' "$SANDBOX/junit/integration-haskell/haskell-scotty.xml"
+}
+
+@test "haskell: an integration package that does not build is the client install, before any test runs (B268)" {
+  haskell_path scotty; cabal_stub 1
+  run bash "$RUNNER" haskell
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"haskell/scotty (client install)"* ]] || { echo "$output"; return 1; }
+  [ ! -e "$SANDBOX/golden-paths/haskell/scotty/integration/dist/items-backends" ]
+}

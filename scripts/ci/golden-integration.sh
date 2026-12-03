@@ -48,12 +48,13 @@ case "$ecosystem" in
   r)      dirs=("$root"/r/*/)      pattern='integration/*.R' ;;
   dart)   dirs=("$root"/dart/*/)   pattern='integration/bin/*.dart' ;;
   swift)  dirs=("$root"/swift/*/)  pattern='integration/Package.swift' ;;
-  *) echo "golden-integration: unknown ecosystem '$ecosystem' (known: python, node, jvm, kotlin, scala, clojure, go, rust, dotnet, ruby, php, beam, perl, lua, julia, r, dart, swift)" >&2; exit 2 ;;
+  haskell) dirs=("$root"/haskell/*/) pattern='integration/cabal.project' ;;
+  *) echo "golden-integration: unknown ecosystem '$ecosystem' (known: python, node, jvm, kotlin, scala, clojure, go, rust, dotnet, ruby, php, beam, perl, lua, julia, r, dart, swift, haskell)" >&2; exit 2 ;;
 esac
 
 # The backends an ecosystem's integration tier needs: all four, or Postgres alone for the long tail (B268).
 case "$ecosystem" in
-  perl|lua|julia|r|dart|swift) backends="postgres" ;;
+  perl|lua|julia|r|dart|swift|haskell) backends="postgres" ;;
   *)    backends="postgres valkey redpanda minio" ;;
 esac
 
@@ -310,6 +311,19 @@ run_swift() {
   local bin rc=0
   bin="$(cd "$1/integration" && swift build --show-bin-path)/ItemsBackends"
   [ -x "$bin" ] || { echo "golden-integration: no ItemsBackends binary at $bin" >&2; return 10; }
+  (cd "$1/integration" && TAP_EXEC="env" perl "$scripts_dir/ci/tap2junit.pl" "$2" "$bin") || rc=1
+  grep -qs '<testcase' "$2" || return 11
+  return "$rc"
+}
+
+# Haskell (B268): integration/ is a package of its own (the path + postgresql-simple; Haskell has no optional
+# dependencies), built here from its own freeze; its items-backends executable prints TAP, run by tap2junit as-is.
+run_haskell() {
+  (cd "$1/integration" && cabal build ${CABAL_BUILD_JOBS:+--jobs="$CABAL_BUILD_JOBS"} exe:items-backends) || {
+    echo "golden-integration: the integration package does not build in $1" >&2; return 10; }
+  local bin rc=0
+  bin="$(cd "$1/integration" && cabal list-bin exe:items-backends 2>/dev/null)"
+  [ -x "$bin" ] || { echo "golden-integration: no items-backends executable at '$bin'" >&2; return 10; }
   (cd "$1/integration" && TAP_EXEC="env" perl "$scripts_dir/ci/tap2junit.pl" "$2" "$bin") || rc=1
   grep -qs '<testcase' "$2" || return 11
   return "$rc"

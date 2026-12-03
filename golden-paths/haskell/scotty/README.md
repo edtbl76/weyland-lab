@@ -1,89 +1,53 @@
 # Golden path — Haskell / Scotty
 
-The blessed paved-road **Haskell** service, built on [Scotty](https://hackage.haskell.org/package/scotty)
-(lighter + faster to build than Servant) + [aeson](https://hackage.haskell.org/package/aeson).
-**Runnable · ephemeral · extendable.** Conforms to the golden-path contract
-([docs/design/golden-paths.md](../../../docs/design/golden-paths.md)): `GET /health` · `/ready` ·
-`/metrics` · `/hello`. Binds `0.0.0.0:8080`.
-
-## Run it (locally)
+Blessed paved-road Scotty service (on Warp). **Runnable · ephemeral · extendable.** Meets the golden-path contract
+([docs/design/golden-paths.md](../../../docs/design/golden-paths.md): `/health` `/ready` `/metrics` `/hello`) and deep
+contract v2 ([docs/concepts/golden-path-capabilities.md](../../../docs/concepts/golden-path-capabilities.md)), B268.
 
 ```
-cabal run golden-haskell-scotty        # then: curl localhost:8080/hello -> {"service":"golden-haskell-scotty","message":"hello, weyland"}
+cabal test contract                                   # in-process (Network.Wai.Test) and the built executable for real
+cabal test selfcheck -fselfcheck                      # the deliberate failure (proves the lane propagates)
+(cd integration && cabal run exe:items-backends)      # Postgres (the integration-haskell CI step; needs libpq-dev)
+cabal run exe:golden-haskell-scotty                   # serve on $PORT (default 8080); SIGTERM drains and stops
 ```
 
-## Test it (the CI lane runs exactly this)
+## Deep contract v2, in Scotty's idiom
 
-```
-cabal test                             # the `contract` suite: 9 checks pass; the selfcheck is NOT built (exit 0)
-cabal test selfcheck -fselfcheck       # the deliberate failure — builds + runs + exits non-zero (proves the lane propagates)
-hlint src app test                     # scan lane — clean
-```
+`Golden.Core` holds the framework-free rules (settings, stores, the HTTP rules, metrics, the runtime); `Lib` wires them
+into Scotty and Warp.
 
-**selfcheck gotcha (cabal):** `cabal test` runs *every buildable* test-suite in the package, so a
-plain second suite would fail the everyday run. The `selfcheck` suite is gated behind a **manual cabal
-flag** (`flag selfcheck`, `default: False`) with `if !flag(selfcheck) { buildable: False }`, so a bare
-`cabal test` cannot build or run it — the everyday suite is green. The lane self-check turns the flag
-on **and names the suite** — `cabal test selfcheck -fselfcheck` — which is the only way the deliberate
-failure genuinely executes and exits non-zero. (Naming the suite matters: with the flag on, both suites
-are buildable, so a bare `cabal test -fselfcheck` would also run `contract`.)
-
-## Ephemeral Job (spin up in-cluster to exercise, then tear down)
-
-Works as the Python FastAPI reference — see [../../python/fastapi/README.md](../../python/fastapi/README.md)
-and `scripts/run-golden-path-jobs.sh` (reads `.smoke`). buildkit builds
-`registry.weyland.lab/golden-haskell-scotty`, the run-to-completion Job starts it, asserts `/ready` +
-`/hello`'s known payload via `smoke.sh`, exits 0, and is deleted. Never a Deployment.
-
-## Scaffold a REAL service FROM this
-
-```
-scripts/new-service.sh haskell/scotty <your-service>
-```
-
-Rewrites `serviceName` (`src/Lib.hs`), drops the selfcheck suite, fills the onboarding declaration
-below, and gives you a runnable, gate-passing starting point. The declaration is what makes the
-scaffolded service pass the onboarding gates (B154/B155) **by construction** — fill each `<...>` and
-the guards go green:
-
-```yaml
-# --- applications.yaml (append under `applications:`) — check-onboarding-completeness.sh ---
-- {key: <your-service>, deployed: true, metrics: true, ingress: <true|false>, name: <Your Service>,
-   group: <ai-serving|data-platform|serving|...>, datahub_application: false, owns: [],
-   capabilities: [], likec4: <yourServiceCamelId>, port_component: <your-service>,
-   description: "<one line>"}
-
-# --- apis.yaml (append under `apis:`) — check-api-lifecycle.sh ---
-# Scotty serves no native OpenAPI, so author the spec file by hand (there is no /openapi.json
-# spec_source to capture). Point `spec` at the committed doc and omit spec_source.
-- {id: <your-service>, owner: <your-service>, kind: openapi, status: published, version: "1.0",
-   base: "http://<your-service>.weyland.svc:8080",
-   spec: docs/api/specs/<your-service>.openapi.json, consumers: []}
-```
-
-```
-# --- weyland.likec4 (add to the right zone) ---
-yourServiceCamelId = component "Your Service" "<one line>"
-```
-
-After scaffolding: author `docs/api/specs/<svc>.openapi.json`, run `scripts/gen-api-contract-lock.sh`,
-and the onboarding + API-lifecycle guards pass.
-
-## Contract compliance
-
-| Facet | This golden path |
+| Row | Here |
 |---|---|
-| HTTP surface | `/health` `/ready` `/metrics` `/hello` (routes in `src/Lib.hs`, served by `app/Main.hs` via `scottyOpts`, `setHost "*"` → 0.0.0.0) |
-| Self-test | `test/Spec.hs` — pure payload-builder checks (order-independent `Value` equality) + the live WAI app over `Network.Wai.Test`/hspec-wai; `test/Selfcheck.hs` (deliberate fail, gated by `flag selfcheck`) |
-| Build | multi-stage non-root `Dockerfile` (`haskell:9.8` `cabal build` → `debian:bookworm-slim` + libgmp10, `libffi.so.7` carried from build stage) → `registry.weyland.lab/golden-haskell-scotty` |
-| Observability | structured JSON log line on startup + `/metrics` (Prometheus text 0.0.4, hello counter over an `IORef`) |
-| Toolchain | `haskell:9.8` (GHC 9.8.4, cabal 3.14, Debian 11 bullseye); root marker `*.cabal`; test glob `test/*.hs`; `cabal.project.freeze` committed for reproducibility |
+| C1 routing | Scotty: `GET /items`, `GET /items/:id`, `POST /items` |
+| C2 validation | by hand over aeson (`itemBody`); a bad body, query, id or JSON is a 422 naming the field; `Data.Text` counts characters |
+| C3 errors | a route throws an `ApiError`; Scotty's `defaultHandler` answers it, and anything else as a 500 whose detail goes to the log; Scotty's `notFound` route answers the envelope too |
+| C4 middleware | a WAI middleware around Scotty's app: `X-Request-ID` (set on the request too, so the error handler sees it) + one JSON access-log line |
+| C5 metrics | Prometheus text written by hand, by the route's template: Scotty does not expose the matched route, so the middleware labels from the same route table the routes follow (`routeTable`) |
+| C6 config | `settingsFromEnv` at startup: a bad value prints the reason and exits 1 |
+| C7 DI | the `Runtime` the routes are built with: its store, settings and metrics |
+| C8 lifecycle | the store opens before serving; SIGTERM: not ready, close the listening socket, Warp's graceful shutdown waits for the open connections (`setGracefulShutdownTimeout`), then the store closes |
+| C9 tests | hspec: in-process over `goldenApplication`, and the executable for real (cabal puts it on PATH through `build-tool-depends`) |
+| C10 OpenAPI | skipped: Scotty produces no native document |
+| C11 tracing | hs-opentelemetry 1.0.0.0 over OTLP/HTTP when `OTEL_EXPORTER_OTLP_ENDPOINT` is set (the SDK reads the OTEL environment): one server span per request, named by the route |
 
-## Lane-wiring facts (for `run-lang-tests.sh` / `run-lang-scan.sh` / `.woodpecker.yml`)
+**Dependencies:** `cabal.project` sets `index-state` to 2026-11-19, so the solver sees Hackage as it stood then and every
+version it picks is at least 14 days old, transitive ones included; `cabal.project.freeze` pins the result. Postgres (the
+integration tier) is `integration/`, a package of its own (this one + postgresql-simple 0.7.0.1, its own freeze) that
+registers its store with `registerPostgresStore`; the image's build carries no Postgres client, its Dockerfile fails if
+the service's freeze names one, and a configured `GOLDEN_DATABASE_URL` stops startup instead. postgresql-libpq is held at
+0.10.2.0: 0.11 requires libpq 14.12, and the haskell 9.8 image is Debian bullseye (libpq 13). The long tail's
+integration tier is Postgres only, by design.
 
-- **Runner image**: `haskell:9.8`
-- **Root marker**: `*.cabal` (this dir carries `golden-haskell-scotty.cabal`)
-- **Test glob**: `test/*.hs`
-- **Test command**: `cabal test contract` (or bare `cabal test`)
-- **Selfcheck command**: `cabal test selfcheck -fselfcheck` (must exit non-zero)
-- **Scan command**: `hlint src app test`
+**Known issue:** the haskell 9.8 images are built on Debian bullseye, past end of life: its security pool returns 404.
+The runtime image is bookworm (see the Dockerfile), and the integration step reads libpq from Debian's own archive. A
+GHC on a supported Debian is the lasting fix.
+
+**Test runtime:** the test suite is linked `-threaded`: Warp (the C11 test's receiver) needs the threaded runtime, and
+without it the receiver accepted connections and never answered.
+
+**Coverage:** GHC's hpc in the test lane, ratcheted: the contract suite's expressions over the library.
+
+**Image:** the executable on `debian:bookworm-slim`, rootless (uid 10001). `.smoke`: `sh smoke/v2_smoke.sh /app/server`
+(the long tail's shared POSIX-sh smoke, a synced copy of
+[golden-paths-shared/longtail/](../../../golden-paths-shared/longtail/)). Scaffold: `scripts/new-service.sh
+haskell/scotty <your-service>`.

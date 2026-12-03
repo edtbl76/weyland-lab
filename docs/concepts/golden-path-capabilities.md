@@ -75,7 +75,7 @@ the reason; the path still meets the behaviour with plain code, it just has no f
 | erlang/cowboy | hand validation (`golden_http`) | one handler: a thrown `api_error` or anything else becomes the envelope | cowboy middlewares around `cowboy_handler` | the installed `golden_runtime` | `start/2` opens the store; `prep_stop/1` suspends the listener and drains; `stop/1` closes | validation lib (none idiomatic), OpenAPI |
 | swift/vapor-app | by hand over JSONSerialization | `GoldenMiddleware` (replaces `ErrorMiddleware`) | `AsyncMiddleware` (route from `req.route`) | the `Runtime` the routes are built with | after `execute()` returns: not ready, wait for in-flight, close | OpenAPI (plugin not approved) |
 | dart/shelf | by hand over dart:convert | the Pipeline middleware: an `ApiError`, or anything else as a 500; the router's not-found handler | `Pipeline` middleware (each route records its template) | the `Runtime` the handler is built with | open before serving; SIGTERM: stop accepting, wait for no active connection, close | validation lib, OpenAPI |
-| haskell/scotty | aeson `FromJSON` | `defaultHandler` | WAI middleware | `ScottyT` reader | `bracket` | — |
+| haskell/scotty | by hand over aeson | `defaultHandler` (an `ApiError`, or anything else as a 500) | WAI middleware (template from the route table) | the `Runtime` the routes are built with | SIGTERM: not ready, close the socket, Warp's graceful shutdown, then close | OpenAPI |
 | julia/oxygen | by hand over JSON3 | one middleware (`catch_errors=false`): an `ApiError`, or anything else as a 500 | that middleware (route from `req.context[:route]`) | the installed `Runtime` | open before `serve`; SIGUSR2 (STOPSIGNAL): graceful `close`, then the store | DI (none), tracing (no maintained SDK) |
 | perl/mojolicious | `Mojolicious::Validator` + the tags rule | `answer()` for `Golden::ApiError`; `before_render` turns `not_found`/`exception` into the envelope | `around_dispatch` hook | the app's `runtime` attribute | the script: store open before listen; SIGTERM: `Mojo::IOLoop->stop_gracefully`, then close | OpenAPI |
 | r/plumber | by hand over jsonlite | `setErrorHandler` + `set404Handler` (and the 405 plumber renders) | `golden_call` around `pr$call` (hooks never see a returned response) | the runtime the router is built with | open before serving; `run.sh` turns SIGTERM into a stop file the service loop checks | validation lib (none idiomatic) |
@@ -433,8 +433,10 @@ weight (Python first, the long tail last); the clients (10-11) come after the se
   `Run` binary for real: start and stop, both refusals, the drain, an exported span; the drain shown Red without the
   in-flight wait, the span Red with tracing off), image smoke OK, integration 4/4 against a real Postgres
   (`integration-swift`; the race test shown Red without the lock: 3 of 3 runs hit 23505 or 42P07), scaffold OK,
-  swift-format clean (a `.swift-format` for 4-space indentation and 120 columns), coverage 96.75% over `Sources/`
-  (SwiftPM's JSON totals cover every dependency: 6.83%). C10 is skipped (Vapor's OpenAPI is a plugin, not in the
+  swift-format clean (a `.swift-format` for 4-space indentation and 120 columns), coverage 97.03% over `Sources/`
+  through llvm-cov (SwiftPM's own codecov JSON covers every dependency, 6.83%, and building it outgrew the 4Gi step:
+  CI #784 exit 137 after every test passed; the extractor now merges the raw profiles itself, measured under a 4 GiB
+  cap). C10 is skipped (Vapor's OpenAPI is a plugin, not in the
   approved set); C11 is swift-otel 1.6.0 (owner-approved), with grpc-swift-nio-transport 2.13.0 and swift-protobuf
   1.41.0 held for the 14-day rule and swift-service-context held at 1.5.1 (Vapor's 1.3 and swift-distributed-tracing
   1.7 both declare `ServiceContextModule`: a build error). Postgres is `integration/`, a package of its own whose
@@ -445,6 +447,21 @@ weight (Python first, the long tail last); the clients (10-11) come after the se
   `CREATE DATABASE` had not happened when the next connection looked), so every statement is drained, and a failed
   open must close its connection (PostgresNIO asserts on a dropped open one). Gap closed: the Swift ratchet also
   measures `golden-paths/mobile/swift-ios`, which had no baseline row.
+- **B268, half 2: Haskell (scotty), 2026-12-03:** on v2 (22 tests: 18 in-process over the WAI application the server
+  runs, 4 with the executable for real: start and stop, both refusals, the drain, an exported span; the drain shown Red
+  when the store closes before the socket, the span Red with tracing off), image smoke OK, integration 4/4 against a
+  real Postgres (`integration-haskell`; the race test shown Red without the lock in 2 of 3 runs, weaker than the other
+  ecosystems' 3 of 3), scaffold OK, hlint clean, 0 GHC warnings, coverage 77.96% (hpc: the contract suite's
+  expressions over the library). C10 is skipped (Scotty has no native document); C11 is hs-opentelemetry 1.0.0.0
+  (owner-approved). Pinned: haskell 9.8.4, and `index-state` 2026-11-19 in `cabal.project`, so the solver only sees
+  versions at least 14 days old (54 packages added with OpenTelemetry, none of the 139 pinned before moved).
+  postgresql-libpq is held at 0.10.2.0: 0.11 needs libpq 14.12 and the image has libpq 13. Idiom notes: Scotty does
+  not expose the matched route, so C5 labels from the same route table the routes follow; Warp's graceful shutdown
+  (`setInstallShutdownHandler` + `setGracefulShutdownTimeout`) drains, and the store closes once `runSettings`
+  returns; a test that runs Warp needs the threaded runtime (without it the receiver accepted connections and never
+  answered, hiding the span). **Known issue:** haskell 9.8 images are Debian bullseye, past end of life (its security
+  pool returns 404); the integration step reads libpq from Debian's archive, and a GHC on a supported Debian is the
+  lasting fix.
 
 ## Risks
 

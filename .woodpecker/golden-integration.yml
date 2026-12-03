@@ -392,12 +392,37 @@ steps:
     commands:
       - bash scripts/ci/golden-integration.sh swift
 
+  # B268: Haskell on Postgres. The runner builds each path's integration/ package (the path + postgresql-simple
+  # 0.7.0.1, its own freeze) like test-haskell builds the service, so the same memory floor, limit and job cap.
+  # postgresql-libpq needs libpq-dev, and the haskell 9.8 image is Debian bullseye, past end of life: its security
+  # pool returns 404, so apt reads Debian's own archive (archive.debian.org) for it.
+  - name: integration-haskell
+    when: [{event: [manual, cron], evaluate: 'SMOKE_ONLY != "smoke" && RUN_FIXTURES != "0" && (FIXTURE_LANES == "" || (" " + FIXTURE_LANES + " ") contains " integration-haskell ")'}]
+    image: haskell:9.8.4
+    environment:
+      CABAL_BUILD_JOBS: "2"
+      LANG_JUNIT_DIR: reports/junit
+      GOLDEN_DATABASE_URL: postgresql://postgres:golden@postgres:5432/golden
+    backend_options:
+      kubernetes:
+        resources:
+          requests:
+            memory: 1Gi
+          limits:
+            memory: 6Gi
+    commands:
+      - printf 'deb http://archive.debian.org/debian bullseye main\ndeb http://archive.debian.org/debian-security bullseye-security main\n' > /etc/apt/sources.list
+      - echo 'Acquire::Check-Valid-Until "false";' > /etc/apt/apt.conf.d/99archive   # the archive's Release has expired
+      - sh scripts/ci/apt-install.sh --no-install-recommends libpq-dev pkg-config
+      - cabal update
+      - bash scripts/ci/golden-integration.sh haskell
+
   - name: trunk-upload
     image: alpine:3.20
     when:
       - event: [manual, cron]
         status: [success, failure]
-        evaluate: 'SMOKE_ONLY != "smoke" && RUN_FIXTURES != "0" && (FIXTURE_LANES == "" || (" " + FIXTURE_LANES + " ") contains " integration-python " || (" " + FIXTURE_LANES + " ") contains " integration-node " || (" " + FIXTURE_LANES + " ") contains " integration-jvm " || (" " + FIXTURE_LANES + " ") contains " integration-kotlin " || (" " + FIXTURE_LANES + " ") contains " integration-scala " || (" " + FIXTURE_LANES + " ") contains " integration-clojure " || (" " + FIXTURE_LANES + " ") contains " integration-go " || (" " + FIXTURE_LANES + " ") contains " integration-rust " || (" " + FIXTURE_LANES + " ") contains " integration-dotnet " || (" " + FIXTURE_LANES + " ") contains " integration-ruby " || (" " + FIXTURE_LANES + " ") contains " integration-php " || (" " + FIXTURE_LANES + " ") contains " integration-beam " || (" " + FIXTURE_LANES + " ") contains " integration-perl " || (" " + FIXTURE_LANES + " ") contains " integration-lua " || (" " + FIXTURE_LANES + " ") contains " integration-julia " || (" " + FIXTURE_LANES + " ") contains " integration-r " || (" " + FIXTURE_LANES + " ") contains " integration-dart " || (" " + FIXTURE_LANES + " ") contains " integration-swift ")'
+        evaluate: 'SMOKE_ONLY != "smoke" && RUN_FIXTURES != "0" && (FIXTURE_LANES == "" || (" " + FIXTURE_LANES + " ") contains " integration-python " || (" " + FIXTURE_LANES + " ") contains " integration-node " || (" " + FIXTURE_LANES + " ") contains " integration-jvm " || (" " + FIXTURE_LANES + " ") contains " integration-kotlin " || (" " + FIXTURE_LANES + " ") contains " integration-scala " || (" " + FIXTURE_LANES + " ") contains " integration-clojure " || (" " + FIXTURE_LANES + " ") contains " integration-go " || (" " + FIXTURE_LANES + " ") contains " integration-rust " || (" " + FIXTURE_LANES + " ") contains " integration-dotnet " || (" " + FIXTURE_LANES + " ") contains " integration-ruby " || (" " + FIXTURE_LANES + " ") contains " integration-php " || (" " + FIXTURE_LANES + " ") contains " integration-beam " || (" " + FIXTURE_LANES + " ") contains " integration-perl " || (" " + FIXTURE_LANES + " ") contains " integration-lua " || (" " + FIXTURE_LANES + " ") contains " integration-julia " || (" " + FIXTURE_LANES + " ") contains " integration-r " || (" " + FIXTURE_LANES + " ") contains " integration-dart " || (" " + FIXTURE_LANES + " ") contains " integration-swift " || (" " + FIXTURE_LANES + " ") contains " integration-haskell ")'
     environment:
       TRUNK_API_TOKEN:
         from_secret: trunk_org_token

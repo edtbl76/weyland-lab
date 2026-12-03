@@ -1,25 +1,7 @@
-{-# LANGUAGE OverloadedStrings #-}
-
--- | Golden path — Haskell / Scotty. Runnable server: binds 0.0.0.0:8080 and serves the
--- contract mux. Structured JSON log line on startup; the counter is process-global.
+-- | Golden path — Haskell / Scotty (B268): the service on $PORT (default 8080); SIGTERM drains and stops.
 module Main (main) where
 
-import           Data.IORef                 (newIORef)
-import qualified Data.Text                  as T
-import qualified Data.Text.IO               as TIO
-import           Network.Wai.Handler.Warp   (defaultSettings, setHost, setPort)
-import           Web.Scotty                 (Options (..), scottyOpts)
-
-import           Lib                        (routes, serviceName)
+import Lib (serve)
 
 main :: IO ()
-main = do
-  counter <- newIORef 0
-  -- setHost "*" binds all interfaces (0.0.0.0 + ::), setPort pins 8080.
-  let opts =
-        Options
-          { verbose = 0
-          , settings = setPort 8080 (setHost "*" defaultSettings)
-          }
-  TIO.putStrLn (T.concat ["{\"service\":\"", serviceName, "\",\"msg\":\"listening on :8080\"}"])
-  scottyOpts opts (routes counter)
+main = serve

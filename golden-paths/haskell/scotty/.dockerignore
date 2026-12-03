@@ -1,7 +1,9 @@
-# Keep the cabal build tree out of the image context (built fresh inside the image).
-dist-newstyle/
 dist/
+dist-newstyle
+dist-newstyle/
 .ghc.environment.*
-server
 *.hi
+integration
+# Keep the cabal build tree out of the image context (built fresh inside the image).
 *.o
+server
