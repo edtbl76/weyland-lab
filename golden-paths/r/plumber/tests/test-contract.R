@@ -1,10 +1,11 @@
 # Deep contract v2 (B268), in-process: the minimal contract and C1-C8 + C10, one test per row, through the REAL router
-# (`pr$call`, the function httpuv calls for every request), each test on a freshly built runtime (store, settings,
-# metrics, captured log). The server run for real is test-process.R.
+# (`golden_call` around plumber's `pr$call`: the function httpuv calls for every request), each test on a freshly
+# built runtime (store, settings, metrics, captured log). The server run for real is test-process.R.
 library(testthat)
 
 if (!exists("build_router")) {
-  hit <- Find(file.exists, c(file.path("..", "plumber.R"), "plumber.R", file.path("golden-paths", "r", "plumber", "plumber.R")))
+  hit <- Find(file.exists, c(file.path("..", "plumber.R"), "plumber.R",
+                             file.path("golden-paths", "r", "plumber", "plumber.R")))
   if (is.null(hit)) stop("test-contract.R: cannot locate plumber.R")
   source(hit, chdir = TRUE)
 }
@@ -35,16 +36,18 @@ rook_req <- function(method, path, body = "", rid = NULL) {
   req
 }
 
-# One request through the router: status, the decoded body (NULL when not JSON), the headers, the raw body.
+# One request through golden_call (what httpuv calls): status, the decoded body (NULL when not JSON), the headers, the
+# raw body.
 call <- function(app, method, path, body = "", rid = NULL) {
-  res <- app$pr$call(rook_req(method, path, body, rid))
+  res <- golden_call(app$rt, rook_req(method, path, body, rid))
   raw <- if (is.raw(res$body)) rawToChar(res$body) else paste(as.character(res$body), collapse = "")
   decoded <- tryCatch(jsonlite::fromJSON(raw, simplifyVector = FALSE), error = function(e) NULL)
   list(status = res$status, body = decoded, headers = res$headers, raw = raw)
 }
 code_of <- function(r) r$body$error$code
-names_field <- function(r, f) any(vapply(r$body$error$fields %||% list(), function(x) identical(x$field, f), logical(1)))
-`%||%` <- function(a, b) if (is.null(a)) b else a
+names_field <- function(r, f) {
+  any(vapply(r$body$error$fields %||% list(), function(x) identical(x$field, f), logical(1)))   # base R's %||% (4.4+)
+}
 
 test_that("the minimal contract: /health, /hello and /metrics", {
   app <- fresh()
@@ -76,7 +79,8 @@ test_that("C1: limit and offset page the list", {
 
 test_that("C2: an invalid body is a 422 naming the field", {
   app <- fresh()
-  cases <- list(c('{"name":""}', "name"), c(sprintf('{"name":"%s"}', strrep("x", 65)), "name"), c('{"tags":[]}', "name"),
+  cases <- list(c('{"name":""}', "name"), c(sprintf('{"name":"%s"}', strrep("x", 65)), "name"),
+                c('{"tags":[]}', "name"),
                 c('{"name":"ok","tags":["1","2","3","4","5","6"]}', "tags"), c('{"name":"ok","tags":[1]}', "tags"),
                 c('{"name":"ok","tags":"not-a-list"}', "tags"), c('{"name":1}', "name"), c("[1]", "body"))
   for (case in cases) {
@@ -155,7 +159,8 @@ test_that("C4: one JSON access-log line per request", {
   call(app, "GET", "/items/42", rid = "log-rid")
   mine <- grep('"path":"/items/42"', app$lines(), fixed = TRUE, value = TRUE)
   expect_equal(length(mine), 1L)
-  expect_match(mine, '^\\{"method":"GET","path":"/items/42","status":404,"request_id":"log-rid","duration_ms":[0-9.]+\\}$')
+  line <- '^\\{"method":"GET","path":"/items/42","status":404,"request_id":"log-rid","duration_ms":[0-9.]+\\}$'
+  expect_match(mine, line)
 })
 
 test_that("C5: per-route counter and histogram by template", {

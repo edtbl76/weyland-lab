@@ -1,90 +1,50 @@
 # Golden path — R / plumber
 
-The blessed paved-road **R** service (an HTTP service on [`plumber`](https://www.rplumber.io/) —
-**not** Shiny). **Runnable · ephemeral · extendable.** Conforms to the golden-path contract
-([docs/design/golden-paths.md](../../../docs/design/golden-paths.md)): `GET /health` · `/ready` ·
-`/metrics` · `/hello`. Binds `0.0.0.0:8080`.
-
-## Run it (locally)
+Blessed paved-road plumber service. **Runnable · ephemeral · extendable.** Meets the golden-path contract
+([docs/design/golden-paths.md](../../../docs/design/golden-paths.md): `/health` `/ready` `/metrics` `/hello`) and deep
+contract v2 ([docs/concepts/golden-path-capabilities.md](../../../docs/concepts/golden-path-capabilities.md)), B268.
 
 ```
-Rscript entrypoint.R          # then: curl localhost:8080/hello -> {"service":"golden-r-plumber","message":"hello, weyland"}
+Rscript -e 'testthat::test_dir("tests")'                  # in-process (test-contract.R) and run.sh for real (test-process.R)
+GOLDEN_SELFCHECK=1 Rscript -e 'testthat::test_dir("tests")'   # the deliberate failure (proves the lane propagates)
+Rscript integration/items_backends.R                     # Postgres (the integration-r CI step; needs RPostgres + DBI)
+sh run.sh                                                # serve on $PORT (default 8080); SIGTERM drains and stops
 ```
 
-## Test it (the CI lane runs exactly this)
+## Deep contract v2, in plumber's idiom
 
-```
-Rscript -e 'testthat::test_dir("tests")'                        # 5 contract tests pass; selfcheck is unarmed (exit 0)
-GOLDEN_SELFCHECK=1 Rscript -e 'testthat::test_dir("tests")'     # the deliberate failure — arms + runs it, exits non-zero (proves the lane propagates)
-Rscript -e 'lintr::lint_dir(".")'                               # scan lane (proposed) — lintr; see "Scan" below
-```
+`plumber.R` loads `R/*.R`; the router is built programmatically (`build_router`), and `golden_call` wraps it for every
+request, the function httpuv calls and the tests call.
 
-The contract tests exercise the **pure payload builders** in `payloads.R` headless — the C/C++
-golden-path pattern. plumber binds `httpuv` to a real socket, so rather than stand the server up
-in-process the suite asserts on the exact payload shapes and the exact `/hello` JSON bytes each
-endpoint emits; the running image is then proven by the curl smoke (`smoke.sh` / `.smoke`).
-
-**selfcheck gating:** the deliberate failure lives in `tests/test-selfcheck.R` behind
-`GOLDEN_SELFCHECK=1`. Unset (a normal run), the file registers **zero** tests, so the guard cannot
-fail open on a no-match. Set, it registers a test that fails with a **named reason** (not a bare
-non-zero exit), so a real failure is distinguishable from a missing test — per the estate's
-"an absent result is never success" rule.
-
-## Ephemeral Job (spin up in-cluster to exercise, then tear down)
-
-Works as the Python FastAPI reference — see [../../python/fastapi/README.md](../../python/fastapi/README.md)
-and `scripts/run-golden-path-jobs.sh` (reads `.smoke`). buildkit builds
-`registry.weyland.lab/golden-r-plumber`, the run-to-completion Job starts it, asserts `/ready` +
-`/hello`'s known payload via `smoke.sh`, exits 0, and is deleted. Never a Deployment.
-
-## Scan
-
-No R scanner is wired into `run-lang-scan.sh` / `quality-tools.yaml` yet (R is an optional-wave
-language). Proposed standard: **`lintr`** (`Rscript -e 'lintr::lint_dir(".")'`) — the estate's
-lang-scan idiom (one on-PATH linter per lane, fail-closed on the printed findings, not `$?`). It is
-not installed in this golden path's image; a lane registration would add it to the toolchain image +
-`quality-tools.yaml`.
-
-## Scaffold a REAL service FROM this
-
-```
-scripts/new-service.sh r/plumber <your-service>
-```
-
-Rewrites `SERVICE_NAME`, fills the onboarding declaration below, and gives you a runnable,
-gate-passing starting point. The declaration is what makes the scaffolded service pass the
-onboarding gates (B154/B155) **by construction** — fill each `<...>` and the guards go green:
-
-```yaml
-# --- applications.yaml (append under `applications:`) — check-onboarding-completeness.sh ---
-- {key: <your-service>, deployed: true, metrics: true, ingress: <true|false>, name: <Your Service>,
-   group: <ai-serving|data-platform|serving|...>, datahub_application: false, owns: [],
-   capabilities: [], likec4: <yourServiceCamelId>, port_component: <your-service>,
-   description: "<one line>"}
-
-# --- apis.yaml (append under `apis:`) — check-api-lifecycle.sh ---
-# plumber CAN emit an OpenAPI/Swagger doc (it mounts /__docs__ + /openapi.json when the router
-# runs), but the golden path serves only the four contract endpoints. For a real service either
-# capture /openapi.json as spec_source, or author the spec by hand and point `spec` at it.
-- {id: <your-service>, owner: <your-service>, kind: openapi, status: published, version: "1.0",
-   base: "http://<your-service>.weyland.svc:8080",
-   spec: docs/api/specs/<your-service>.openapi.json, consumers: []}
-```
-
-```
-# --- weyland.likec4 (add to the right zone) ---
-yourServiceCamelId = component "Your Service" "<one line>"
-```
-
-After scaffolding: author `docs/api/specs/<svc>.openapi.json`, run `scripts/gen-api-contract-lock.sh`,
-and the onboarding + API-lifecycle guards pass.
-
-## Contract compliance
-
-| Facet | This golden path |
+| Row | Here |
 |---|---|
-| HTTP surface | `/health` `/ready` `/metrics` `/hello` (`plumber.R`, served by `entrypoint.R`; bodies delegate to the pure builders in `payloads.R`) |
-| Self-test | `tests/test-contract.R` (5 tests over the pure payload builders + exact `/hello` JSON bytes) + `tests/test-selfcheck.R` (deliberate fail, gated by `GOLDEN_SELFCHECK=1`) |
-| Build | multi-stage non-root `Dockerfile` (`rocker/r-ver:4` install → `rocker/r-ver:4` run, `USER 10001`) → `registry.weyland.lab/golden-r-plumber` |
-| Observability | structured JSON logging on startup + `/metrics` (Prometheus text exposition 0.0.4, hello counter) |
-| Toolchain | `rocker/r-ver:4`; root marker `plumber.R`; test glob `test-*.R`; test cmd `Rscript -e 'testthat::test_dir("tests")'`; selfcheck `GOLDEN_SELFCHECK=1 Rscript -e 'testthat::test_dir("tests")'` |
+| C1 routing | `pr$handle`: `GET /items`, `GET /items/<id>`, `POST /items` (`R/app.R`) |
+| C2 validation | by hand over jsonlite (no validation library is idiomatic); a bad body, query, id or JSON is a 422 naming the field. `POST /items` takes no parser, so malformed JSON reaches the validation instead of plumber's parser (a 500) |
+| C3 errors | a handler stops with a `golden_api_error` condition; plumber's error handler answers it, and anything else as a 500 whose detail goes to the log; its 404 handler and the 405 plumber renders itself become the envelope too |
+| C4 middleware | `golden_call`: `X-Request-ID` + one JSON access-log line. A wrapper, not plumber's hooks: a handler that returns the response object skips plumber's serialize step and the hooks around it |
+| C5 metrics | Prometheus text written by hand (`R/metrics.R`), by the matched endpoint's template (`/items/{id}`) |
+| C6 config | `settings_from_env` at startup: a bad value prints the reason and exits 1 |
+| C7 DI | the runtime environment the router is built with: its store, settings and metrics |
+| C8 lifecycle | the store opens before serving; `run.sh` (the image's CMD) turns SIGTERM into a stop file that R's own service loop checks between requests, so the request in flight finishes, then the store closes (`R/server.R`) |
+| C9 tests | testthat in-process through `golden_call`, and `run.sh` for real |
+| C10 OpenAPI | plumber's own document, `GET /openapi.json` |
+| C11 tracing | OpenTelemetry (otel + otelsdk) over OTLP/HTTP when `OTEL_EXPORTER_OTLP_ENDPOINT` is set: one server span per request, named by the route |
+
+**Why run.sh.** R's runtime cannot drain on a signal: SIGTERM ends the process, and SIGINT interrupts whatever R code
+is running, so the request in flight is cut off (probed: a 500, or a dropped connection). R is single-threaded, so a
+stop file checked between `httpuv::service()` calls always lets the request in flight finish first.
+
+**Dependencies:** R 4.6.2 (`rocker/r-ver:4.6.2`) and every package from one dated Posit Package Manager snapshot
+(2026-11-15), so the whole tree is fixed and each version is at least 14 days old; rocker's own repo setting is
+`latest`. The integration tier's client (RPostgres 1.4.10 + DBI 1.3.0) never reaches the image: the Dockerfile fails if
+it is there, and a configured `GOLDEN_DATABASE_URL` stops startup instead of falling back to memory. The long tail's
+integration tier is Postgres only, by design.
+
+**Coverage:** covr (3.6.5) over `R/` in the test lane, ratcheted; `R/pgstore.R` is `# nocov` (the integration tier
+measures it). **Lint:** lintr with `.lintr` (120 columns, as the repo; the object-usage linter off, since lintr checks
+each file alone and a multi-file non-package layout reads as undefined functions).
+
+**Image:** `rocker/r-ver:4.6.2`, rootless (uid 10001), with `libprotobuf32t64` for otelsdk. `.smoke`:
+`sh smoke/v2_smoke.sh sh run.sh` (the long tail's shared POSIX-sh smoke, a synced copy of
+[golden-paths-shared/longtail/](../../../golden-paths-shared/longtail/)). Scaffold: `scripts/new-service.sh r/plumber
+<your-service>`.

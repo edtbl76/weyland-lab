@@ -289,6 +289,28 @@ STUB
   [[ "$output" == *"RATCHET BROKEN"* ]] || { echo "$output"; return 1; }
 }
 
+@test "r: covr's file_coverage over R/ is the figure (B268)" {
+  mkdir -p "$SANDBOX/p/R" "$SANDBOX/p/tests"
+  # the real run prints testthat's chatter before the extractor's own marker line
+  cat > "$STUB_DIR/Rscript" <<'STUB'
+#!/usr/bin/env bash
+echo "Test passed with 2 successes."
+echo "covr-total: 80.77"
+STUB
+  chmod +x "$STUB_DIR/Rscript"
+  run bash "$R" measure r "$SANDBOX/p"
+  [ "$status" -eq 0 ] && [ "$output" = "80.77" ] || { echo "$output"; return 1; }
+}
+
+@test "r: a run that never prints the figure is a BROKEN ratchet (B268)" {
+  mkdir -p "$SANDBOX/p/R" "$SANDBOX/p/tests"
+  printf '#!/usr/bin/env bash\necho "Error: there is no package called covr"\nexit 1\n' > "$STUB_DIR/Rscript"
+  chmod +x "$STUB_DIR/Rscript"
+  run bash "$R" measure r "$SANDBOX/p"
+  [ "$status" -eq 2 ] || { echo "$output"; return 1; }
+  [[ "$output" == *"RATCHET BROKEN"* ]] || { echo "$output"; return 1; }
+}
+
 @test "a tool that wrote no report is a BROKEN ratchet (2), never 0% (B266)" {
   mkdir -p "$SANDBOX/p"
   printf '#!/usr/bin/env bash\nexit 0\n' > "$STUB_DIR/bundle"; chmod +x "$STUB_DIR/bundle"

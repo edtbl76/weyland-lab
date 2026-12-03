@@ -86,7 +86,7 @@ An unparseable figure means extraction failed; treating it as 0 or as a skip wou
 # a broken lane (exit 2), never a silent pass.
 # supports <lang> — has a MEANINGFUL coverage extractor. Shell is deliberately absent: see
 # EXCLUDED_SHELL below. Everything else in the test-lane set is ratcheted.
-supports() { case "$1" in python|java|go|rust|typescript|javascript|react|nextjs|dotnet|ruby|php|elixir|erlang|perl|lua|julia) return 0 ;; *) return 1 ;; esac; }
+supports() { case "$1" in python|java|go|rust|typescript|javascript|react|nextjs|dotnet|ruby|php|elixir|erlang|perl|lua|julia|r) return 0 ;; *) return 1 ;; esac; }
 
 # SHELL IS INTENTIONALLY NOT RATCHETED, and this is a decision, not an oversight.
 #  (1) kcov (the only shell line-coverage tool) is not in Alpine repos, and the shell test lane runs
@@ -203,6 +203,15 @@ cov_julia() { # Julia's own --code-coverage (Pkg.test(coverage=true)): one .cov 
          END { for (k in code) n++; for (k in hit) h++; if (n) printf "%.2f\n", 100 * h / n }' "$@" )
 }
 
+cov_r() { # covr::file_coverage: R/*.R (# nocov marks what the unit lane cannot reach) under tests/test-*.R
+  need Rscript Rscript
+  ( cd "$1" && Rscript -e 'GOLDEN_DIR <- getwd()
+      cov <- covr::file_coverage(sort(list.files("R", pattern = "[.]R$", full.names = TRUE)),
+                                 sort(list.files("tests", pattern = "^test-.*[.]R$", full.names = TRUE)))
+      cat(sprintf("covr-total: %.2f\n", covr::percent_coverage(cov)))' 2>/dev/null \
+      | awk '/^covr-total: /{print $2; exit}' )
+}
+
 extract() { # extract <lang> <dir>
   case "$1" in
     go) cov_go "$2" ;;
@@ -218,6 +227,7 @@ extract() { # extract <lang> <dir>
     perl) cov_perl "$2" ;;
     lua) cov_lua "$2" ;;
     julia) cov_julia "$2" ;;
+    r) cov_r "$2" ;;
     *) return 1 ;;
   esac
 }
@@ -232,7 +242,7 @@ run_lang() {
     exit 0
   fi
   supports "$lang" || die "unknown language: '$lang'
-valid (ratcheted): python java go rust typescript javascript react nextjs dotnet ruby php elixir erlang perl lua julia   (shell: excluded by design)"
+valid (ratcheted): python java go rust typescript javascript react nextjs dotnet ruby php elixir erlang perl lua julia r   (shell: excluded by design)"
   local fixture; fixture="$(resolve_fixture "$lang" "$REPO_ROOT")"
   local -a targets=("$fixture")
   local d

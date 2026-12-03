@@ -156,25 +156,33 @@ steps:
       - bash scripts/run-lang-scan.sh dotnet
 
   # B164 extended-language wave — optional/breadth langs (R/Perl/Haskell/Ada). Each docker-verified on rogueone.
+  # B268: pinned to R 4.6.2 (it floated on `4`) with every package from ONE dated Posit snapshot (2026-11-15: each
+  # version at least 14 days old, the transitive tree fixed; rocker's own repo setting is `latest`). otel + otelsdk
+  # (and the protobuf library otelsdk links) so the C11 process test runs here instead of skipping; covr 3.6.5 for the
+  # coverage ratchet; curl for the process tests.
   - name: test-r
     when: [{event: [manual, cron], evaluate: 'SMOKE_ONLY != "smoke" && RUN_FIXTURES != "0" && (FIXTURE_LANES == "" || (" " + FIXTURE_LANES + " ") contains " r ")'}]
-    image: rocker/r-ver:4
+    image: rocker/r-ver:4.6.2
     environment:
       LANG_JUNIT_DIR: reports/junit
     commands:
-      # the dispatch installs plumber/jsonlite/testthat (rocker PPM binaries) if absent
+      - echo 'options(repos = c(CRAN = "https://p3m.dev/cran/__linux__/resolute/2026-11-15"))' >> /usr/local/lib/R/etc/Rprofile.site
+      - sh scripts/ci/apt-install.sh --no-install-recommends curl libprotobuf32t64
+      - Rscript -e 'install.packages(c("plumber", "jsonlite", "testthat", "otel", "otelsdk", "covr"), quiet = TRUE); stopifnot(packageVersion("covr") == "3.6.5", packageVersion("otelsdk") == "0.3.0")'
       # B189 phase 2b: xml2 (owner-approved 1.6.0) for testthat's JunitReporter, from a DATED Posit snapshot so it can
       # never pull a newer, unreviewed version; the step fails if the installed version is not exactly 1.6.0.
       - Rscript -e 'install.packages("xml2", repos = "https://p3m.dev/cran/__linux__/resolute/2026-10-20", quiet = TRUE); v <- as.character(packageVersion("xml2")); cat("xml2", v, "\n"); if (v != "1.6.0") quit(status = 1)'
       - bash scripts/run-lang-tests.sh r --self-check
       - bash scripts/run-lang-tests.sh r
+      - bash scripts/coverage-ratchet.sh run r         # B268: covr over R/ (pgstore.R is # nocov: the integration tier's)
 
   # B164 optional/breadth scan lanes.
   - name: scan-r
     when: [{event: [manual, cron], evaluate: 'SMOKE_ONLY != "smoke" && RUN_FIXTURES != "0" && (FIXTURE_LANES == "" || (" " + FIXTURE_LANES + " ") contains " r ")'}]
-    image: rocker/r-ver:4
+    image: rocker/r-ver:4.6.2
     commands:
-      # scan_r installs lintr on demand (fail-closed)
+      - echo 'options(repos = c(CRAN = "https://p3m.dev/cran/__linux__/resolute/2026-11-15"))' >> /usr/local/lib/R/etc/Rprofile.site
+      # scan_r installs lintr on demand (fail-closed), from the snapshot above
       - bash scripts/run-lang-scan.sh r
 
   - name: test-clojure

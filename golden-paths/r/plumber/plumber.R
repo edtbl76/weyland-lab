@@ -1,44 +1,27 @@
-# Golden path — R / plumber (B164 optional wave).
+# Golden path — R / plumber (B164; deep contract v2, B268). Runnable, ephemeral, extendable. The minimal contract
+# (docs/design/golden-paths.md): GET /health /ready /metrics /hello. Deep contract v2
+# (docs/concepts/golden-path-capabilities.md), each row in plumber's idiom:
 #
-# The idiomatic plumber baseline. Runnable, ephemeral, extendable. Conforms to the golden-path
-# contract (docs/design/golden-paths.md): GET /health /ready /metrics /hello.
-# Scaffold FROM it: scripts/new-service.sh r/plumber <your-service>.
+#   C1 routing      a programmatic router (pr$handle): GET /items?limit&offset, GET /items/<id>, POST /items  R/app.R
+#   C2 validation   by hand over jsonlite (no validation library is idiomatic in R); a bad body, query, id or JSON is
+#                   a 422 naming the field                                                                      R/http.R
+#   C3 errors       a handler stops with a golden_api_error condition; plumber's error handler answers it, and
+#                   anything else as a 500 whose detail goes to the log; its 404 (and the 405 it renders itself)
+#                   become the envelope too                                                                     R/app.R
+#   C4 middleware   plumber's hooks: X-Request-ID + one JSON access-log line                                    R/app.R
+#   C5 metrics      http_requests_total{route,status} + http_request_duration_seconds by the matched endpoint's
+#                   template                                                                             R/metrics.R
+#   C6 config       settings_from_env at startup: a bad value prints the reason and exits 1            R/settings.R
+#   C7 DI           the runtime environment the router is built with: its store, settings and metrics      R/runtime.R
+#   C8 lifecycle    the store opens before serving; run.sh turns SIGTERM into a stop file that R's own service loop
+#                   checks between requests, so the request in flight finishes, then the store closes      R/server.R
+#   C9 tests        testthat in-process through pr$call (the router httpuv calls), and run.sh for real        tests/
+#   C10 OpenAPI     plumber's own document, GET /openapi.json
+#   C11 tracing     OpenTelemetry (otel + otelsdk) over OTLP/HTTP when OTEL_EXPORTER_OTLP_ENDPOINT is set   R/tracing.R
 #
-# Endpoint bodies delegate to the pure builders in payloads.R so the payload shapes are
-# unit-testable headless (the C/C++ golden-path pattern) while this file wires them onto the
-# HTTP surface. entrypoint.R plumbs this file and binds 0.0.0.0:8080. Run from this directory
-# (the container WORKDIR is /app, where both files live).
-
-library(plumber)
-
-if (!exists("hello_payload")) {
-  hit <- Find(file.exists, c("payloads.R", file.path("golden-paths", "r", "plumber", "payloads.R")))
-  if (is.null(hit)) stop("plumber.R: cannot locate payloads.R (run from the golden-path directory)")
-  source(hit)
-}
-
-# In-memory hello counter; an environment so the closures mutate one shared slot.
-.state <- new.env(parent = emptyenv())
-.state$hello_hits <- 0L
-
-#* @get /health
-#* @serializer unboxedJSON
-function() health_payload()
-
-#* @get /ready
-#* @serializer unboxedJSON
-function() ready_payload()
-
-#* @get /hello
-#* @serializer unboxedJSON
-function() {
-  .state$hello_hits <- .state$hello_hits + 1L
-  hello_payload()
-}
-
-#* @get /metrics
-#* @serializer text
-function(res) {
-  res$setHeader("Content-Type", "text/plain; version=0.0.4; charset=utf-8")
-  render_metrics(.state$hello_hits)
+# This file is the loader (and the lane's root marker): it sources R/*.R. R/pgstore.R (the integration tier, RPostgres)
+# is sourced only when a database is configured. Scaffold FROM it: scripts/new-service.sh r/plumber <your-service>.
+GOLDEN_DIR <- getwd()   # source("plumber.R", chdir = TRUE) makes this the path's directory
+for (f in sort(list.files(file.path(GOLDEN_DIR, "R"), pattern = "\\.R$", full.names = TRUE))) {
+  if (basename(f) != "pgstore.R") source(f)
 }

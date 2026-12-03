@@ -45,12 +45,13 @@ case "$ecosystem" in
   perl)   dirs=("$root"/perl/*/)   pattern='integration/*.t' ;;
   lua)    dirs=("$root"/lua/*/)    pattern='integration/*.lua' ;;
   julia)  dirs=("$root"/julia/*/)  pattern='integration/*.jl' ;;
-  *) echo "golden-integration: unknown ecosystem '$ecosystem' (known: python, node, jvm, kotlin, scala, clojure, go, rust, dotnet, ruby, php, beam, perl, lua, julia)" >&2; exit 2 ;;
+  r)      dirs=("$root"/r/*/)      pattern='integration/*.R' ;;
+  *) echo "golden-integration: unknown ecosystem '$ecosystem' (known: python, node, jvm, kotlin, scala, clojure, go, rust, dotnet, ruby, php, beam, perl, lua, julia, r)" >&2; exit 2 ;;
 esac
 
 # The backends an ecosystem's integration tier needs: all four, or Postgres alone for the long tail (B268).
 case "$ecosystem" in
-  perl|lua|julia) backends="postgres" ;;
+  perl|lua|julia|r) backends="postgres" ;;
   *)    backends="postgres valkey redpanda minio" ;;
 esac
 
@@ -273,6 +274,17 @@ run_julia() {
     echo "golden-integration: the integration environment does not install in $1" >&2; return 10; }
   local rc=0
   (cd "$1" && TAP_EXEC="julia --project=integration -t 4" perl "$scripts_dir/ci/tap2junit.pl" "$2" integration/*.jl) || rc=1
+  grep -qs '<testcase' "$2" || return 11
+  return "$rc"
+}
+
+# R (B268): RPostgres and DBI (from the dated Posit snapshot) are installed by the integration-r step only; the tests
+# print TAP, turned into JUnit by tap2junit.
+run_r() {
+  (cd "$1" && Rscript -e 'library(RPostgres); library(DBI)') || {
+    echo "golden-integration: RPostgres does not load in $1 (the integration-r step installs it)" >&2; return 10; }
+  local rc=0
+  (cd "$1" && TAP_EXEC="Rscript" perl "$scripts_dir/ci/tap2junit.pl" "$2" integration/*.R) || rc=1
   grep -qs '<testcase' "$2" || return 11
   return "$rc"
 }

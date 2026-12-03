@@ -1,0 +1,6 @@
+linters: lintr::linters_with_defaults(
+    line_length_linter = lintr::line_length_linter(120L),
+    object_usage_linter = NULL,
+    object_name_linter = lintr::object_name_linter(styles = c("snake_case", "SNAKE_CASE"))
+  )
+encoding: "UTF-8"

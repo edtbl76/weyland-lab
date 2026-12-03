@@ -1,5 +1,5 @@
-# R session + build artifacts. No lockfile is committed: the contract's pin lives in the
-# Dockerfile's version-pinned rocker/r-ver base + Posit Package Manager binary snapshot.
+# R session + build artifacts. No lockfile is committed: the pin is the Dockerfile's rocker/r-ver:4.6.2 base plus ONE
+# dated Posit Package Manager snapshot (2026-11-15), the same in the CI steps (B268).
 .Rproj.user/
 .Rhistory
 .RData

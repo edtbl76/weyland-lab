@@ -78,7 +78,7 @@ the reason; the path still meets the behaviour with plain code, it just has no f
 | haskell/scotty | aeson `FromJSON` | `defaultHandler` | WAI middleware | `ScottyT` reader | `bracket` | — |
 | julia/oxygen | by hand over JSON3 | one middleware (`catch_errors=false`): an `ApiError`, or anything else as a 500 | that middleware (route from `req.context[:route]`) | the installed `Runtime` | open before `serve`; SIGUSR2 (STOPSIGNAL): graceful `close`, then the store | DI (none), tracing (no maintained SDK) |
 | perl/mojolicious | `Mojolicious::Validator` + the tags rule | `answer()` for `Golden::ApiError`; `before_render` turns `not_found`/`exception` into the envelope | `around_dispatch` hook | the app's `runtime` attribute | the script: store open before listen; SIGTERM: `Mojo::IOLoop->stop_gracefully`, then close | OpenAPI |
-| r/plumber | manual | `pr_set_error` | filters | closure | `pr_hooks` | validation lib (none idiomatic) |
+| r/plumber | by hand over jsonlite | `setErrorHandler` + `set404Handler` (and the 405 plumber renders) | `golden_call` around `pr$call` (hooks never see a returned response) | the runtime the router is built with | open before serving; `run.sh` turns SIGTERM into a stop file the service loop checks | validation lib (none idiomatic) |
 | lua/openresty | by hand (`golden.app`) | `handle()`: an API error table, or anything else as a 500 | `handle()` in `content_by_lua` (nginx's access log off) | the runtime passed to `handle()` | `init_worker_by_lua` opens; SIGQUIT drains; `exit_worker_by_lua` closes | DI, validation lib, OpenAPI, tracing (no published SDK) |
 | ada/aws | manual | callback errors | AWS dispatchers | packages | AWS server start/stop | DI, validation lib |
 | c/libmicrohttpd | manual (cJSON) | manual | request callback | manual | daemon start/stop | DI, validation, middleware (none) |
@@ -398,6 +398,18 @@ weight (Python first, the long tail last); the clients (10-11) come after the se
   figure each). test-rust is pinned to `rust:1.99.1-slim` and prints `rustc --version`; the Rust rows were reset to the
   1.99.1 figures (axum 64.62, actix 65.04, rocket 61.45; rocket's is lower by a compiler recount, not lost tests). A
   Rust bump re-measures those rows in the same commit.
+- **B268, half 1: R (plumber), 2026-12-02:** on v2 (83 assertions: in-process through `golden_call`, the router
+  httpuv calls, and `run.sh` for real: start and stop, both refusals, the drain, an exported span; the drain shown Red
+  when run.sh passes SIGTERM straight to R, the span Red when no span starts), image smoke OK (shared POSIX-sh smoke),
+  integration 4/4 against a real Postgres (`integration-r`; the race test, eight forked openers, shown Red without the
+  lock: 3 of 3 runs), scaffold OK, lintr clean (a `.lintr` for the repo's 120 columns), coverage 80.77% (covr; the child
+  processes' lines are not followed). C10 is native (plumber's document); C11 is otel + otelsdk 0.3.0 (owner-approved),
+  OTLP/HTTP protobuf. Pinned: R 4.6.2 and every package from one dated Posit snapshot (2026-11-15; rocker's repo is
+  `latest`), so the tree is fixed and each version passes the 14-day rule. Idiom notes: R cannot drain on a signal
+  (SIGTERM ends it; SIGINT interrupts the running request and httpuv swallows it when idle), so `run.sh` turns SIGTERM
+  into a stop file the service loop checks between requests; plumber's hooks never see a handler's returned response
+  (the serialize step is skipped), so C4/C5 wrap `pr$call`; plumber's JSON parser turns malformed JSON into a 500, so
+  `POST /items` takes no parser; RPostgres does not expand a URI given as `dbname`; otelsdk links `libprotobuf32t64`.
 
 ## Risks
 

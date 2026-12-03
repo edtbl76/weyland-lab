@@ -681,3 +681,35 @@ EOF
   [[ "$output" == *"julia/oxygen (client install)"* ]] || { echo "$output"; return 1; }
   ! grep -q 'integration/items_backends.jl' "$STUB_LOG"
 }
+
+r_path() { # r_path <fw>: a plumber golden path with integration/*.R
+  mkdir -p "$SANDBOX/golden-paths/r/$1/integration"
+  : > "$SANDBOX/golden-paths/r/$1/integration/items_backends.R"
+}
+
+rscript_stub() { # rscript_stub <exit when asked to load RPostgres>: a TAP-printing stand-in for Rscript
+  cat > "$SANDBOX/bin/Rscript" <<EOF
+#!/usr/bin/env bash
+echo "Rscript \$*" >> "$STUB_LOG"
+case "\$*" in *RPostgres*) exit $1 ;; esac
+echo "1..1"; echo "ok 1 - the handler on Postgres"
+EOF
+  chmod +x "$SANDBOX/bin/Rscript"
+}
+
+@test "r: Postgres only; the files run under Rscript through tap2junit, with a JUnit report (B268)" {
+  r_path plumber; rscript_stub 0
+  unset GOLDEN_VALKEY_URL GOLDEN_KAFKA_BOOTSTRAP GOLDEN_S3_ENDPOINT
+  run bash "$RUNNER" r
+  [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+  grep -qE '^Rscript .*integration/items_backends.R$' "$STUB_LOG" || { cat "$STUB_LOG"; return 1; }
+  grep -q 'name="the handler on Postgres"' "$SANDBOX/junit/integration-r/r-plumber.xml"
+}
+
+@test "r: RPostgres not loadable is the client install, before any test runs (B268)" {
+  r_path plumber; rscript_stub 1
+  run bash "$RUNNER" r
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"r/plumber (client install)"* ]] || { echo "$output"; return 1; }
+  ! grep -q 'integration/items_backends.R' "$STUB_LOG"
+}
