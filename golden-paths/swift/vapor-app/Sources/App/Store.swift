@@ -3,7 +3,11 @@ public struct Item: Codable, Sendable, Equatable {
     public let id: Int
     public let name: String
     public let tags: [String]
-    public init(id: Int, name: String, tags: [String]) { self.id = id; self.name = name; self.tags = tags }
+    public init(id: Int, name: String, tags: [String]) {
+        self.id = id
+        self.name = name
+        self.tags = tags
+    }
 }
 
 public protocol ItemStore: Sendable {

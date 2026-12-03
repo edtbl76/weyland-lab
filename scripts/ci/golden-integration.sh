@@ -47,12 +47,13 @@ case "$ecosystem" in
   julia)  dirs=("$root"/julia/*/)  pattern='integration/*.jl' ;;
   r)      dirs=("$root"/r/*/)      pattern='integration/*.R' ;;
   dart)   dirs=("$root"/dart/*/)   pattern='integration/bin/*.dart' ;;
-  *) echo "golden-integration: unknown ecosystem '$ecosystem' (known: python, node, jvm, kotlin, scala, clojure, go, rust, dotnet, ruby, php, beam, perl, lua, julia, r, dart)" >&2; exit 2 ;;
+  swift)  dirs=("$root"/swift/*/)  pattern='integration/Package.swift' ;;
+  *) echo "golden-integration: unknown ecosystem '$ecosystem' (known: python, node, jvm, kotlin, scala, clojure, go, rust, dotnet, ruby, php, beam, perl, lua, julia, r, dart, swift)" >&2; exit 2 ;;
 esac
 
 # The backends an ecosystem's integration tier needs: all four, or Postgres alone for the long tail (B268).
 case "$ecosystem" in
-  perl|lua|julia|r|dart) backends="postgres" ;;
+  perl|lua|julia|r|dart|swift) backends="postgres" ;;
   *)    backends="postgres valkey redpanda minio" ;;
 esac
 
@@ -297,6 +298,19 @@ run_dart() {
     echo "golden-integration: the integration package does not install in $1" >&2; return 10; }
   local rc=0
   (cd "$1/integration" && TAP_EXEC="dart run" perl "$scripts_dir/ci/tap2junit.pl" "$2" bin/*.dart) || rc=1
+  grep -qs '<testcase' "$2" || return 11
+  return "$rc"
+}
+
+# Swift (B268): integration/ is a package of its own (the path + PostgresNIO; Swift has no optional dependencies),
+# built here from its own Package.resolved; its ItemsBackends binary prints TAP, run by tap2junit as-is (TAP_EXEC=env).
+run_swift() {
+  (cd "$1/integration" && swift build ${SWIFT_BUILD_JOBS:+-j "$SWIFT_BUILD_JOBS"}) || {   # the step's memory cap
+    echo "golden-integration: the integration package does not build in $1" >&2; return 10; }
+  local bin rc=0
+  bin="$(cd "$1/integration" && swift build --show-bin-path)/ItemsBackends"
+  [ -x "$bin" ] || { echo "golden-integration: no ItemsBackends binary at $bin" >&2; return 10; }
+  (cd "$1/integration" && TAP_EXEC="env" perl "$scripts_dir/ci/tap2junit.pl" "$2" "$bin") || rc=1
   grep -qs '<testcase' "$2" || return 11
   return "$rc"
 }

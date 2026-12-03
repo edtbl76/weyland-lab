@@ -85,6 +85,7 @@ steps:
     commands:
       - bash scripts/run-lang-tests.sh swift --self-check
       - bash scripts/run-lang-tests.sh swift
+      - bash scripts/coverage-ratchet.sh run swift     # B268: swift test --enable-code-coverage over Sources/
 
   - name: scan-swift
     when: [{event: [manual, cron], evaluate: 'SMOKE_ONLY != "smoke" && RUN_FIXTURES != "0" && (FIXTURE_LANES == "" || (" " + FIXTURE_LANES + " ") contains " swift ")'}]

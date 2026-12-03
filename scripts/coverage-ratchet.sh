@@ -86,7 +86,7 @@ An unparseable figure means extraction failed; treating it as 0 or as a skip wou
 # a broken lane (exit 2), never a silent pass.
 # supports <lang> — has a MEANINGFUL coverage extractor. Shell is deliberately absent: see
 # EXCLUDED_SHELL below. Everything else in the test-lane set is ratcheted.
-supports() { case "$1" in python|java|go|rust|typescript|javascript|react|nextjs|dotnet|ruby|php|elixir|erlang|perl|lua|julia|r|dart) return 0 ;; *) return 1 ;; esac; }
+supports() { case "$1" in python|java|go|rust|typescript|javascript|react|nextjs|dotnet|ruby|php|elixir|erlang|perl|lua|julia|r|dart|swift) return 0 ;; *) return 1 ;; esac; }
 
 # SHELL IS INTENTIONALLY NOT RATCHETED, and this is a decision, not an oversight.
 #  (1) kcov (the only shell line-coverage tool) is not in Alpine repos, and the shell test lane runs
@@ -219,6 +219,18 @@ cov_dart() { # coverage's test_with_coverage (globally activated in the lane): l
     [ -f "$out/lcov.info" ] && awk -F: '/^LF:/{lf+=$2} /^LH:/{lh+=$2} END{if (lf) printf "%.2f\n", 100 * lh / lf}' "$out/lcov.info" )
 }
 
+cov_swift() { # swift test --enable-code-coverage: the codecov JSON, summed over the package's own Sources/ files
+  # (its totals cover every dependency); Perl's core JSON::PP reads it, since the swift image has no Python
+  need swift swift; need perl perl
+  ( cd "$1" && json="$(swift test --show-codecov-path 2>/dev/null)" && [ -n "$json" ] || exit 0
+    rm -f "$json"
+    swift test --enable-code-coverage ${SWIFT_BUILD_JOBS:+-j "$SWIFT_BUILD_JOBS"} >/dev/null 2>&1   # the lane's memory cap
+    [ -f "$json" ] && perl -MJSON::PP -e 'my $d = decode_json(do { local $/; <STDIN> })->{data}[0]; my ($n, $c) = (0, 0);
+      for my $f (@{ $d->{files} }) { next unless $f->{filename} =~ m{/Sources/} && $f->{filename} !~ m{/\.build/};
+        $n += $f->{summary}{lines}{count}; $c += $f->{summary}{lines}{covered} }
+      printf "%.2f\n", 100 * $c / $n if $n' < "$json" )
+}
+
 extract() { # extract <lang> <dir>
   case "$1" in
     go) cov_go "$2" ;;
@@ -236,6 +248,7 @@ extract() { # extract <lang> <dir>
     julia) cov_julia "$2" ;;
     r) cov_r "$2" ;;
     dart) cov_dart "$2" ;;
+    swift) cov_swift "$2" ;;
     *) return 1 ;;
   esac
 }
@@ -250,7 +263,7 @@ run_lang() {
     exit 0
   fi
   supports "$lang" || die "unknown language: '$lang'
-valid (ratcheted): python java go rust typescript javascript react nextjs dotnet ruby php elixir erlang perl lua julia r dart   (shell: excluded by design)"
+valid (ratcheted): python java go rust typescript javascript react nextjs dotnet ruby php elixir erlang perl lua julia r dart swift   (shell: excluded by design)"
   local fixture; fixture="$(resolve_fixture "$lang" "$REPO_ROOT")"
   local -a targets=("$fixture")
   local d

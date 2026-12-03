@@ -73,7 +73,7 @@ the reason; the path still meets the behaviour with plain code, it just has no f
 | elixir/phoenix | Ecto embedded schema + changeset (`ItemInput`) | `FallbackController` for `{:error, %ApiError{}}`; `ErrorJSON` (render_errors) for no route and exceptions | `Golden.RequestPlug`, first in the endpoint (route from `Phoenix.Router.route_info/4`) | the installed `Golden.Runtime` | `Golden.Runtime.Server` first child, `prep_stop` + Bandit `shutdown_timeout` | OpenAPI |
 | elixir/plug | schemaless Ecto changeset (`ItemInput`) | `Golden.RequestPlug.answer/2` for `ApiError`; `Plug.ErrorHandler` for the rest | `Golden.RequestPlug` (route from `:plug_route`) | the installed `Golden.Runtime` | `Golden.Runtime.Server` first child, `prep_stop` + Bandit `shutdown_timeout` | OpenAPI |
 | erlang/cowboy | hand validation (`golden_http`) | one handler: a thrown `api_error` or anything else becomes the envelope | cowboy middlewares around `cowboy_handler` | the installed `golden_runtime` | `start/2` opens the store; `prep_stop/1` suspends the listener and drains; `stop/1` closes | validation lib (none idiomatic), OpenAPI |
-| swift/vapor-app | `Validatable` + `Content` | `ErrorMiddleware` | `AsyncMiddleware` | `Application` storage | lifecycle handlers | — |
+| swift/vapor-app | by hand over JSONSerialization | `GoldenMiddleware` (replaces `ErrorMiddleware`) | `AsyncMiddleware` (route from `req.route`) | the `Runtime` the routes are built with | after `execute()` returns: not ready, wait for in-flight, close | OpenAPI (plugin not approved) |
 | dart/shelf | by hand over dart:convert | the Pipeline middleware: an `ApiError`, or anything else as a 500; the router's not-found handler | `Pipeline` middleware (each route records its template) | the `Runtime` the handler is built with | open before serving; SIGTERM: stop accepting, wait for no active connection, close | validation lib, OpenAPI |
 | haskell/scotty | aeson `FromJSON` | `defaultHandler` | WAI middleware | `ScottyT` reader | `bracket` | — |
 | julia/oxygen | by hand over JSON3 | one middleware (`catch_errors=false`): an `ApiError`, or anything else as a 500 | that middleware (route from `req.context[:route]`) | the installed `Runtime` | open before `serve`; SIGUSR2 (STOPSIGNAL): graceful `close`, then the store | DI (none), tracing (no maintained SDK) |
@@ -429,6 +429,22 @@ weight (Python first, the long tail last); the clients (10-11) come after the se
   green, since B160): it now runs `dart pub get` first and fails closed when that fails. The golden-path smoke runner
   now waits for buildkitd before building (CI #780: shard 2's first two builds hit "connection refused" while the
   service started) and no longer prints "No such file" for each path without a `.smoke-memory`.
+- **B268, half 2: Swift (vapor-app), 2026-12-03:** on v2 (22 tests: 18 in-process through XCTVapor, 4 with the built
+  `Run` binary for real: start and stop, both refusals, the drain, an exported span; the drain shown Red without the
+  in-flight wait, the span Red with tracing off), image smoke OK, integration 4/4 against a real Postgres
+  (`integration-swift`; the race test shown Red without the lock: 3 of 3 runs hit 23505 or 42P07), scaffold OK,
+  swift-format clean (a `.swift-format` for 4-space indentation and 120 columns), coverage 96.75% over `Sources/`
+  (SwiftPM's JSON totals cover every dependency: 6.83%). C10 is skipped (Vapor's OpenAPI is a plugin, not in the
+  approved set); C11 is swift-otel 1.6.0 (owner-approved), with grpc-swift-nio-transport 2.13.0 and swift-protobuf
+  1.41.0 held for the 14-day rule and swift-service-context held at 1.5.1 (Vapor's 1.3 and swift-distributed-tracing
+  1.7 both declare `ServiceContextModule`: a build error). Postgres is `integration/`, a package of its own whose
+  manifest derives the path's identity from its directory (`Context.packageDirectory`), so a scaffold keeps working.
+  Idiom notes: Vapor's `execute()` returns at once on SIGTERM and its shutdown runs lifecycle handlers before the
+  request in flight finishes, so the store closes after an in-flight count reaches zero; Foundation's `JSONEncoder`
+  on Linux varies key order per call (sorted keys); PostgresNIO's `query` returns before the statement completes (a
+  `CREATE DATABASE` had not happened when the next connection looked), so every statement is drained, and a failed
+  open must close its connection (PostgresNIO asserts on a dropped open one). Gap closed: the Swift ratchet also
+  measures `golden-paths/mobile/swift-ios`, which had no baseline row.
 
 ## Risks
 

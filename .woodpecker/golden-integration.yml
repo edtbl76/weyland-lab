@@ -373,12 +373,31 @@ steps:
       # the integration package's own analysis (the service's scan excludes it: it needs this package's install)
       - for d in golden-paths/dart/*/integration; do (cd "$d" && dart analyze --fatal-infos) || exit 1; done
 
+  # B268: Swift on Postgres. The runner builds each path's integration/ package (the path + PostgresNIO 1.33.3, its own
+  # Package.resolved). It compiles Vapor's whole graph like test-swift, so the same memory floor, limit and job cap.
+  - name: integration-swift
+    when: [{event: [manual, cron], evaluate: 'SMOKE_ONLY != "smoke" && RUN_FIXTURES != "0" && (FIXTURE_LANES == "" || (" " + FIXTURE_LANES + " ") contains " integration-swift ")'}]
+    image: swift:6.4.1
+    environment:
+      SWIFT_BUILD_JOBS: "2"
+      LANG_JUNIT_DIR: reports/junit
+      GOLDEN_DATABASE_URL: postgresql://postgres:golden@postgres:5432/golden
+    backend_options:
+      kubernetes:
+        resources:
+          requests:
+            memory: 1Gi
+          limits:
+            memory: 4Gi
+    commands:
+      - bash scripts/ci/golden-integration.sh swift
+
   - name: trunk-upload
     image: alpine:3.20
     when:
       - event: [manual, cron]
         status: [success, failure]
-        evaluate: 'SMOKE_ONLY != "smoke" && RUN_FIXTURES != "0" && (FIXTURE_LANES == "" || (" " + FIXTURE_LANES + " ") contains " integration-python " || (" " + FIXTURE_LANES + " ") contains " integration-node " || (" " + FIXTURE_LANES + " ") contains " integration-jvm " || (" " + FIXTURE_LANES + " ") contains " integration-kotlin " || (" " + FIXTURE_LANES + " ") contains " integration-scala " || (" " + FIXTURE_LANES + " ") contains " integration-clojure " || (" " + FIXTURE_LANES + " ") contains " integration-go " || (" " + FIXTURE_LANES + " ") contains " integration-rust " || (" " + FIXTURE_LANES + " ") contains " integration-dotnet " || (" " + FIXTURE_LANES + " ") contains " integration-ruby " || (" " + FIXTURE_LANES + " ") contains " integration-php " || (" " + FIXTURE_LANES + " ") contains " integration-beam " || (" " + FIXTURE_LANES + " ") contains " integration-perl " || (" " + FIXTURE_LANES + " ") contains " integration-lua " || (" " + FIXTURE_LANES + " ") contains " integration-julia " || (" " + FIXTURE_LANES + " ") contains " integration-r " || (" " + FIXTURE_LANES + " ") contains " integration-dart ")'
+        evaluate: 'SMOKE_ONLY != "smoke" && RUN_FIXTURES != "0" && (FIXTURE_LANES == "" || (" " + FIXTURE_LANES + " ") contains " integration-python " || (" " + FIXTURE_LANES + " ") contains " integration-node " || (" " + FIXTURE_LANES + " ") contains " integration-jvm " || (" " + FIXTURE_LANES + " ") contains " integration-kotlin " || (" " + FIXTURE_LANES + " ") contains " integration-scala " || (" " + FIXTURE_LANES + " ") contains " integration-clojure " || (" " + FIXTURE_LANES + " ") contains " integration-go " || (" " + FIXTURE_LANES + " ") contains " integration-rust " || (" " + FIXTURE_LANES + " ") contains " integration-dotnet " || (" " + FIXTURE_LANES + " ") contains " integration-ruby " || (" " + FIXTURE_LANES + " ") contains " integration-php " || (" " + FIXTURE_LANES + " ") contains " integration-beam " || (" " + FIXTURE_LANES + " ") contains " integration-perl " || (" " + FIXTURE_LANES + " ") contains " integration-lua " || (" " + FIXTURE_LANES + " ") contains " integration-julia " || (" " + FIXTURE_LANES + " ") contains " integration-r " || (" " + FIXTURE_LANES + " ") contains " integration-dart " || (" " + FIXTURE_LANES + " ") contains " integration-swift ")'
     environment:
       TRUNK_API_TOKEN:
         from_secret: trunk_org_token

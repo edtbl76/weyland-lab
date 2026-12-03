@@ -10,20 +10,24 @@ nonisolated(unsafe) private var postgresStore: (@Sendable (String) throws -> Ite
 
 /// Called by the integration package; never in the image's build.
 public func registerPostgresStore(_ make: @escaping @Sendable (String) throws -> ItemStore) {
-    registryLock.lock(); defer { registryLock.unlock() }
+    registryLock.lock()
+    defer { registryLock.unlock() }
     postgresStore = make
 }
 
 /// What a configured backend needs and this build lacks.
 public func missingBackends() -> [String] {
-    registryLock.lock(); defer { registryLock.unlock() }
+    registryLock.lock()
+    defer { registryLock.unlock() }
     return postgresStore == nil ? ["postgres"] : []
 }
 
 public func storeFromEnv(_ env: [String: String]) throws -> ItemStore {
     let url = env["GOLDEN_DATABASE_URL"] ?? ""
     if url.isEmpty { return MemoryStore() }
-    registryLock.lock(); let make = postgresStore; registryLock.unlock()
+    registryLock.lock()
+    let make = postgresStore
+    registryLock.unlock()
     guard let make else {
         throw ConfigError(description: "\(withoutBackends) (missing: \(missingBackends().joined(separator: ", ")))")
     }

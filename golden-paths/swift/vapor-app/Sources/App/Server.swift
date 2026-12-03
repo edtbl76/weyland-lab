@@ -12,12 +12,13 @@ public enum GoldenServer {
         do {
             runtime = try Runtime.fromEnv(env)
         } catch {
-            FileHandle.standardError.write(Data((jsonText(["event": "startup_refused", "error": "\(error)"]) + "\n").utf8))
+            FileHandle.standardError.write(
+                Data((jsonText(["event": "startup_refused", "error": "\(error)"]) + "\n").utf8))
             exit(1)
         }
         runtime.tracing?.start()
         let app = try await Application.make(Environment(name: "production", arguments: ["Run", "serve"]))
-        app.logger.logLevel = .warning   // the golden middleware writes the access line
+        app.logger.logLevel = .warning  // the golden middleware writes the access line
         // GOTCHA: Vapor defaults to 127.0.0.1, unreachable from outside the container.
         app.http.server.configuration.hostname = "0.0.0.0"
         app.http.server.configuration.port = Int(env["PORT"] ?? "8080") ?? 8080

@@ -335,6 +335,40 @@ STUB
   [[ "$output" == *"RATCHET BROKEN"* ]] || { echo "$output"; return 1; }
 }
 
+@test "swift: the codecov JSON's own Sources/ files are the figure, never its dependency-wide totals (B268)" {
+  mkdir -p "$SANDBOX/p"
+  # SwiftPM's JSON totals cover every dependency (observed: 6.83% over 2695 files); the service is its Sources/ files
+  cat > "$STUB_DIR/swift" <<'STUB'
+#!/usr/bin/env bash
+json="$PWD/.build/codecov/p.json"
+case "$*" in
+  "test --show-codecov-path") echo "$json" ;;
+  "test --enable-code-coverage") mkdir -p "$(dirname "$json")"
+    printf '{"data":[{"totals":{"lines":{"count":1000,"covered":68}},"files":[%s,%s,%s]}]}' \
+      '{"filename":"/p/Sources/App/App.swift","summary":{"lines":{"count":300,"covered":290}}}' \
+      '{"filename":"/p/Sources/App/Http.swift","summary":{"lines":{"count":69,"covered":67}}}' \
+      '{"filename":"/p/.build/checkouts/vapor/Sources/Vapor/X.swift","summary":{"lines":{"count":631,"covered":0}}}' > "$json" ;;
+esac
+STUB
+  chmod +x "$STUB_DIR/swift"
+  run bash "$R" measure swift "$SANDBOX/p"
+  [ "$status" -eq 0 ] && [ "$output" = "96.75" ] || { echo "$output"; return 1; }
+}
+
+@test "swift: a codecov JSON left by an earlier run is never read as this run's (B268)" {
+  mkdir -p "$SANDBOX/p/.build/codecov"
+  printf '{"data":[{"files":[{"filename":"/p/Sources/A.swift","summary":{"lines":{"count":10,"covered":10}}}]}]}' \
+    > "$SANDBOX/p/.build/codecov/p.json"
+  cat > "$STUB_DIR/swift" <<'STUB'
+#!/usr/bin/env bash
+case "$*" in "test --show-codecov-path") echo "$PWD/.build/codecov/p.json" ;; *) exit 1 ;; esac
+STUB
+  chmod +x "$STUB_DIR/swift"
+  run bash "$R" measure swift "$SANDBOX/p"
+  [ "$status" -eq 2 ] || { echo "$output"; return 1; }
+  [[ "$output" == *"RATCHET BROKEN"* ]] || { echo "$output"; return 1; }
+}
+
 @test "a tool that wrote no report is a BROKEN ratchet (2), never 0% (B266)" {
   mkdir -p "$SANDBOX/p"
   printf '#!/usr/bin/env bash\nexit 0\n' > "$STUB_DIR/bundle"; chmod +x "$STUB_DIR/bundle"

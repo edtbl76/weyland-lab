@@ -16,8 +16,8 @@ public final class Tracing: @unchecked Sendable {
         guard let endpoint = env["OTEL_EXPORTER_OTLP_ENDPOINT"], !endpoint.isEmpty else { return nil }
         var config = OTel.Configuration.default
         config.serviceName = env["OTEL_SERVICE_NAME"] ?? serviceName
-        config.logs.enabled = false      // Vapor keeps its own logging
-        config.metrics.enabled = false   // /metrics is the Prometheus endpoint
+        config.logs.enabled = false  // Vapor keeps its own logging
+        config.metrics.enabled = false  // /metrics is the Prometheus endpoint
         let service = try OTel.bootstrap(configuration: config, environment: env)
         return Tracing(group: ServiceGroup(services: [service], logger: Logger(label: "golden.otel")))
     }

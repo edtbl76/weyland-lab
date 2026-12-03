@@ -1,5 +1,5 @@
 {
-  "originHash" : "d2c409aed1bb6c662b452319cc5eabd8de46ff49859a3ae488056e5957a9dd15",
+  "originHash" : "c0af1039c05d624b25861ada9f0b6b10cfab1d3bdb490424f85c32ce104ef4ca",
   "pins" : [
     {
       "identity" : "async-http-client",
@@ -267,8 +267,8 @@
       "kind" : "remoteSourceControl",
       "location" : "https://github.com/apple/swift-service-context.git",
       "state" : {
-        "revision" : "d0997351b0c7779017f88e7a93bc30a1878d7f29",
-        "version" : "1.3.0"
+        "revision" : "853ba3d9ce78851b9cc20108e8bd4f13f7fa546c",
+        "version" : "1.5.1"
       }
     },
     {

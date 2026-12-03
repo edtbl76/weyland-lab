@@ -1,22 +1,33 @@
+import Foundation
+import XCTVapor
+
 // Deep contract v2 (B268), in-process: the minimal contract and C1-C8, one test per row, through the REAL application
 // (XCTVapor's app.test: Vapor's own responder chain, the golden middleware and the router), each test on a freshly
 // built runtime (store, settings, metrics, captured log). The server run for real is ProcessTests.swift; C10 is a
 // recorded skip for Vapor (its OpenAPI support is a plugin, not in the approved set), C11 is proven there.
 @testable import App
-import Foundation
-import XCTVapor
 
 /// Collects the log lines a runtime writes (several requests may log from NIO threads).
 final class Lines: @unchecked Sendable {
     private let lock = NSLock()
     private var lines: [String] = []
-    func add(_ line: String) { lock.lock(); lines.append(line); lock.unlock() }
-    var all: [String] { lock.lock(); defer { lock.unlock() }; return lines }
+    func add(_ line: String) {
+        lock.lock()
+        lines.append(line)
+        lock.unlock()
+    }
+    var all: [String] {
+        lock.lock()
+        defer { lock.unlock() }
+        return lines
+    }
 }
 
 final class ContractTests: XCTestCase {
-    private func withApp(env: [String: String] = [:], store: ItemStore = MemoryStore(),
-                         _ body: (Application, Runtime, Lines) async throws -> Void) async throws {
+    private func withApp(
+        env: [String: String] = [:], store: ItemStore = MemoryStore(),
+        _ body: (Application, Runtime, Lines) async throws -> Void
+    ) async throws {
         let lines = Lines()
         let runtime = Runtime(settings: try Settings.fromEnv(env), store: store, log: lines.add, testRoutes: true)
         try await runtime.open()
@@ -43,14 +54,18 @@ final class ContractTests: XCTestCase {
         }
     }
 
-    private func call(_ app: Application, _ method: HTTPMethod, _ path: String, body: String = "",
-                      rid: String? = nil) async throws -> Reply {
+    private func call(
+        _ app: Application, _ method: HTTPMethod, _ path: String, body: String = "",
+        rid: String? = nil
+    ) async throws -> Reply {
         var headers = HTTPHeaders()
         if let rid { headers.add(name: "X-Request-ID", value: rid) }
         var reply: Reply?
-        try await app.test(method, path, headers: headers, body: ByteBuffer(string: body), afterResponse: { res async in
-            reply = Reply(status: Int(res.status.code), raw: res.body.string, headers: res.headers)
-        })
+        try await app.test(
+            method, path, headers: headers, body: ByteBuffer(string: body),
+            afterResponse: { res async in
+                reply = Reply(status: Int(res.status.code), raw: res.body.string, headers: res.headers)
+            })
         return reply!
     }
 
@@ -113,15 +128,18 @@ final class ContractTests: XCTestCase {
                 XCTAssertTrue(r.names(field), "\(body) -> \(r.raw)")
             }
             // 64 characters (code points), not UTF-8 bytes: a multi-byte name at the limit is valid
-            let ok = try await call(app, .POST, "/items", body: #"{"name":"\#(String(repeating: "\u{e9}", count: 64))"}"#)
+            let ok = try await call(
+                app, .POST, "/items", body: #"{"name":"\#(String(repeating: "\u{e9}", count: 64))"}"#)
             XCTAssertEqual(ok.status, 201, ok.raw)
         }
     }
 
     func testC2InvalidQueryOrId() async throws {
         try await withApp { app, _, _ in
-            for (path, field) in [("/items?limit=0", "limit"), ("/items?limit=101", "limit"), ("/items?offset=-1", "offset"),
-                                  ("/items?limit=x", "limit"), ("/items/abc", "id"), ("/items/0", "id")] {
+            for (path, field) in [
+                ("/items?limit=0", "limit"), ("/items?limit=101", "limit"), ("/items?offset=-1", "offset"),
+                ("/items?limit=x", "limit"), ("/items/abc", "id"), ("/items/0", "id"),
+            ] {
                 let r = try await call(app, .GET, path)
                 XCTAssertEqual(r.status, 422, path)
                 XCTAssertTrue(r.names(field), "\(path) -> \(r.raw)")
@@ -180,7 +198,9 @@ final class ContractTests: XCTestCase {
 
     func testC3StoreFailureIsA500() async throws {
         try await withApp(store: BrokenStore()) { app, _, lines in
-            for (method, path, body) in [(HTTPMethod.POST, "/items", #"{"name":"x"}"#), (.GET, "/items/1", ""), (.GET, "/items", "")] {
+            for (method, path, body) in [
+                (HTTPMethod.POST, "/items", #"{"name":"x"}"#), (.GET, "/items/1", ""), (.GET, "/items", ""),
+            ] {
                 let r = try await call(app, method, path, body: body)
                 XCTAssertEqual(r.status, 500, path)
                 XCTAssertEqual(r.code, "internal", path)
@@ -206,7 +226,8 @@ final class ContractTests: XCTestCase {
             _ = try await call(app, .GET, "/items/42", rid: "log-rid")
             let mine = lines.all.filter { $0.contains(#""path":"/items/42""#) }
             XCTAssertEqual(mine.count, 1)
-            let pattern = #"^\{"method":"GET","path":"/items/42","status":404,"request_id":"log-rid","duration_ms":[0-9.]+\}$"#
+            let pattern =
+                #"^\{"method":"GET","path":"/items/42","status":404,"request_id":"log-rid","duration_ms":[0-9.]+\}$"#
             XCTAssertNotNil(mine.first?.range(of: pattern, options: .regularExpression), mine.first ?? "")
         }
     }
@@ -232,7 +253,7 @@ final class ContractTests: XCTestCase {
     }
 
     func testC6BackendThisBuildLacksIsRefused() {
-        XCTAssertFalse(missingBackends().isEmpty)   // the image's build has no Postgres store: integration/ registers it
+        XCTAssertFalse(missingBackends().isEmpty)  // the image's build has no Postgres store: integration/ registers it
         XCTAssertThrowsError(try storeFromEnv(["GOLDEN_DATABASE_URL": "postgresql://x"])) { error in
             XCTAssertTrue("\(error)".contains(withoutBackends), "\(error)")
         }

@@ -746,3 +746,40 @@ EOF
   [[ "$output" == *"dart/shelf (client install)"* ]] || { echo "$output"; return 1; }
   ! grep -q 'items_backends.dart' "$STUB_LOG"
 }
+
+swift_path() { # swift_path <fw>: a Vapor golden path with an integration/ package
+  mkdir -p "$SANDBOX/golden-paths/swift/$1/integration"
+  : > "$SANDBOX/golden-paths/swift/$1/integration/Package.swift"
+}
+
+swift_stub() { # swift_stub <exit for `swift build`>: builds a TAP-printing ItemsBackends where SwiftPM would
+  cat > "$SANDBOX/bin/swift" <<EOF
+#!/usr/bin/env bash
+echo "swift \$* (in \$(basename "\$PWD"))" >> "$STUB_LOG"
+case "\$*" in
+  "build --show-bin-path") echo "\$PWD/.build/debug"; exit 0 ;;
+  build*) [ "$1" = 0 ] || exit $1
+          mkdir -p .build/debug
+          printf '#!/usr/bin/env bash\\necho "1..1"; echo "ok 1 - the handler on Postgres"\\n' > .build/debug/ItemsBackends
+          chmod +x .build/debug/ItemsBackends ;;
+esac
+EOF
+  chmod +x "$SANDBOX/bin/swift"
+}
+
+@test "swift: Postgres only; the integration package builds, then its binary runs through tap2junit (B268)" {
+  swift_path vapor-app; swift_stub 0
+  unset GOLDEN_VALKEY_URL GOLDEN_KAFKA_BOOTSTRAP GOLDEN_S3_ENDPOINT
+  run bash "$RUNNER" swift
+  [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+  grep -qE '^swift build \(in integration\)$' "$STUB_LOG" || { cat "$STUB_LOG"; return 1; }
+  grep -q 'name="the handler on Postgres"' "$SANDBOX/junit/integration-swift/swift-vapor-app.xml"
+}
+
+@test "swift: an integration package that does not build is the client install, before any test runs (B268)" {
+  swift_path vapor-app; swift_stub 1
+  run bash "$RUNNER" swift
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"swift/vapor-app (client install)"* ]] || { echo "$output"; return 1; }
+  [ ! -e "$SANDBOX/golden-paths/swift/vapor-app/integration/.build/debug/ItemsBackends" ]
+}

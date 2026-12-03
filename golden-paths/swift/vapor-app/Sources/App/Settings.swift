@@ -7,6 +7,7 @@ public let emptyGreeting = "GOLDEN_GREETING must not be empty"
 
 public struct ConfigError: Error, CustomStringConvertible {
     public let description: String
+    public init(description: String) { self.description = description }
 }
 
 public struct Settings: Sendable {

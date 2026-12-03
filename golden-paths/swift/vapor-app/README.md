@@ -1,80 +1,54 @@
 # Golden path — Swift / Vapor
 
-The blessed paved-road server-side **Swift / Vapor** service (swift.org Linux toolchain — **not**
-iOS). **Runnable · ephemeral · extendable.** Conforms to the golden-path contract
-([docs/design/golden-paths.md](../../../docs/design/golden-paths.md)): `GET /health` · `/ready` ·
-`/metrics` · `/hello`.
-
-## Run it (locally, needs a Swift toolchain — or use the image)
+Blessed paved-road Vapor service (server-side Swift on the swift.org Linux toolchain). **Runnable · ephemeral ·
+extendable.** Meets the golden-path contract ([docs/design/golden-paths.md](../../../docs/design/golden-paths.md):
+`/health` `/ready` `/metrics` `/hello`) and deep contract v2
+([docs/concepts/golden-path-capabilities.md](../../../docs/concepts/golden-path-capabilities.md)), B268.
 
 ```
-swift run Run          # then: curl localhost:8080/hello -> {"service":"golden-swift-vapor-app","message":"hello, weyland"}
-```
-
-## Test it (the CI lane runs exactly this)
-
-```
-swift test                                          # 4 contract tests (AppTests) pass; SelfCheckTests skips
+swift test                                          # in-process (ContractTests, XCTVapor) and the Run binary for real (ProcessTests)
 GOLDEN_SELFCHECK=1 swift test --filter SelfCheckTests   # the deliberate failure (proves the lane propagates)
+(cd integration && swift build && $(swift build --show-bin-path)/ItemsBackends)   # Postgres (the integration-swift CI step)
+swift run Run                                       # serve on $PORT (default 8080); SIGTERM drains and stops
 ```
 
-The selfcheck lives in a second test target (`SelfCheckTests`). A bare `swift test` runs it too, so
-its `XCTFail` is gated behind `GOLDEN_SELFCHECK=1` and **skipped** otherwise — the bare run is all
-green. The lane surfaces the failure by setting that env var and filtering to the target.
+The directory is `vapor-app`, not `vapor`: SwiftPM takes a path package's identity from its directory name, and
+`vapor` collides with the Vapor dependency (see `Package.swift`).
 
-## Ephemeral Job (spin up in-cluster to exercise, then tear down)
+## Deep contract v2, in Vapor's idiom
 
-Works as the Python FastAPI reference — buildkit builds `registry.weyland.lab/golden-swift-vapor-app`,
-`scripts/run-golden-path-jobs.sh` (reads `.smoke`) starts a run-to-completion Job that asserts `/ready`
-+ `/hello`'s known payload, exits 0, and is deleted. Never a Deployment. See
-[../../python/fastapi/README.md](../../python/fastapi/README.md).
-
-## Scaffold a REAL service FROM this
-
-```
-scripts/new-service.sh swift/vapor-app <your-service>
-```
-
-Rewrites `serviceName` (in `Sources/App/routes.swift`), fills the onboarding declaration below, and
-gives you a runnable, gate-passing starting point. The declaration is what makes the scaffolded
-service pass the onboarding gates (B154/B155) **by construction** — fill each `<...>` and the guards
-go green:
-
-```yaml
-# --- applications.yaml (append under `applications:`) — check-onboarding-completeness.sh ---
-- {key: <your-service>, deployed: true, metrics: true, ingress: <true|false>, name: <Your Service>,
-   group: <ai-serving|data-platform|serving|...>, datahub_application: false, owns: [],
-   capabilities: [], likec4: <yourServiceCamelId>, port_component: <your-service>,
-   description: "<one line>"}
-
-# --- apis.yaml (append under `apis:`) — check-api-lifecycle.sh ---
-- {id: <your-service>, owner: <your-service>, kind: openapi, status: published, version: "1.0",
-   base: "http://<your-service>.weyland.svc:8080",
-   spec: docs/api/specs/<your-service>.openapi.json,
-   spec_source: "", consumers: []}
-```
-
-```
-# --- weyland.likec4 (add to the right zone) ---
-yourServiceCamelId = component "Your Service" "<one line>"
-```
-
-Vapor has no built-in OpenAPI emission, so capture/author the spec at
-`docs/api/specs/<svc>.openapi.json` and run `scripts/gen-api-contract-lock.sh`; the onboarding +
-API-lifecycle guards then pass.
-
-## Contract compliance
-
-| Facet | This golden path |
+| Row | Here |
 |---|---|
-| HTTP surface | `/health` `/ready` `/metrics` `/hello` (`Sources/App/routes.swift`), bound `0.0.0.0:8080` (`configure.swift`) |
-| Self-test | `Tests/AppTests/ContractTests.swift` (XCTVapor over all four) + `Tests/SelfCheckTests/` (env-gated deliberate fail) |
-| Build | multi-stage non-root `Dockerfile` (`swift:6.4.1-jammy` build → `swift:6.4.1-jammy-slim` runtime) → `registry.weyland.lab/golden-swift-vapor-app` |
-| Observability | structured logging (Vapor `Logger`) + `/metrics` (minimal Prometheus counter `golden_hello_requests_total`) |
-| Lane facts | runner `swift`; root marker `Package.swift`; tests `Tests/**/*.swift`; scan `swift-format lint` if available (none-standard otherwise) |
+| C1 routing | Vapor's router: `GET /items`, `GET /items/:id`, `POST /items` (`Sources/App/App.swift`) |
+| C2 validation | by hand over JSONSerialization (a missing `tags` and a wrong-typed one must both be told apart); a bad body, query, id or JSON is a 422 naming the field; "64 characters" counts code points |
+| C3 errors | a route throws an `ApiError`; `GoldenMiddleware` answers it (it replaces Vapor's `ErrorMiddleware`, which renders its own shape), and anything else as a 500 whose detail goes to the log; Vapor's no-route 404 becomes the envelope too |
+| C4 middleware | `GoldenMiddleware` (an `AsyncMiddleware`, alone in the chain): `X-Request-ID` + one JSON access-log line (Vapor's own request log is at warning) |
+| C5 metrics | Prometheus text written by hand (`Metrics.swift`), by the matched route's template (`req.route`, `/items/{id}`) |
+| C6 config | `Settings.fromEnv` at startup: a bad value prints the reason and exits 1 |
+| C7 DI | the `Runtime` the routes are built with: its store, settings and metrics |
+| C8 lifecycle | the store opens before serving; SIGTERM: Vapor stops the server and `execute()` returns, the runtime goes not ready and waits until no request is in flight, then the store closes (`Server.swift`) |
+| C9 tests | XCTVapor in-process, and the built `Run` binary for real |
+| C10 OpenAPI | skipped: Vapor's OpenAPI support is a plugin, not in the approved set |
+| C11 tracing | swift-otel 1.6.0 over OTLP/HTTP when `OTEL_EXPORTER_OTLP_ENDPOINT` is set: one server span per request (swift-distributed-tracing), named by the route |
 
-## `/hello` payload
+**Drain notes.** On SIGTERM, `execute()` returns at once while a request may still run, and Vapor's shutdown runs
+its lifecycle handlers BEFORE waiting for it (probed: a store closed in a handler closed under the request). So the
+store closes after the middleware's in-flight count reaches zero, never in a lifecycle handler.
 
-```json
-{"service":"golden-swift-vapor-app","message":"hello, weyland"}
-```
+**Dependencies:** `Package.resolved` pins the tree. swift-otel 1.6.0 brings gRPC and protobuf; two of its transitive
+packages are held for the 14-day rule (grpc-swift-nio-transport 2.13.0, swift-protobuf 1.41.0), and
+swift-service-context is held at 1.5.1, the first line that defers `ServiceContextModule` to swift-distributed-tracing
+1.7 (Vapor's 1.3 declares it too, a "conflicting name" build error). JSON is encoded with sorted keys: Foundation on
+Linux varies key order from one call to the next. Postgres (the integration tier) is `integration/`, a package of its
+own (this one + PostgresNIO 1.33.3, its own `Package.resolved`) that registers its store with
+`registerPostgresStore`; the image's build carries no Postgres client, its Dockerfile fails if the service's
+resolution names one, and a configured `GOLDEN_DATABASE_URL` stops startup instead. PostgresNIO's `query` returns
+before a statement completes, so the store runs each statement to completion (`run`), and a failed open closes its
+connection. The long tail's integration tier is Postgres only, by design.
+
+**Coverage:** `swift test --enable-code-coverage` in the test lane, ratcheted over the package's own `Sources/`
+(SwiftPM's JSON totals cover every dependency).
+
+**Image:** `swift:6.4.1-jammy-slim`, rootless (uid 10001). `.smoke`: `sh smoke/v2_smoke.sh ./Run` (the long tail's
+shared POSIX-sh smoke, a synced copy of [golden-paths-shared/longtail/](../../../golden-paths-shared/longtail/)).
+Scaffold: `scripts/new-service.sh swift/vapor-app <your-service>`.

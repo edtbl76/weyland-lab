@@ -16,11 +16,16 @@ public final class Metrics: @unchecked Sendable {
     private var requests: [String: [Int: Int]] = [:]
     private var latency: [String: Histogram] = [:]
 
-    func hitHello() { lock.lock(); hello += 1; lock.unlock() }
+    func hitHello() {
+        lock.lock()
+        hello += 1
+        lock.unlock()
+    }
 
     /// One request under its route template ("unmatched" when no route matched).
     func observe(route: String, status: Int, seconds: Double) {
-        lock.lock(); defer { lock.unlock() }
+        lock.lock()
+        defer { lock.unlock() }
         requests[route, default: [:]][status, default: 0] += 1
         var h = latency[route] ?? Histogram()
         for (i, le) in buckets.enumerated() where seconds <= le { h.buckets[i] += 1 }
@@ -30,10 +35,14 @@ public final class Metrics: @unchecked Sendable {
     }
 
     func render() -> String {
-        lock.lock(); defer { lock.unlock() }
-        var out = ["# HELP golden_hello_requests_total Calls to the demo /hello endpoint",
-                   "# TYPE golden_hello_requests_total counter", "golden_hello_requests_total \(hello)",
-                   "# HELP http_requests_total HTTP requests by route template and status", "# TYPE http_requests_total counter"]
+        lock.lock()
+        defer { lock.unlock() }
+        var out = [
+            "# HELP golden_hello_requests_total Calls to the demo /hello endpoint",
+            "# TYPE golden_hello_requests_total counter", "golden_hello_requests_total \(hello)",
+            "# HELP http_requests_total HTTP requests by route template and status",
+            "# TYPE http_requests_total counter",
+        ]
         for route in requests.keys.sorted() {
             for (status, n) in requests[route]!.sorted(by: { $0.key < $1.key }) {
                 out.append("http_requests_total{route=\"\(route)\",status=\"\(status)\"} \(n)")

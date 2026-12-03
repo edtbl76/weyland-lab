@@ -33,10 +33,11 @@ private struct ItemList: Encodable {
 /// The matched route as every ecosystem labels it ("/items/{id}", not Vapor's "items/:id").
 private func template(_ route: Route?) -> String? {
     guard let route else { return nil }
-    return "/" + route.path.map { component -> String in
-        if case let .parameter(name) = component { return "{\(name)}" }
-        return component.description
-    }.joined(separator: "/")
+    return "/"
+        + route.path.map { component -> String in
+            if case .parameter(let name) = component { return "{\(name)}" }
+            return component.description
+        }.joined(separator: "/")
 }
 
 /// C3 + C4 + C5 + C11 around every request, and the in-flight count C8's drain waits on.
@@ -80,7 +81,7 @@ struct GoldenMiddleware: AsyncMiddleware {
 
 /// The middleware and the routes on an Application, built with the runtime they serve (C7).
 public func configureGolden(_ app: Application, runtime: Runtime) throws {
-    app.middleware = .init()                       // Vapor's ErrorMiddleware would render its own error shape
+    app.middleware = .init()  // Vapor's ErrorMiddleware would render its own error shape
     app.middleware.use(GoldenMiddleware(runtime: runtime))
 
     app.get("health") { _ in jsonResponse(200, ["status": "ok"]) }
@@ -100,8 +101,11 @@ public func configureGolden(_ app: Application, runtime: Runtime) throws {
     app.get("items") { req async throws -> Response in
         let limit = try intParam(req, "limit", 20, 1, 100)
         let offset = try intParam(req, "offset", 0, 0, Int(Int32.max))
-        return jsonResponse(200, ItemList(items: try await runtime.store.list(limit: limit, offset: offset),
-                                          limit: limit, offset: offset))
+        return jsonResponse(
+            200,
+            ItemList(
+                items: try await runtime.store.list(limit: limit, offset: offset),
+                limit: limit, offset: offset))
     }
     app.post("items") { req async throws -> Response in
         let body = try itemBody(req.body.string ?? "")
@@ -122,7 +126,9 @@ public func configureGolden(_ app: Application, runtime: Runtime) throws {
         guard runtime.testRoutes else { throw notFound("no route for GET /slow") }
         let gate = ProcessInfo.processInfo.environment["GOLDEN_SLOW_GATE"] ?? "/tmp"
         FileManager.default.createFile(atPath: gate + "/entered", contents: nil)
-        while !FileManager.default.fileExists(atPath: gate + "/release") { try await Task.sleep(nanoseconds: 50_000_000) }
+        while !FileManager.default.fileExists(atPath: gate + "/release") {
+            try await Task.sleep(nanoseconds: 50_000_000)
+        }
         return jsonResponse(200, ["done": true])
     }
 }

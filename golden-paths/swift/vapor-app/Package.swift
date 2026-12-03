@@ -24,6 +24,8 @@ import PackageDescription
 let package = Package(
     name: "golden-swift-vapor-app",
     platforms: [.macOS(.v13)],
+    // App as a library: integration/ (the Postgres tier, a package of its own) imports it
+    products: [.library(name: "App", targets: ["App"])],
     dependencies: [
         .package(url: "https://github.com/vapor/vapor.git", from: "4.100.0"),
         // C11 (B268, owner-approved): OpenTelemetry over OTLP/HTTP

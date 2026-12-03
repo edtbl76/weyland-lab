@@ -1,11 +1,15 @@
 // Deep contract v2 (B268), for real: the built Run binary as a child process: start and stop (SIGTERM), the startup
 // refusals (C6), the drain (C8) and an exported span (C11).
 import Foundation
-#if canImport(Glibc)
-import Glibc
-#endif
 import Vapor
 import XCTest
+
+#if canImport(FoundationNetworking)
+    import FoundationNetworking  // URLSession on Linux
+#endif
+#if canImport(Glibc)
+    import Glibc
+#endif
 
 final class ProcessTests: XCTestCase {
     /// The Run binary `swift test` built next to the test bundle.
@@ -27,7 +31,9 @@ final class ProcessTests: XCTestCase {
         addr.sin_port = 0
         var len = socklen_t(MemoryLayout<sockaddr_in>.size)
         let bound = withUnsafeMutablePointer(to: &addr) {
-            $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { bind(fd, $0, len) == 0 && getsockname(fd, $0, &len) == 0 }
+            $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
+                bind(fd, $0, len) == 0 && getsockname(fd, $0, &len) == 0
+            }
         }
         guard bound else { throw Abort(.internalServerError, reason: "no free port") }
         return Int(UInt16(bigEndian: addr.sin_port))
@@ -37,7 +43,10 @@ final class ProcessTests: XCTestCase {
         let process = Process()
         let port: Int
         let outFile: URL
-        init(port: Int, outFile: URL) { self.port = port; self.outFile = outFile }
+        init(port: Int, outFile: URL) {
+            self.port = port
+            self.outFile = outFile
+        }
         var output: String { (try? String(contentsOf: outFile, encoding: .utf8)) ?? "" }
     }
 
@@ -102,8 +111,10 @@ final class ProcessTests: XCTestCase {
     }
 
     func testC6StartupRefusesBadConfiguration() throws {
-        for (key, value, says) in [("GOLDEN_GREETING", " ", "GOLDEN_GREETING must not be empty"),
-                                   ("GOLDEN_DATABASE_URL", "postgresql://x", "GOLDEN_DATABASE_URL is set but this build has no")] {
+        for (key, value, says) in [
+            ("GOLDEN_GREETING", " ", "GOLDEN_GREETING must not be empty"),
+            ("GOLDEN_DATABASE_URL", "postgresql://x", "GOLDEN_DATABASE_URL is set but this build has no"),
+        ] {
             let s = try start([key: value])
             XCTAssertTrue(waitExit(s), key)
             XCTAssertEqual(s.process.terminationStatus, 1, s.output)
@@ -122,7 +133,9 @@ final class ProcessTests: XCTestCase {
         var request = URLRequest(url: URL(string: "http://127.0.0.1:\(s.port)/slow")!)
         request.timeoutInterval = 60
         URLSession.shared.dataTask(with: request) { data, resp, _ in
-            answer = ((resp as? HTTPURLResponse)?.statusCode ?? 0, data.map { String(decoding: $0, as: UTF8.self) } ?? "")
+            answer = (
+                (resp as? HTTPURLResponse)?.statusCode ?? 0, data.map { String(decoding: $0, as: UTF8.self) } ?? ""
+            )
             done.signal()
         }.resume()
         let entered = gate.appendingPathComponent("entered").path
@@ -130,7 +143,8 @@ final class ProcessTests: XCTestCase {
         XCTAssertTrue(FileManager.default.fileExists(atPath: entered))
         kill(s.process.processIdentifier, SIGTERM)
         Thread.sleep(forTimeInterval: 1)
-        XCTAssertFalse(s.output.contains("store_closed"), s.output)   // the store stays open while a request is in flight
+        // the store stays open while a request is in flight
+        XCTAssertFalse(s.output.contains("store_closed"), s.output)
         FileManager.default.createFile(atPath: gate.appendingPathComponent("release").path, contents: nil)
         XCTAssertEqual(done.wait(timeout: .now() + 20), .success)
         XCTAssertEqual(answer.0, 200)
@@ -162,8 +176,8 @@ final class ProcessTests: XCTestCase {
         }
         await receiver.server.shutdown()
         try await receiver.asyncShutdown()
-        XCTAssertTrue(text.contains("golden-swift-vapor-app"), s.output)   // the service is named
-        XCTAssertTrue(text.contains("GET /health"), text)                  // the span is named by the route
+        XCTAssertTrue(text.contains("golden-swift-vapor-app"), s.output)  // the service is named
+        XCTAssertTrue(text.contains("GET /health"), text)  // the span is named by the route
     }
 }
 
@@ -171,9 +185,14 @@ final class ProcessTests: XCTestCase {
 final class Bodies: @unchecked Sendable {
     private let lock = NSLock()
     private var all: [[UInt8]] = []
-    func add(_ body: [UInt8]) { lock.lock(); all.append(body); lock.unlock() }
+    func add(_ body: [UInt8]) {
+        lock.lock()
+        all.append(body)
+        lock.unlock()
+    }
     var text: String {
-        lock.lock(); defer { lock.unlock() }
+        lock.lock()
+        defer { lock.unlock() }
         return all.map { String(decoding: $0.filter { $0 != 0 }, as: UTF8.self) }.joined()
     }
 }
