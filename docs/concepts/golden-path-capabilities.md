@@ -559,7 +559,7 @@ weight (Python first, the long tail last); the clients (10-11) come after the se
 - **B270: the mobile clients (flutter, react-native, swift-tokamak; swift-ios compile-only), 2026-12-04:** on the
   adapted v2, each in its own idiom (the table above): list and detail screens, a create form with field errors (its
   own validation and the backend's 422), and loading, empty and error states with the envelope's code and request id,
-  tested over the recorded contract fixture. Flutter 18 tests, React Native 16, swift-tokamak 21, swift-ios 24; four
+  tested over the recorded contract fixture. Flutter 19 tests, React Native 16, swift-tokamak 21, swift-ios 24; four
   mutations Red in each. Coverage: Flutter and React Native 100% (new baseline rows; the ratchet now measures both,
   Flutter by `flutter test --coverage`); swift-ios 100% of its Linux-built code; swift-tokamak has no figure (`carton
   test` reports no coverage). **What is and is not verified:** widget and component level only; no emulator, simulator

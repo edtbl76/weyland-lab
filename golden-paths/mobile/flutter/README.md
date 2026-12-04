@@ -31,7 +31,7 @@ for the backend: what the contract answers, never backend coverage.
 **No emulator or device runs, in CI or here.** These are widget tests on the Dart VM; no device test is claimed.
 
 ```
-flutter test                               # 18 tests; the selfcheck is SKIPPED (exit 0)
+flutter test                               # 19 tests; the selfcheck is SKIPPED (exit 0)
 flutter test --coverage                    # coverage/lcov.info; the CI ratchet holds lib/ at 100%
 flutter test -t selfcheck --run-skipped    # the deliberate failure: runs and exits non-zero
 flutter analyze                            # the scan lane

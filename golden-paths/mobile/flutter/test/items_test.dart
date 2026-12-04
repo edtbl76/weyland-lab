@@ -5,6 +5,9 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:golden_flutter/api.dart';
 import 'package:golden_flutter/main.dart';
+import 'package:golden_flutter/screens.dart';
+import 'package:golden_flutter/store.dart';
+import 'package:provider/provider.dart';
 
 import 'support/fixture.dart';
 
@@ -55,6 +58,18 @@ void main() {
       expect(find.text('blue'), findsOneWidget);
       expect(find.text('small'), findsOneWidget);
       expect(calls.calls.map((c) => c.url), ['$base/items/1']);
+    });
+
+    testWidgets('an item with no tags says so (the recorded second item, gadget)', (tester) async {
+      final store = ItemStore(ItemsApi(base, FixtureClient()), '2')
+        ..state = Ready(Item.fromJson(recordedBody('create_second')));
+      await tester.pumpWidget(
+        MaterialApp(
+          home: ChangeNotifierProvider.value(value: store, child: const ItemDetailPage()),
+        ),
+      );
+      expect(find.text('gadget'), findsOneWidget);
+      expect(find.text('No tags.'), findsOneWidget);
     });
 
     testWidgets("renders the recorded 404's envelope for an unknown id", (tester) async {
