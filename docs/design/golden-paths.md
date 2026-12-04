@@ -220,7 +220,8 @@ client analogue of a service path's run-to-completion Job. All four built + dock
 - **React Native**/Expo — `jest-expo` (4/4 pass · selfcheck fails) · bundle smoke `expo export --platform web` ·
   `eslint` scan. Lane image `node:24` (Debian/glibc — expo's export pulls native modules that fail on musl).
 - **Flutter** — `flutter test` (widget test pass · skip-tagged selfcheck forced with `-t selfcheck --run-skipped`) ·
-  render smoke `flutter build web` · `flutter analyze` scan. Lane image `ghcr.io/cirruslabs/flutter:stable`.
+  render smoke `flutter build web` · `flutter analyze` scan. Lane image `ghcr.io/cirruslabs/flutter:3.44.0`
+  (pinned in B270: CirrusLabs stopped publishing in May 2026, so `stable` was already 3.44.0).
 - **Swift-iOS** — the **Linux-verifiable** part only: a pure-Swift `Greeting` module (5/5) tested by `swift test`;
   the SwiftUI/iOS surface is `#if canImport(SwiftUI)`-guarded so the Linux build stays green. It needs **no lane
   of its own** — it rides `test-swift`'s discovery (`Package.swift` + `*Tests.swift`, verified as 1 discovered

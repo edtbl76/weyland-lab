@@ -1,0 +1,3 @@
+# B270: the frontends' shared contract; React Native takes the TypeScript client, the fixture helper and the fixture.
+smoke/
+server/

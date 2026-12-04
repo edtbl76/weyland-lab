@@ -12,24 +12,34 @@ on the Mac hardware gate.
   analogue of a service path's run-to-completion Job — the same shape as `react-native` (`expo export`) and
   `flutter` (`flutter build web`).
 
-## The contract
+## What it does (adapted deep contract v2, B270)
 
-`GreetingView` renders the two golden-path tokens declaratively — the client analogue of the service
-paths' `/hello` body `{"service":"golden-swift-tokamak","message":"hello, weyland"}`:
+A client of the deep-contract items service, in SwiftUI's shape:
 
-```swift
-public struct GreetingView: View {
-  public static let service = "golden-swift-tokamak"
-  public static let message = "hello, weyland"
-  public var body: some View { VStack { Text(GreetingView.message); Text(GreetingView.service) } }
-}
-```
+| Part | Where | The idiom |
+|---|---|---|
+| Routing | `State.swift` | a hash route (`#/`, `#/items`, `#/items/1`) in an `ObservableObject` `Router`; the app keeps `location.hash` in step, so the browser's back works |
+| Data fetching | `Contract.swift` | `ItemsAPI` over an injected callback transport; the app's is the browser's `fetch` (JavaScriptKit), at `window.GOLDEN_API_URL` |
+| State | `State.swift` | `ObservableObject` stores (`ItemsStore`, `ItemStore`) holding `Loadable` (loading, ready, failed), and `CreateItemModel` (a name is required; the 422's field errors) |
+| Screens | `Screens.swift` | `RootView` shows the screen its route names: Home, the list with its loading, empty and error states (the envelope's message, code and request id), the create form, the detail |
+
+The transport is a callback, not `async`: the wasm tests run single-threaded in Node, and a callback needs no
+executor. `GreetingView` still renders the two golden-path tokens (`hello, weyland`, `golden-swift-tokamak`) on Home.
 
 ## Layout
 
-- `Sources/GoldenTokamakUI/` — the SwiftUI-shaped view in a **library** (so tests import it without `@main`).
-- `Sources/GoldenTokamakApp/` — the thin `@main` app; `carton bundle` builds THIS product to Wasm.
-- `Tests/GoldenTokamakUITests/*.tokamak.swift` — XCTest, run under `carton test --environment node`.
+- `Sources/GoldenTokamakUI/`: the client, the stores and the views, in a **library** (so tests import it without
+  `@main`).
+- `Sources/GoldenTokamakApp/`: the thin `@main` app (the `fetch` transport and the hash listener); `carton bundle`
+  builds THIS product to Wasm.
+- `Tests/GoldenTokamakUITests/`: XCTest, run under `carton test --environment node`. `Items.tokamak.swift` covers the
+  routing, the stores, the form and the screens (rendered to HTML by Tokamak's static renderer) over the **recorded
+  contract fixture**, `contract/items.json` (synced from the frontends' shared contract; do not edit the copy).
+  `ContractFixture.swift` reads it through Node's `fs`, since WASI has no file access. Tokamak's static renderer draws
+  no `Button`s (they are DOM-only), so the tests call the buttons' actions directly. **Wasm in Node only: no browser
+  or device test is claimed**, and `carton test` reports no coverage.
+- JavaScriptKit is named in `Package.swift` at the 0.22.3 that `Package.resolved` already pinned for Tokamak (no new
+  package).
 
 ## Run it (all inside the pinned toolchain image)
 
@@ -69,3 +79,13 @@ bash scripts/run-lang-tests.sh swift-tokamak                # must pass
 Real SwiftUI-on-iOS (simulator/device) needs macOS + Xcode, which the $0 Linux lab has no runner for — that
 stays parked on the Mac hardware gate in `swift-ios`. This path covers the **programming model + build
 chain**; it does not replace on-device iOS testing.
+
+## Scaffold a REAL app FROM this
+
+```
+scripts/new-service.sh mobile/swift-tokamak <your-app>
+```
+
+It copies the package (no `.build`, no `Bundle/`), rewrites the `golden-swift-tokamak` token, makes the fixture copy
+the app's own, and writes a client README; the scaffold passes `carton test` and `carton bundle` as it is. A client
+prints no service onboarding block: it is not deployed into the cluster and publishes no API.

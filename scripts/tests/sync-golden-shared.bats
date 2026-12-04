@@ -206,3 +206,23 @@ teardown() { rm -rf "$ROOT"; }
   [ "$status" -eq 1 ]
   [[ "$output" == *"ORPHAN: golden-paths/frontend/vue/contract/items.json"* ]] || { echo "$output"; return 1; }
 }
+
+@test "the frontends' shared source also syncs into the mobile paths that opt in, each skipping what it cannot use (B270)" {
+  mkdir -p "$ROOT/golden-paths-shared/frontend/contract" "$ROOT/golden-paths-shared/frontend/smoke" \
+           "$ROOT/golden-paths/frontend/vue" "$ROOT/golden-paths/mobile/flutter" "$ROOT/golden-paths/mobile/react-native"
+  printf '{\n  "a": 1\n}\n' > "$ROOT/golden-paths-shared/frontend/contract/items.json"
+  printf 'export const api = 1;\n' > "$ROOT/golden-paths-shared/frontend/contract/api.ts"
+  printf 'echo smoke\n' > "$ROOT/golden-paths-shared/frontend/smoke/frontend_smoke.sh"
+  : > "$ROOT/golden-paths/frontend/vue/.golden-shared"
+  printf 'smoke/\n' > "$ROOT/golden-paths/mobile/react-native/.golden-shared"
+  printf 'smoke/\ncontract/api.ts\n' > "$ROOT/golden-paths/mobile/flutter/.golden-shared"
+  run bash "$SYNC"
+  [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+  [ -f "$ROOT/golden-paths/mobile/react-native/contract/api.ts" ]
+  [ -f "$ROOT/golden-paths/mobile/react-native/contract/items.json" ]
+  [ ! -e "$ROOT/golden-paths/mobile/react-native/smoke" ]
+  [ -f "$ROOT/golden-paths/mobile/flutter/contract/items.json" ]
+  [ ! -e "$ROOT/golden-paths/mobile/flutter/contract/api.ts" ]
+  run bash "$SYNC" --check
+  [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+}

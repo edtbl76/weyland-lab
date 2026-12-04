@@ -141,3 +141,54 @@ teardown() {
   [ -f "$DEST_ROOT/ox/lib/golden_plug/router.ex" ]
   [ ! -e "$DEST_ROOT/ox/_build" ] && [ ! -e "$DEST_ROOT/ox/deps" ]
 }
+
+@test "a scaffold owns its JSON copies of the shared code too: the _generated marker is rewritten (B270)" {
+  # A JSON copy carries the sync marker as its first key, on line 2 (scripts/sync-golden-shared.sh), not as a line-1
+  # comment; B269's frontend scaffolds kept "edit the source, not this copy" in contract/items.json.
+  run bash "$NS" frontend/vue shop-ui "$DEST_ROOT/shop"
+  [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+  [ -f "$DEST_ROOT/shop/contract/items.json" ]
+  ! grep -rq "edit the source, not this copy" "$DEST_ROOT/shop" || { grep -rl "edit the source, not this copy" "$DEST_ROOT/shop"; return 1; }
+  sed -n 2p "$DEST_ROOT/shop/contract/items.json" \
+    | grep -q '^  "_generated": "From the weyland golden path shared source golden-paths-shared/frontend/contract/items.json; this service owns it now.",$'
+}
+
+@test "a golden-path directory with no Dockerfile that is not a mobile client is still refused, with the reason (B270)" {
+  run bash "$NS" frontend nothing-here "$DEST_ROOT/x"
+  [ "$status" -eq 2 ]
+  [[ "$output" == *"not a scaffoldable golden path"* ]] || { echo "$output"; return 1; }
+  [ ! -e "$DEST_ROOT/x" ]
+}
+
+@test "each mobile client scaffolds: its golden-<framework> token rewritten, a client README, no service onboarding (B270)" {
+  local fw
+  for fw in flutter react-native swift-tokamak swift-ios; do
+    run bash "$NS" "mobile/$fw" field-app "$DEST_ROOT/$fw"
+    [ "$status" -eq 0 ] || { echo "$fw: $output"; return 1; }
+    ! grep -rIq "golden-$fw" "$DEST_ROOT/$fw" || { echo "$fw: token survived in $(grep -rIl "golden-$fw" "$DEST_ROOT/$fw")"; return 1; }
+    grep -q "Scaffolded from the \`mobile/$fw\` golden path" "$DEST_ROOT/$fw/README.md" || { echo "$fw: README"; return 1; }
+    grep -q "CLIENT" "$DEST_ROOT/$fw/README.md" || { echo "$fw: README is not a client's"; return 1; }
+    ! grep -q "/health\|registry.weyland.lab" "$DEST_ROOT/$fw/README.md" || { echo "$fw: README claims a service"; return 1; }
+    [[ "$output" != *"applications.yaml"* ]] || { echo "$fw: printed a service onboarding block"; return 1; }
+    [[ "$output" == *"client"* ]] || { echo "$fw: $output"; return 1; }
+    ! grep -rq "edit the source, not this copy" "$DEST_ROOT/$fw" || { echo "$fw: kept a sync marker"; return 1; }
+  done
+}
+
+@test "a mobile scaffold leaves the toolchains' build output behind: SwiftPM .build, carton Bundle, .dart_tool (B270)" {
+  local gp="$REPO_ROOT/golden-paths/mobile"
+  mkdir -p "$gp/swift-tokamak/.build/probe" "$gp/swift-tokamak/Bundle/probe" "$gp/flutter/.dart_tool/probe"
+  run bash "$NS" mobile/swift-tokamak field-web "$DEST_ROOT/tok"
+  local tok_status=$status
+  run bash "$NS" mobile/flutter field-app "$DEST_ROOT/fl"
+  local fl_status=$status
+  rmdir "$gp/swift-tokamak/.build/probe" "$gp/swift-tokamak/Bundle/probe" "$gp/flutter/.dart_tool/probe"
+  rmdir "$gp/swift-tokamak/Bundle" 2>/dev/null || true
+  # one assertion per line: bats does not fail a test on a non-final command of an && list
+  [ "$tok_status" -eq 0 ]
+  [ "$fl_status" -eq 0 ]
+  [ -f "$DEST_ROOT/tok/Package.swift" ]
+  [ ! -e "$DEST_ROOT/tok/.build" ]
+  [ ! -e "$DEST_ROOT/tok/Bundle" ]
+  [ ! -e "$DEST_ROOT/fl/.dart_tool" ]
+}

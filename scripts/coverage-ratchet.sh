@@ -86,7 +86,7 @@ An unparseable figure means extraction failed; treating it as 0 or as a skip wou
 # a broken lane (exit 2), never a silent pass.
 # supports <lang> — has a MEANINGFUL coverage extractor. Shell is deliberately absent: see
 # EXCLUDED_SHELL below. Everything else in the test-lane set is ratcheted.
-supports() { case "$1" in python|java|go|rust|typescript|javascript|react|nextjs|dotnet|ruby|php|elixir|erlang|perl|lua|julia|r|dart|swift|haskell|ada|c|cpp) return 0 ;; *) return 1 ;; esac; }
+supports() { case "$1" in python|java|go|rust|typescript|javascript|react|nextjs|dotnet|ruby|php|elixir|erlang|perl|lua|julia|r|dart|swift|haskell|ada|c|cpp|flutter|react-native) return 0 ;; *) return 1 ;; esac; }
 
 # SHELL IS INTENTIONALLY NOT RATCHETED, and this is a decision, not an oversight.
 #  (1) kcov (the only shell line-coverage tool) is not in Alpine repos, and the shell test lane runs
@@ -219,6 +219,14 @@ cov_dart() { # coverage's test_with_coverage (globally activated in the lane): l
     [ -f "$out/lcov.info" ] && awk -F: '/^LF:/{lf+=$2} /^LH:/{lh+=$2} END{if (lf) printf "%.2f\n", 100 * lh / lf}' "$out/lcov.info" )
 }
 
+cov_flutter() { # B270: Flutter's own `flutter test --coverage`, written to a fresh path (never an earlier run's
+  # coverage/lcov.info): lcov over the package's lib/, LH/LF summed
+  need flutter flutter
+  local out; out="$(mktemp -d)"
+  ( cd "$1" && flutter test --coverage --coverage-path "$out/lcov.info" >/dev/null 2>&1
+    [ -f "$out/lcov.info" ] && awk -F: '/^LF:/{lf+=$2} /^LH:/{lh+=$2} END{if (lf) printf "%.2f\n", 100 * lh / lf}' "$out/lcov.info" )
+}
+
 cov_swift() { # the package's own Sources/ through llvm-cov. Not SwiftPM's codecov JSON: it covers every dependency, and
   # building it outgrew the 4Gi step (CI #784, exit 137, after every test had passed). Build with coverage, run the tests
   # with LLVM_PROFILE_FILE (the Run servers the process tests start inherit it), merge, report over Sources/ across the
@@ -297,7 +305,8 @@ extract() { # extract <lang> <dir>
   case "$1" in
     go) cov_go "$2" ;;
     python) cov_python "$2" ;;
-    typescript|javascript|react|nextjs) cov_node "$2" ;;
+    typescript|javascript|react|nextjs|react-native) cov_node "$2" ;;
+    flutter) cov_flutter "$2" ;;
     java) cov_java "$2" ;;
     rust) cov_rust "$2" ;;
     dotnet) cov_dotnet "$2" ;;
@@ -329,7 +338,7 @@ run_lang() {
     exit 0
   fi
   supports "$lang" || die "unknown language: '$lang'
-valid (ratcheted): python java go rust typescript javascript react nextjs dotnet ruby php elixir erlang perl lua julia r dart swift haskell ada c cpp   (shell: excluded by design)"
+valid (ratcheted): python java go rust typescript javascript react nextjs dotnet ruby php elixir erlang perl lua julia r dart swift haskell ada c cpp flutter react-native   (shell: excluded by design)"
   local fixture; fixture="$(resolve_fixture "$lang" "$REPO_ROOT")"
   local -a targets=("$fixture")
   local d

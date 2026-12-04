@@ -22,17 +22,24 @@ import PackageDescription
 
 let package = Package(
     name: "golden-swift-ios",
-    platforms: [.macOS(.v13), .iOS(.v16)],
+    // B270: Observation's @Observable (the SwiftUI state idiom since iOS 17) and NavigationStack's typed path.
+    platforms: [.macOS(.v14), .iOS(.v17)],
     targets: [
         // Pure presentation logic — Foundation only, NO SwiftUI/UIKit. Linux-verifiable.
         .target(
             name: "Greeting"
+        ),
+        // B270: the adapted deep contract v2's client, navigation and state — Foundation + Observation only, so it
+        // builds and tests on Linux like Greeting.
+        .target(
+            name: "Items"
         ),
         // SwiftUI View + iOS app entry — PARKED (compiles only under Xcode/macOS via canImport guards).
         .target(
             name: "App",
             dependencies: [
                 .target(name: "Greeting"),
+                .target(name: "Items"),
             ]
         ),
         // Contract tests over the Foundation-only Greeting logic — runs on Linux.
@@ -40,6 +47,7 @@ let package = Package(
             name: "AppTests",
             dependencies: [
                 .target(name: "Greeting"),
+                .target(name: "Items"),
             ]
         ),
         // Env-gated deliberate failure — proves the lane propagates a non-zero exit.

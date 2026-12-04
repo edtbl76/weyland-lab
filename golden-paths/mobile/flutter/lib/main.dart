@@ -1,45 +1,56 @@
-// Golden path — MOBILE Flutter client (B164). A cross-platform Flutter CLIENT: it bundles + builds
-// and renders a known payload. It exposes NO HTTP endpoints (a mobile app is a client, not a service),
-// so there is no /health /ready /metrics /hello, no Dockerfile, and no run-to-completion Job — the
-// adapted mobile contract (docs/design/golden-paths.md) is: app builds + widget test + selfcheck +
-// headless build smoke.
-
+// Golden path — MOBILE Flutter client (B164; adapted deep contract v2, B270). A cross-platform Flutter CLIENT of the
+// deep-contract items service: Navigator routes (/, /items, /items/<id>), a Form with validators, provider stores for
+// the loading, empty and error states, and widget tests over the recorded contract fixture. It exposes NO HTTP
+// endpoints (a mobile app is a client, not a service), so there is no Dockerfile and no run-to-completion Job.
 import 'package:flutter/material.dart';
+import 'package:http/http.dart' as http;
+import 'package:provider/provider.dart';
 
-/// Service-name token for the golden-path scaffolder (mirrors `golden-<lang>-<framework>`).
-/// `scripts/new-service.sh mobile/flutter <name>` rewrites this to the real service name.
-const String serviceName = 'golden-flutter';
+import 'api.dart';
+import 'screens.dart';
+import 'store.dart';
 
-/// The known payload the widget test asserts renders and the build smoke bundles.
-const String greeting = 'hello, weyland';
+export 'screens.dart' show greeting, serviceName;
 
-void main() => runApp(const GoldenFlutterApp());
+/// The deep-contract service's URL, given at build time: `flutter build web --dart-define=GOLDEN_API_URL=...`.
+const String apiUrl = String.fromEnvironment('GOLDEN_API_URL');
+
+void main() => runApp(GoldenFlutterApp(api: ItemsApi(apiUrl, http.Client())));
 
 class GoldenFlutterApp extends StatelessWidget {
-  const GoldenFlutterApp({super.key});
+  const GoldenFlutterApp({super.key, required this.api, this.initialRoute = '/'});
+
+  final ItemsApi api;
+  final String initialRoute;
 
   @override
   Widget build(BuildContext context) {
-    return MaterialApp(
-      title: serviceName,
-      debugShowCheckedModeBanner: false,
-      theme: ThemeData(useMaterial3: true, colorSchemeSeed: const Color(0xFF0175C2)),
-      home: const GreetingPage(),
-    );
-  }
-}
-
-class GreetingPage extends StatelessWidget {
-  const GreetingPage({super.key});
-
-  @override
-  Widget build(BuildContext context) {
-    return Scaffold(
-      appBar: AppBar(title: const Text(serviceName)),
-      body: const Center(
-        // The widget test finds this by text; the Key is a stable hook for scaffolded services.
-        child: Text(greeting, key: Key('greeting')),
+    return Provider<ItemsApi>.value(
+      value: api,
+      child: MaterialApp(
+        title: serviceName,
+        debugShowCheckedModeBanner: false,
+        theme: ThemeData(useMaterial3: true, colorSchemeSeed: const Color(0xFF0175C2)),
+        initialRoute: initialRoute,
+        // Deep links open the screen alone, not the stack of routes their path names.
+        onGenerateInitialRoutes: (name) => [_route(RouteSettings(name: name))],
+        onGenerateRoute: _route,
       ),
     );
+  }
+
+  Route<void> _route(RouteSettings settings) {
+    final name = settings.name ?? '/';
+    final Widget page;
+    if (name == '/') {
+      page = const HomePage();
+    } else if (name == '/items') {
+      page = ChangeNotifierProvider(create: (_) => ItemsStore(api)..load(), child: const ItemsPage());
+    } else if (RegExp(r'^/items/([^/]+)$').firstMatch(name) case final m?) {
+      page = ChangeNotifierProvider(create: (_) => ItemStore(api, m.group(1)!)..load(), child: const ItemDetailPage());
+    } else {
+      page = NotFoundPage(name);
+    }
+    return MaterialPageRoute(settings: settings, builder: (_) => page);
   }
 }

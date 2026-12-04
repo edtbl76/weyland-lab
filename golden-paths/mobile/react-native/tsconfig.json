@@ -11,6 +11,7 @@
     "App.tsx",
     "index.js",
     "src",
+    "contract",
     "test"
   ]
 }

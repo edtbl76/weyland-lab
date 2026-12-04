@@ -50,6 +50,9 @@ target_langs() {
   case "$1" in
     java) echo "java kotlin scala clojure" ;;
     longtail) echo "swift dart haskell julia perl r lua ada c cpp" ;;
+    # B270: the frontends' shared contract (the recorded fixture, and the TypeScript client for React Native) also
+    # serves the mobile clients; each mobile path's .golden-shared skips what it cannot use.
+    frontend) echo "frontend mobile" ;;
     *) echo "$1" ;;
   esac
 }

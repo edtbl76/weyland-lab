@@ -1,0 +1,5 @@
+# B270: the frontends' shared contract; Swift iOS takes only the recorded fixture (contract/items.json).
+smoke/
+server/
+contract/api.ts
+contract/fixture.ts

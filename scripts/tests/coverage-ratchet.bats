@@ -513,3 +513,44 @@ STUB
   [ "$status" -eq 2 ]
   [[ "$output" == *"RATCHET BROKEN"*"ruby"* ]] || { echo "$output"; return 1; }
 }
+
+# ── B270: the mobile clients. Flutter's own `flutter test --coverage` lcov; React Native's jest, as react's. ─────────
+
+@test "flutter: flutter test --coverage's lcov, LH over LF summed, is the figure (B270)" {
+  mkdir -p "$SANDBOX/p"
+  # writes lcov.info at --coverage-path, as Flutter 3.44's `flutter test --coverage` does
+  cat > "$STUB_DIR/flutter" <<'STUB'
+#!/usr/bin/env bash
+out=""; while [ $# -gt 0 ]; do case "$1" in --coverage-path) out="$2" ;; esac; shift; done
+[ -n "$out" ] || exit 64
+printf 'SF:lib/api.dart\nDA:1,1\nLF:60\nLH:60\nend_of_record\nSF:lib/screens.dart\nLF:40\nLH:30\nend_of_record\n' > "$out"
+STUB
+  chmod +x "$STUB_DIR/flutter"
+  run bash "$R" measure flutter "$SANDBOX/p"
+  [ "$status" -eq 0 ] && [ "$output" = "90.00" ] || { echo "$output"; return 1; }
+}
+
+@test "flutter: a run that wrote no lcov is a BROKEN ratchet, never a stale report read (B270)" {
+  mkdir -p "$SANDBOX/p/coverage"
+  printf 'LF:10\nLH:10\n' > "$SANDBOX/p/coverage/lcov.info"   # an earlier run's report, never read
+  printf '#!/usr/bin/env bash\nexit 1\n' > "$STUB_DIR/flutter"
+  chmod +x "$STUB_DIR/flutter"
+  run bash "$R" measure flutter "$SANDBOX/p"
+  [ "$status" -eq 2 ] || { echo "$output"; return 1; }
+  [[ "$output" == *"RATCHET BROKEN"* ]] || { echo "$output"; return 1; }
+}
+
+@test "react-native: jest's All files statements figure, as react's (B270)" {
+  mkdir -p "$SANDBOX/p"
+  printf '{"scripts":{"test":"jest"}}\n' > "$SANDBOX/p/package.json"
+  cat > "$STUB_DIR/npm" <<'STUB'
+#!/usr/bin/env bash
+printf -- '---------|---------|----------|---------|---------|\nFile     | %% Stmts | %% Branch | %% Funcs | %% Lines |\n---------|---------|----------|---------|---------|\nAll files |   97.5 |    94.23 |     100 |     100 |\n'
+STUB
+  chmod +x "$STUB_DIR/npm"
+  # cov_node asks node whether package.json has a test script (the bats image has no node); yes
+  printf '#!/usr/bin/env bash\nexit 0\n' > "$STUB_DIR/node"
+  chmod +x "$STUB_DIR/node"
+  run bash "$R" measure react-native "$SANDBOX/p"
+  [ "$status" -eq 0 ] && [ "$output" = "97.5" ] || { echo "$output"; return 1; }
+}

@@ -76,6 +76,7 @@ steps:
       - npm install --prefix /tmp/jest-junit --no-audit --no-fund --silent jest-junit@17.0.0   # B189 (see JEST_JUNIT_REPORTER)
       - bash scripts/run-lang-tests.sh react-native --self-check
       - bash scripts/run-lang-tests.sh react-native
+      - bash scripts/coverage-ratchet.sh run react-native   # B270: jest's statements figure, as react's
       # headless bundle smoke — prove the Expo app actually bundles for web (expo export). node_modules
       # already installed by the test dispatch above (same step, same pod → workspace persists).
       # CI=true (2026-10-27): Woodpecker sets CI=woodpecker, and Expo SDK 58's CLI reads CI as a strict boolean
@@ -98,7 +99,9 @@ steps:
 
   - name: test-flutter
     when: [{event: [manual, cron], evaluate: 'SMOKE_ONLY != "smoke" && RUN_FIXTURES != "0" && (FIXTURE_LANES == "" || (" " + FIXTURE_LANES + " ") contains " flutter ")'}]
-    image: ghcr.io/cirruslabs/flutter:stable   # the standard Flutter CI image (Ubuntu; bash + flutter SDK)
+    # B270: pinned to 3.44.0, which is what `stable` was: CirrusLabs stopped publishing in May 2026 (image built
+    # 2026-05-20). The committed pubspec.lock pins the packages (owner-approved provider 6.1.5+1, http 1.6.0).
+    image: ghcr.io/cirruslabs/flutter:3.44.0   # the standard Flutter CI image (Ubuntu; bash + flutter SDK)
     environment:
       LANG_JUNIT_DIR: reports/junit
     commands:
@@ -107,12 +110,13 @@ steps:
       - export PATH="$PATH:$HOME/.pub-cache/bin"
       - bash scripts/run-lang-tests.sh flutter --self-check
       - bash scripts/run-lang-tests.sh flutter
+      - bash scripts/coverage-ratchet.sh run flutter   # B270: flutter test --coverage's lcov over lib/
       # headless render smoke — build the web target (the Flutter client's bundle analogue)
       - cd golden-paths/mobile/flutter && flutter build web && cd -
 
   - name: scan-flutter
     when: [{event: [manual, cron], evaluate: 'SMOKE_ONLY != "smoke" && RUN_FIXTURES != "0" && (FIXTURE_LANES == "" || (" " + FIXTURE_LANES + " ") contains " flutter ")'}]
-    image: ghcr.io/cirruslabs/flutter:stable
+    image: ghcr.io/cirruslabs/flutter:3.44.0   # B270: pinned, as test-flutter
     commands:
       - bash scripts/run-lang-scan.sh flutter
 

@@ -4,7 +4,6 @@
 // HTTP surface, so this asserts the on-screen greeting (the /hello-equivalent known payload).
 import { render, screen } from '@testing-library/react-native';
 import { Hello, SERVICE_NAME } from '../src/Hello';
-import App from '../App';
 
 test('renders the demo greeting', () => {
   render(<Hello />);
@@ -16,10 +15,6 @@ test('passes props', () => {
   expect(screen.getByText('hello, mother')).toBeTruthy();
 });
 
-test('App mounts the demo component', () => {
-  render(<App />);
-  expect(screen.getByText('hello, weyland')).toBeTruthy();
-});
 
 test('carries the service-name token', () => {
   expect(SERVICE_NAME).toBe('golden-react-native');

@@ -16,6 +16,9 @@ let package = Package(
   dependencies: [
     // exact: — Tokamak is dormant; 0.11.1 is the last release and the only one this stack builds against.
     .package(url: "https://github.com/TokamakUI/Tokamak", exact: "0.11.1"),
+    // B270: already in the tree (Tokamak's own dependency, pinned in Package.resolved); named here so the app can
+    // call the browser's fetch and the tests can read the contract fixture through Node.
+    .package(url: "https://github.com/swiftwasm/JavaScriptKit.git", exact: "0.22.3"),
   ],
   targets: [
     // The SwiftUI-shaped view tree lives in a LIBRARY so the tests can import it without the @main app.
@@ -23,8 +26,16 @@ let package = Package(
       .product(name: "TokamakShim", package: "Tokamak"),
     ]),
     // Thin @main entry; `carton bundle` builds THIS product to the Wasm web bundle.
-    .executableTarget(name: "GoldenTokamakApp", dependencies: ["GoldenTokamakUI"]),
+    .executableTarget(name: "GoldenTokamakApp", dependencies: [
+      "GoldenTokamakUI",
+      .product(name: "JavaScriptKit", package: "JavaScriptKit"),
+    ]),
     // Tests run under `carton test --environment node` (wasm XCTest in Node.js — headless, no browser).
-    .testTarget(name: "GoldenTokamakUITests", dependencies: ["GoldenTokamakUI"]),
+    // TokamakStaticHTML renders the screens to HTML in the tests; JavaScriptKit reads the contract fixture via Node.
+    .testTarget(name: "GoldenTokamakUITests", dependencies: [
+      "GoldenTokamakUI",
+      .product(name: "TokamakStaticHTML", package: "Tokamak"),
+      .product(name: "JavaScriptKit", package: "JavaScriptKit"),
+    ]),
   ]
 )

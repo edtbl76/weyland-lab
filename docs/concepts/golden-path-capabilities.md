@@ -110,6 +110,17 @@ The frontends' idioms (B269). Each tests against the recorded contract fixture
 | react-router | framework mode file routes (`items.$id`) | `<Form>` to the route action; 422 fields as action data | loaders and actions; `useNavigation`, `HydrateFallback` | jest: loaders and action with real Requests (server), `createRoutesStub` (client) | server HTML |
 | astro | file pages (`items/[id].astro`) | a **React island** (`client:load`) through the `/api` proxy; 422 fields beside them | content-first: server-rendered views; the island's own state | jest: the loads and the proxy (server), the island and views (client) | server HTML |
 
+The mobile clients' idioms (B270). They test against the same recorded contract fixture, synced into each path's
+`contract/items.json`. A mobile app calls the service directly (no same-origin proxy). **No emulator, simulator or
+device test runs anywhere in CI; none is claimed.**
+
+| Path | Navigation | Forms | State | Tests (what runs, where) | Smoke |
+|---|---|---|---|---|---|
+| flutter | Navigator named routes (`/`, `/items`, `/items/<id>`) | `Form` + `TextFormField` validators (name required); 422 fields via `forceErrorText` | provider `ChangeNotifier` stores; the client by `Provider` | widget tests (`flutter test`, the VM) over an `http` `MockClient` | `flutter build web` |
+| react-native | React Navigation native stack (`Item` takes an `id` param) | controlled `TextInput`s; 422 fields beside them | hooks; the client by context (the frontends' TypeScript client) | jest-expo + Testing Library | `expo export --platform web` |
+| swift-tokamak | a hash route (`#/items/1`) in an `ObservableObject` router | `TextField`s on a form model (name required); 422 fields beside them | `ObservableObject` stores (OpenCombine), a callback transport over the browser's `fetch` | XCTest as wasm in Node (`carton test`); the screens rendered by Tokamak's static HTML renderer | `carton bundle` |
+| swift-ios | `NavigationStack` with a typed path; deep links by `onOpenURL` | a form model (name required); 422 fields beside them | Observation `@Observable` models over a URLSession transport | XCTest on **Linux** over the Foundation-only `Items` module; the SwiftUI screens are **compile-only on macOS, and never compiled in the lab** (B168) | none (rides `test-swift`) |
+
 ## The integration tier: per language ecosystem, not per framework
 
 Backends belong to the **language**, not the framework: every Python framework uses the same psycopg, so the
@@ -545,6 +556,25 @@ weight (Python first, the long tail last); the clients (10-11) come after the se
   SSR server (GHSA-2rq8-3rm6-2w8f, GHSA-qhgm-jj2j-75wj); re-locked at 8.5.2 (owner-approved) with
   `npm install --before`, since its packages pin each other exactly and neither `npm install` nor `npm update` could move
   the old lock. Runtime audit 4 high to 0; full audit 15 to 3, none high.
+- **B270: the mobile clients (flutter, react-native, swift-tokamak; swift-ios compile-only), 2026-12-04:** on the
+  adapted v2, each in its own idiom (the table above): list and detail screens, a create form with field errors (its
+  own validation and the backend's 422), and loading, empty and error states with the envelope's code and request id,
+  tested over the recorded contract fixture. Flutter 18 tests, React Native 16, swift-tokamak 21, swift-ios 24; four
+  mutations Red in each. Coverage: Flutter and React Native 100% (new baseline rows; the ratchet now measures both,
+  Flutter by `flutter test --coverage`); swift-ios 100% of its Linux-built code; swift-tokamak has no figure (`carton
+  test` reports no coverage). **What is and is not verified:** widget and component level only; no emulator, simulator
+  or device runs. swift-ios's SwiftUI screens (`NavigationStack`, the form, `.task` loading) are written but **never
+  compiled in the lab** (no macOS, B168); only the Foundation-and-Observation `Items` module they bind to is built and
+  tested, on Linux. Tokamak's static renderer draws no `Button`s, so its tests call the actions directly; its wasm tests
+  read the fixture through Node's `fs` (WASI has no file access). The scaffolder now scaffolds mobile clients
+  (`scripts/new-service.sh mobile/<framework> <name>`: no Dockerfile, the `golden-<framework>` token, a client README,
+  no service onboarding), and each scaffold passes its lane in its CI image. Fixed on the way: a scaffolded frontend
+  (B269) kept the "edit the source" marker in its JSON fixture copy. Packages owner-approved: provider 6.1.5+1 and http
+  1.6.0 (Flutter, with a committed `pubspec.lock`; the lane image pinned to `ghcr.io/cirruslabs/flutter:3.44.0`, which
+  `stable` already was, since CirrusLabs stopped publishing in May), React Navigation 7 with Expo 58's own
+  react-native-screens and safe-area-context. JavaScriptKit is named in swift-tokamak's manifest at its already-pinned
+  0.22.3. React Native's audit findings (cross-spawn, minimatch, ws, zod, in Expo's CLI tree) predate B270, and none is
+  reachable from the four new packages.
 
 ## Risks
 
