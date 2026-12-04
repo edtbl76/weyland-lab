@@ -1,1 +1,1 @@
-sh smoke.sh
+sh smoke/frontend_smoke.sh spa node server.mjs

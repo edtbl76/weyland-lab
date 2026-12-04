@@ -1,0 +1,127 @@
+{
+  "_comment": "CONTRACT FIXTURE (B269): the deep contract's /items answers, recorded from golden-paths/python/fastapi by scripts/record-frontend-contract-fixture.sh. What the backend says, used to test the frontends' API calls and to serve their smoke; never counted as backend coverage. Re-record, never hand-edit.",
+  "responses": {
+    "list_empty": {
+      "method": "GET",
+      "path": "/items",
+      "status": 200,
+      "body": {
+        "items": [],
+        "limit": 20,
+        "offset": 0
+      }
+    },
+    "create": {
+      "method": "POST",
+      "path": "/items",
+      "status": 201,
+      "body": {
+        "name": "widget",
+        "tags": [
+          "blue",
+          "small"
+        ],
+        "id": 1
+      }
+    },
+    "create_second": {
+      "method": "POST",
+      "path": "/items",
+      "status": 201,
+      "body": {
+        "name": "gadget",
+        "tags": [],
+        "id": 2
+      }
+    },
+    "list": {
+      "method": "GET",
+      "path": "/items",
+      "status": 200,
+      "body": {
+        "items": [
+          {
+            "id": 1,
+            "name": "widget",
+            "tags": [
+              "blue",
+              "small"
+            ]
+          },
+          {
+            "id": 2,
+            "name": "gadget",
+            "tags": []
+          }
+        ],
+        "limit": 20,
+        "offset": 0
+      }
+    },
+    "item": {
+      "method": "GET",
+      "path": "/items/1",
+      "status": 200,
+      "body": {
+        "name": "widget",
+        "tags": [
+          "blue",
+          "small"
+        ],
+        "id": 1
+      }
+    },
+    "not_found": {
+      "method": "GET",
+      "path": "/items/999",
+      "status": 404,
+      "body": {
+        "error": {
+          "code": "not_found",
+          "message": "item 999 not found",
+          "request_id": "fixture-not_found"
+        }
+      }
+    },
+    "invalid_body": {
+      "method": "POST",
+      "path": "/items",
+      "status": 422,
+      "body": {
+        "error": {
+          "code": "validation_failed",
+          "message": "the request is invalid",
+          "request_id": "fixture-invalid_body",
+          "fields": [
+            {
+              "field": "name",
+              "message": "String should have at least 1 character"
+            },
+            {
+              "field": "tags",
+              "message": "List should have at most 5 items after validation, not 6"
+            }
+          ]
+        }
+      }
+    },
+    "invalid_query": {
+      "method": "GET",
+      "path": "/items?limit=0",
+      "status": 422,
+      "body": {
+        "error": {
+          "code": "validation_failed",
+          "message": "the request is invalid",
+          "request_id": "fixture-invalid_query",
+          "fields": [
+            {
+              "field": "limit",
+              "message": "Input should be greater than or equal to 1"
+            }
+          ]
+        }
+      }
+    }
+  }
+}

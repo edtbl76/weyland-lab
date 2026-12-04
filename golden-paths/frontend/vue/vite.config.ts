@@ -10,6 +10,6 @@ export default defineConfig({
   // the ratchet fails closed ("no coverage figure"). include=src so the demo component is measured.
   test: {
     environment: 'jsdom',
-    coverage: { provider: 'v8', reporter: ['text'], include: ['src/**'], exclude: ['src/main.ts'] },
+    coverage: { provider: 'v8', reporter: ['text'], include: ['src/**', 'contract/api.ts'], exclude: ['src/main.ts'] },
   },
 });

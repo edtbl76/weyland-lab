@@ -181,3 +181,28 @@ teardown() { rm -rf "$ROOT"; }
   run bash "$SYNC" --check
   [ "$status" -eq 0 ]
 }
+
+@test "a JSON copy stays valid JSON: the generated mark is a leading \"_generated\" key, not a comment line (B269)" {
+  mkdir -p "$ROOT/golden-paths-shared/frontend/contract" "$ROOT/golden-paths/frontend/vue"
+  printf '{\n  "responses": {\n    "list": {"status": 200}\n  }\n}\n' > "$ROOT/golden-paths-shared/frontend/contract/items.json"
+  : > "$ROOT/golden-paths/frontend/vue/.golden-shared"
+  run bash "$SYNC"
+  [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+  copy="$ROOT/golden-paths/frontend/vue/contract/items.json"
+  python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); assert list(d)[0]=="_generated", list(d); assert d["responses"]["list"]["status"]==200' "$copy"
+  sed -n 2p "$copy" | grep -q '"_generated": "GENERATED from golden-paths-shared/frontend/contract/items.json by scripts/sync-golden-shared.sh: edit the source, not this copy."'
+  run bash "$SYNC" --check
+  [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+}
+
+@test "a JSON copy whose source was removed is found as an orphan by its \"_generated\" key (B269)" {
+  mkdir -p "$ROOT/golden-paths-shared/frontend/contract" "$ROOT/golden-paths/frontend/vue"
+  printf '{\n  "a": 1\n}\n' > "$ROOT/golden-paths-shared/frontend/contract/items.json"
+  printf 'export const x = 1;\n' > "$ROOT/golden-paths-shared/frontend/keep.ts"
+  : > "$ROOT/golden-paths/frontend/vue/.golden-shared"
+  bash "$SYNC"
+  rm "$ROOT/golden-paths-shared/frontend/contract/items.json"
+  run bash "$SYNC" --check
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"ORPHAN: golden-paths/frontend/vue/contract/items.json"* ]] || { echo "$output"; return 1; }
+}

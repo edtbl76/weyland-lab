@@ -1,7 +1,7 @@
 <script setup lang="ts">
-import Hello from './Hello.vue';
+// The shell: the current route's page. The router, Pinia and the items API come from main.ts (or a test). B269.
 </script>
 
 <template>
-  <main><Hello /></main>
+  <main><RouterView /></main>
 </template>

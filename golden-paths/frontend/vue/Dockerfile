@@ -13,7 +13,10 @@ RUN adduser -D -u 10001 appuser && apk add --no-cache curl
 COPY package.json package-lock.json ./
 RUN npm ci --omit=dev --no-audit --no-fund --loglevel=error
 COPY --from=build /app/dist ./dist
-COPY server.mjs smoke.sh ./
+COPY server.mjs ./
+COPY server ./server
+COPY smoke ./smoke
+COPY contract/items.json ./contract/items.json
 USER 10001
 EXPOSE 8080
 CMD ["node", "server.mjs"]

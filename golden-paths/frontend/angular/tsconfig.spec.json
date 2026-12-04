@@ -1,15 +1,15 @@
-/* To learn more about Typescript configuration file: https://www.typescriptlang.org/docs/handbook/tsconfig-json.html. */
-/* To learn more about Angular compiler options: https://angular.dev/reference/configs/angular-compiler-options. */
+/* The jest compile (B269): the tests, the app and the shared contract client, as CommonJS for jest-preset-angular.
+   Read only by jest (the scan lane type-checks with tsconfig.json). CommonJS needs node resolution, which TypeScript 6
+   deprecates (removed in 7): acknowledged here, to revisit with the move to TypeScript 7 or to jest's ESM mode. */
 {
   "extends": "./tsconfig.json",
   "compilerOptions": {
     "outDir": "./out-tsc/spec",
-    "types": [
-      "jasmine"
-    ]
+    "module": "CommonJS",
+    "moduleResolution": "node",
+    "ignoreDeprecations": "6.0",
+    "resolveJsonModule": true,
+    "types": ["jest"]
   },
-  "include": [
-    "src/**/*.spec.ts",
-    "src/**/*.d.ts"
-  ]
+  "include": ["test/**/*.ts", "selfcheck/**/*.ts", "src/**/*.ts", "contract/**/*.ts"]
 }

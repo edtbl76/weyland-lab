@@ -1,11 +1,10 @@
 import { Component } from '@angular/core';
-import { greeting } from './greeting';
+import { RouterOutlet } from '@angular/router';
 
+// The shell: the current route's page. B269.
 @Component({
   selector: 'app-root',
-  imports: [],
-  templateUrl: './app.component.html',
+  imports: [RouterOutlet],
+  template: '<main><router-outlet /></main>',
 })
-export class AppComponent {
-  message = greeting();
-}
+export class AppComponent {}

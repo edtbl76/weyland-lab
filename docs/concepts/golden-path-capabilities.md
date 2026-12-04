@@ -97,6 +97,19 @@ and **component tests** in the framework's runner. Their API calls are tested ag
 the deep contract; they have **no integration tier** (they own no backend). swift-ios stays compile-only (B168,
 no macOS in the lab).
 
+The frontends' idioms (B269). Each tests against the recorded contract fixture
+(`golden-paths-shared/frontend/contract/items.json`, recorded from python/fastapi by
+`scripts/record-frontend-contract-fixture.sh`), and its smoke renders `/items` and `/items/1` from that fixture:
+
+| Path | Routing | Forms | State | Tests | Smoke render |
+|---|---|---|---|---|---|
+| vite-react | React Router 8 (declarative) | controlled inputs; 422 fields beside them | hooks; the client injected by context | jest + testing-library + user-event | the built bundle in jsdom |
+| vue | vue-router 4 (route props) | `v-model`; 422 fields beside them | a Pinia setup store; the client by provide/inject | vitest + @vue/test-utils, the real router | the built bundle in jsdom |
+| angular | Angular router (`:id` bound as an input) | a reactive form; 422 fields beside them | signals; `ItemsService` over `HttpClient` | TestBed under jest (`RouterTestingHarness`, `HttpTestingController`) | the built bundle in jsdom |
+| nextjs | (B269, second half) | | | | server HTML |
+| react-router | (B269, second half) | | | | server HTML |
+| astro | (B269, second half) | | | | server HTML |
+
 ## The integration tier: per language ecosystem, not per framework
 
 Backends belong to the **language**, not the framework: every Python framework uses the same psycopg, so the
@@ -501,6 +514,20 @@ weight (Python first, the long tail last); the clients (10-11) come after the se
   pinned rustc and cargo-llvm-cov. Diffing per-line coverage across five identical runs found the drain test's
   connect-retry branch, covered only when the first connect lost the race with liftoff. The test now waits on the
   server's readiness and connects once: 61.85% on five runs.
+- **B269, first half: the three SPAs (vite-react, vue, angular), 2026-12-04:** on the adapted v2. Each has a list route
+  with loading, empty and error states (the v2 envelope rendered with its code and request id), a detail route by `:id`,
+  and a create form whose 422 field errors show beside their fields. Their component tests answer from the **recorded
+  contract fixture** (eight real FastAPI answers; a re-record is byte-identical): Vite+React 17, Vue 16, Angular 18
+  tests, 100% statements each, and in each path four mutations (no empty state, no field error, no loading state, an
+  envelope without its request id) go Red. Each server proxies `/api` to `GOLDEN_API_URL`, answering the v2 envelope
+  when the backend is missing or down. The smoke (owner: "jsdom render") serves the fixture as the backend and renders
+  `/items` and `/items/1` from the built bundle in jsdom; jsdom runs no `<script type="module">`, so
+  `smoke/render.mjs` evaluates the bundle's ES modules with Node's `vm.SourceTextModule` in jsdom's own context
+  (shown Red on a build whose list hides the item names). Fixes it needed: Node's fetch rejects jsdom's `AbortSignal`
+  (Angular always passes one); scripts resolve against `<base href>`. Packages owner-approved; vue-router is 4.6.5,
+  not 5.5.1 (owner: 5.x wants Vite 7.3+). The runtime audit of all three images is clean. Shared:
+  `golden-paths-shared/frontend/` (`contract/`, `server/api-proxy.mjs`, `smoke/`), with the sync script now carrying its
+  generated mark in a JSON copy as a leading `"_generated"` key.
 
 ## Risks
 

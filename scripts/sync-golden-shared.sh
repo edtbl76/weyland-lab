@@ -30,9 +30,17 @@ comment_for() {
 }
 
 expected() { # expected <lang> <relative file>: the copy's exact content
-  printf '%s GENERATED from golden-paths-shared/%s/%s by scripts/sync-golden-shared.sh: edit the source, not this copy.\n' \
-    "$(comment_for "$2")" "$1" "$2"
-  cat "$shared/$1/$2"
+  local mark="GENERATED from golden-paths-shared/$1/$2 by scripts/sync-golden-shared.sh: edit the source, not this copy."
+  case "$2" in
+    *.json) # JSON has no comments (B269): the mark is the object's first key, so the copy stays valid JSON. The source
+            # must open with a lone "{" line (the recorders write it so).
+      [ "$(head -n 1 "$shared/$1/$2")" = "{" ] || {
+        echo "sync-golden-shared: golden-paths-shared/$1/$2 must start with a lone '{' line" >&2; exit 2; }
+      printf '{\n  "_generated": "%s",\n' "$mark"
+      tail -n +2 "$shared/$1/$2" ;;
+    *) printf '%s %s\n' "$(comment_for "$2")" "$mark"
+       cat "$shared/$1/$2" ;;
+  esac
 }
 
 # The golden-path languages a shared source serves: an ecosystem can span languages (B263, ADR-0021: one Java module
@@ -87,7 +95,9 @@ for langdir in "$shared"/*/; do
     # Orphans (B262): a copy whose header names a source that no longer exists (renamed or removed). Only a file
     # this script generated (its first line is the header) is ever considered; a hand-written file is never touched.
     while IFS= read -r copy; do
-      src="$(head -n 1 -- "$copy" 2>/dev/null | sed -nE 's~^(#|//|;;) GENERATED from golden-paths-shared/'"$lang"'/([^ ]+) by scripts/sync-golden-shared\.sh: edit the source, not this copy\.$~\2~p')"
+      # (a JSON copy carries the mark as its first key, on line 2)
+      src="$(head -n 2 -- "$copy" 2>/dev/null | sed -nE -e '1s~^(#|//|;;) GENERATED from golden-paths-shared/'"$lang"'/([^ ]+) by scripts/sync-golden-shared\.sh: edit the source, not this copy\.$~\2~p' \
+                                               -e '2s~^  "_generated": "GENERATED from golden-paths-shared/'"$lang"'/([^ ]+) by scripts/sync-golden-shared\.sh: edit the source, not this copy\.",$~\1~p')"
       [ -n "$src" ] || continue
       [ ! -f "$shared/$lang/$src" ] || skipped "$src" || continue          # gone at the source, or now skipped here
       if [ "$mode" = --check ]; then

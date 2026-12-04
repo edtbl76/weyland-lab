@@ -6,6 +6,7 @@ import { readFile } from 'node:fs/promises';
 import { join, extname, normalize } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import client from 'prom-client';
+import { proxyApi } from './server/api-proxy.mjs';
 
 const SERVICE_NAME = 'golden-frontend-angular';
 const DIST = fileURLToPath(new URL('./dist/golden-frontend-angular/browser/', import.meta.url));
@@ -30,6 +31,7 @@ const sendJson = (res, obj) => {
 };
 
 const server = createServer(async (req, res) => {
+  if (await proxyApi(req, res)) return undefined;
   const url = (req.url || '/').split('?')[0];
 
   if (url === '/health') return sendJson(res, { status: 'ok' });
@@ -61,6 +63,7 @@ const server = createServer(async (req, res) => {
   }
 });
 
-server.listen(8080, '0.0.0.0', () => {
-  console.log(`${SERVICE_NAME} listening on :8080`);
+const PORT = Number(process.env.PORT ?? 8080);
+server.listen(PORT, '0.0.0.0', () => {
+  console.log(`${SERVICE_NAME} listening on :${PORT}`);
 });
