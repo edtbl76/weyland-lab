@@ -187,8 +187,8 @@ whose tests pass (30, 100%) and whose image passes the same smoke.
 - **B163** — deepen all 48 paths to deep contract v2: Python (B260, B261) and Node (B262) are done, and B263's Java batch
   (Spring Boot, Quarkus, Micronaut: `golden-integration: jvm OK (3 path(s))` against real backends, 2026-11-29) and
   its second batch (Ktor, http4s, Ring, Compojure: `kotlin OK`, `scala OK`, `clojure OK (2 path(s))`); Go (B264, CI
-  #758/#760) and Rust (B265, CI #763); .NET, Ruby and PHP (B266, CI #768 and #772) and the BEAM (B267, CI #772), below.
-  The rest are B268-B270.
+  #758/#760) and Rust (B265, CI #763); .NET, Ruby and PHP (B266, CI #768 and #772), the BEAM (B267, CI #772) and the long tail
+  (B268, CI #789/#790), below. The rest are B269-B270.
 
 **B266 in CI #768 (49fc24d4, 2026-12-01)**, read from the step logs:
 
@@ -226,3 +226,26 @@ gives every connection 5 s), so it holds the request 6 s and now fails without t
 `kubectl apply` (a raw `"` in the YAML, CI #769) and were then OOMKilled at 256Mi with two VMs (CI #770, read from
 kube-state-metrics); the race test without the advisory lock (3/3 per language: `42P07` / `23505`); an integration
 client made a runtime dependency (`integration client redix is in the release`).
+
+**B268 in CI #789 (7bdb168d) and #790 (d4fe730d), 2026-12-03**, read from the step logs: the long tail, ten paths, every
+one Postgres only.
+
+```
+test-<lang>        self-check OK: <lang> propagated the deliberate failure (exit 1)      (all ten)
+coverage ratchet   swift 97.03 (+ mobile/swift-ios 100.00), dart 75.60, haskell 77.92, julia 98.58, perl 92.5,
+                   r 80.58, lua 96.35, ada 97.47, c 98.10, cpp 96.90   (held or recorded)
+integration-<lang> ok 1 - the migration takes the same advisory lock as every other ecosystem
+                   ok 2 - Postgres stores items across a reopen
+                   ok 3 - concurrent opens migrate the table once
+                   ok 4 - the handler on Postgres
+                   golden-integration: <lang> OK (1 path(s))   (perl lua julia r dart swift haskell ada c: #789; cpp: #790)
+golden-path-smoke  swift/vapor-app dart/shelf haskell/scotty julia/oxygen perl/mojolicious r/plumber lua/openresty
+                   ada/aws c/libmicrohttpd cpp/httplib: SMOKE OK
+```
+
+Watched failing on the way: the drain without the in-flight wait (AWS and libmicrohttpd cut the request: their stop
+does not drain; cpp-httplib's does, so its test fails instead when the store closes first); the race test without the
+advisory lock (3/3 for Ada, C and C++; Haskell 2/3); test-swift OOMKilled building SwiftPM's coverage JSON (CI #784);
+the Ada image unbuildable from a comment on its `FROM` line (CI #787); integration-cpp OOMKilled compiling libpqxx
+under the 2Gi default (CI #789, reproduced locally); and two CI flakes traced to their causes, not retried: a test stub
+that raced its writer (CI #785/#786) and rocket's coverage depending on a connect-retry race (CI #788).
