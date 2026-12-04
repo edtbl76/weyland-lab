@@ -31,7 +31,7 @@ java:golden-paths/java/quarkus	43.3
 java:golden-paths/java/micronaut	39.6
 rust:golden-paths/rust/axum	64.62
 rust:golden-paths/rust/actix	65.04
-rust:golden-paths/rust/rocket	61.45
+rust:golden-paths/rust/rocket	61.85
 dotnet:golden-paths/dotnet/aspnet	56.82
 ruby:golden-paths/ruby/rails	88.66
 ruby:golden-paths/ruby/sinatra	85.77
@@ -48,3 +48,5 @@ swift:golden-paths/swift/vapor-app	97.03
 swift:golden-paths/mobile/swift-ios	100.00
 haskell:golden-paths/haskell/scotty	77.92
 ada:golden-paths/ada/aws	97.47
+c:golden-paths/c/libmicrohttpd	98.10
+cpp:golden-paths/cpp/httplib	96.90
