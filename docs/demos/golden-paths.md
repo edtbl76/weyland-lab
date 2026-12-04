@@ -188,7 +188,7 @@ whose tests pass (30, 100%) and whose image passes the same smoke.
   (Spring Boot, Quarkus, Micronaut: `golden-integration: jvm OK (3 path(s))` against real backends, 2026-11-29) and
   its second batch (Ktor, http4s, Ring, Compojure: `kotlin OK`, `scala OK`, `clojure OK (2 path(s))`); Go (B264, CI
   #758/#760) and Rust (B265, CI #763); .NET, Ruby and PHP (B266, CI #768 and #772), the BEAM (B267, CI #772) and the long tail
-  (B268, CI #789/#790) and the frontends (B269, CI #792/#793), below. B270 (mobile) is the last.
+  (B268, CI #789/#790), the frontends (B269, CI #792/#793) and the mobile clients (B270, CI #794/#795), below.
 
 **B266 in CI #768 (49fc24d4, 2026-12-01)**, read from the step logs:
 
@@ -270,3 +270,25 @@ a build that renders no item elements (the names were still in Next's RSC payloa
 ES modules until `render.mjs` evaluated them with `vm.SourceTextModule`; Node's fetch rejecting Angular's jsdom
 `AbortSignal`; Angular's scripts resolving against `/items/` instead of `<base href>`. Found on the way: react-router
 8.5.0's two HIGH SSR advisories, fixed by an owner-approved re-lock at 8.5.2.
+
+**B270 in CI #795 (575d3853), 2026-12-04**, read from the step logs: the mobile clients on the adapted v2, each tested
+over the same recorded contract fixture. Widget and component level only: no emulator, simulator or device runs.
+
+```
+test-flutter        +19 ~1: All tests passed!        coverage held: flutter:golden-paths/mobile/flutter = 100.00%
+                    ✓ Built build/web
+test-react-native   Tests: 16 passed, 16 total       coverage held: react-native:golden-paths/mobile/react-native = 100%
+                    Exported: dist
+test-swift-tokamak  Executed 21 tests, with 0 failures    Bundle generation finished successfully
+test-swift          [25/25] Testing AppTests... (swift-ios: 24, plus the gated selfcheck)
+                    coverage held: swift:golden-paths/mobile/swift-ios = 100.00%
+                    (its SwiftUI screens are never compiled in the lab: no macOS, B168)
+sonar-gate          OK
+```
+
+Watched failing on the way: four mutations per client (no empty state, no field error, no loading state or a reload
+that keeps the stale list, an envelope without its request id), each Red; every selfcheck; CI #794 (82a134c1) red on
+the new Flutter coverage ratchet, 100% to 99.38%: the formatter had put the "No tags." branch on its own line, and no
+test showed a tagless item (now one does, with the recorded `create_second` item). Also found: the scaffolder refused
+every mobile path (no Dockerfile) and a scaffolded frontend kept "edit the source" in its JSON fixture copy; both
+fixed (owner-approved), and a scaffold of each mobile client passes its lane in its CI image.
