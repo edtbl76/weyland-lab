@@ -50,3 +50,5 @@ haskell:golden-paths/haskell/scotty	77.92
 ada:golden-paths/ada/aws	97.47
 c:golden-paths/c/libmicrohttpd	98.10
 cpp:golden-paths/cpp/httplib	96.90
+react:golden-paths/frontend/angular	100
+react:golden-paths/frontend/vue	100

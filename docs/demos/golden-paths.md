@@ -188,7 +188,7 @@ whose tests pass (30, 100%) and whose image passes the same smoke.
   (Spring Boot, Quarkus, Micronaut: `golden-integration: jvm OK (3 path(s))` against real backends, 2026-11-29) and
   its second batch (Ktor, http4s, Ring, Compojure: `kotlin OK`, `scala OK`, `clojure OK (2 path(s))`); Go (B264, CI
   #758/#760) and Rust (B265, CI #763); .NET, Ruby and PHP (B266, CI #768 and #772), the BEAM (B267, CI #772) and the long tail
-  (B268, CI #789/#790), below. The rest are B269-B270.
+  (B268, CI #789/#790) and the frontends (B269, CI #792/#793), below. B270 (mobile) is the last.
 
 **B266 in CI #768 (49fc24d4, 2026-12-01)**, read from the step logs:
 
@@ -249,3 +249,24 @@ advisory lock (3/3 for Ada, C and C++; Haskell 2/3); test-swift OOMKilled buildi
 the Ada image unbuildable from a comment on its `FROM` line (CI #787); integration-cpp OOMKilled compiling libpqxx
 under the 2Gi default (CI #789, reproduced locally); and two CI flakes traced to their causes, not retried: a test stub
 that raced its writer (CI #785/#786) and rocket's coverage depending on a connect-retry race (CI #788).
+
+**B269 in CI #792 (424a30ec) and #793 (d7292f0c), 2026-12-04**, read from the step logs: the six frontends on the
+adapted v2, each smoke serving the recorded contract fixture (eight real python/fastapi answers) as its backend.
+
+```
+test-node          self-check OK: react propagated the deliberate failure (exit 1)
+                   self-check OK: nextjs propagated the deliberate failure (exit 1)
+                   coverage held: vite-react, astro, react-router, nextjs 100%; angular, vue recorded 100%
+golden-path-smoke  frontend/angular frontend/vite-react frontend/vue:
+                     SMOKE OK: image serves; /items and /items/1 render the contract fixture (spa)
+                   frontend/nextjs frontend/react-router frontend/astro:
+                     SMOKE OK: image serves; /items and /items/1 render the contract fixture (ssr)
+sonar-gate         OK (the two render.mjs hotspots reviewed SAFE, with the reason)
+```
+
+Watched failing on the way: four mutations per frontend (no empty state, no field error, no loading state, an envelope
+without its request id), each Red; the SPA smoke against a build whose list hides the item names; the SSR smoke against
+a build that renders no item elements (the names were still in Next's RSC payload); jsdom refusing to run the bundles'
+ES modules until `render.mjs` evaluated them with `vm.SourceTextModule`; Node's fetch rejecting Angular's jsdom
+`AbortSignal`; Angular's scripts resolving against `/items/` instead of `<base href>`. Found on the way: react-router
+8.5.0's two HIGH SSR advisories, fixed by an owner-approved re-lock at 8.5.2.
