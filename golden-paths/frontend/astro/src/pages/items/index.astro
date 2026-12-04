@@ -1,0 +1,25 @@
+---
+// The list page (adapted v2): the frontmatter loads the items on the server (so the HTML carries them); ItemsView
+// renders the page, the empty state or the v2 envelope without any client JavaScript; the create form is the page's
+// one island (React, hydrated on load). B269.
+import { CreateItemForm } from '../../components/CreateItemForm';
+import { ItemsView } from '../../components/ItemsView';
+import { loadList } from '../../lib/items';
+
+const loaded = await loadList();
+---
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Items · golden-frontend-astro</title>
+  </head>
+  <body>
+    <main>
+      <h1>Items</h1>
+      <ItemsView loaded={loaded} />
+      <h2>New item</h2>
+      <CreateItemForm client:load />
+    </main>
+  </body>
+</html>

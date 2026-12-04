@@ -4,7 +4,7 @@
 import tseslint from 'typescript-eslint';
 
 export default [
-  { ignores: ['node_modules/**', 'coverage/**', 'dist/**', 'build/**', '.next/**', '.astro/**', 'selfcheck/**', '**/*.astro'] },
+  { ignores: ['node_modules/**', 'coverage/**', 'dist/**', 'build/**', '.next/**', '.astro/**', '.react-router/**', 'selfcheck/**', '**/*.astro'] },
   ...tseslint.configs.recommended,
   { rules: { 'no-unused-vars': 'off', '@typescript-eslint/no-unused-vars': 'warn' } },
 ];

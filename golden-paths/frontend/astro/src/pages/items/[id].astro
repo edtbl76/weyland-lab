@@ -1,0 +1,19 @@
+---
+// The detail page (adapted v2): its [id] param, loaded on the server; ItemView renders the item or the v2 envelope.
+import { ItemView } from '../../components/ItemView';
+import { loadItem } from '../../lib/items';
+
+const loaded = await loadItem(Astro.params.id ?? '');
+---
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Item · golden-frontend-astro</title>
+  </head>
+  <body>
+    <main>
+      <ItemView loaded={loaded} />
+    </main>
+  </body>
+</html>

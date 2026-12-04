@@ -33,10 +33,14 @@ done
 curl -sf "$base/hello" | grep -q 'hello, weyland' || fail "/hello did not carry the greeting"
 
 # The list route renders both recorded items; the detail route renders item 1 with its tags.
+# For SSR the rendered markup must carry the item element (data-testid="item-1"), not only its text: a framework's
+# serialised data payload (Next's RSC, React Router's loader data) holds the names too, without rendering them.
 if [ "$mode" = ssr ]; then
   list="$(curl -sf "$base/items")" || fail "/items did not answer"
+  printf '%s' "$list" | grep -q 'data-testid="item-1"' || fail "/items rendered no item element"
   for text in widget gadget; do printf '%s' "$list" | grep -q "$text" || fail "/items did not render $text"; done
   detail="$(curl -sf "$base/items/1")" || fail "/items/1 did not answer"
+  printf '%s' "$detail" | grep -q 'data-testid="item-1"' || fail "/items/1 rendered no item element"
   for text in widget blue small; do printf '%s' "$detail" | grep -q "$text" || fail "/items/1 did not render $text"; done
 else
   node --experimental-vm-modules "$here/render.mjs" "$base/items" widget gadget || fail "/items did not render in jsdom"

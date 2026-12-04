@@ -106,9 +106,9 @@ The frontends' idioms (B269). Each tests against the recorded contract fixture
 | vite-react | React Router 8 (declarative) | controlled inputs; 422 fields beside them | hooks; the client injected by context | jest + testing-library + user-event | the built bundle in jsdom |
 | vue | vue-router 4 (route props) | `v-model`; 422 fields beside them | a Pinia setup store; the client by provide/inject | vitest + @vue/test-utils, the real router | the built bundle in jsdom |
 | angular | Angular router (`:id` bound as an input) | a reactive form; 422 fields beside them | signals; `ItemsService` over `HttpClient` | TestBed under jest (`RouterTestingHarness`, `HttpTestingController`) | the built bundle in jsdom |
-| nextjs | (B269, second half) | | | | server HTML |
-| react-router | (B269, second half) | | | | server HTML |
-| astro | (B269, second half) | | | | server HTML |
+| nextjs | App Router (`items/[id]`) | a server action via `useActionState`; 422 fields beside them | server components; `loading.tsx` | jest: server components and the action (server), the form (client) | server HTML |
+| react-router | framework mode file routes (`items.$id`) | `<Form>` to the route action; 422 fields as action data | loaders and actions; `useNavigation`, `HydrateFallback` | jest: loaders and action with real Requests (server), `createRoutesStub` (client) | server HTML |
+| astro | file pages (`items/[id].astro`) | a **React island** (`client:load`) through the `/api` proxy; 422 fields beside them | content-first: server-rendered views; the island's own state | jest: the loads and the proxy (server), the island and views (client) | server HTML |
 
 ## The integration tier: per language ecosystem, not per framework
 
@@ -528,6 +528,23 @@ weight (Python first, the long tail last); the clients (10-11) come after the se
   not 5.5.1 (owner: 5.x wants Vite 7.3+). The runtime audit of all three images is clean. Shared:
   `golden-paths-shared/frontend/` (`contract/`, `server/api-proxy.mjs`, `smoke/`), with the sync script now carrying its
   generated mark in a JSON copy as a leading `"_generated"` key.
+- **B269, second half: the three SSR frontends (nextjs, react-router, astro), 2026-12-04:** on the adapted v2, each in
+  its framework's server idiom: Next.js server components plus a server action through `useActionState`, React Router
+  loaders and an action (`<Form>`, `useNavigation`, `HydrateFallback`), and Astro server-rendered pages with one React
+  island (`@astrojs/react`, owner-approved) posting through an `/api` endpoint. The issue's SSR edge case is met: each
+  tests its SERVER path (server components, loaders, actions and the proxy called with the recorded contract fixture)
+  and its CLIENT path (the client form, `createRoutesStub`, the island). Next.js 20, React Router 23, Astro 25 tests,
+  100% statements each, four mutations Red in each path. The shared SSR smoke now requires the rendered item element
+  (`data-testid="item-1"`), not just the names (Next's RSC payload and React Router's loader data carry them unrendered);
+  shown Red on a build whose list renders no item elements. React Router's component tests run in a small jsdom
+  environment with Node's Fetch classes (`test/jsdom-with-fetch.mjs`), since Jest 29's jsdom has none. Astro's test
+  libraries (testing-library, jest-environment-jsdom) owner-approved, the same versions the React paths use. Astro has
+  no client loading state for its server-rendered pages (a page load is the browser's own); its island's pending submit
+  is its loading state.
+  **Security, found on the way:** the React Router path ran react-router 8.5.0, with two HIGH runtime advisories on its
+  SSR server (GHSA-2rq8-3rm6-2w8f, GHSA-qhgm-jj2j-75wj); re-locked at 8.5.2 (owner-approved) with
+  `npm install --before`, since its packages pin each other exactly and neither `npm install` nor `npm update` could move
+  the old lock. Runtime audit 4 high to 0; full audit 15 to 3, none high.
 
 ## Risks
 

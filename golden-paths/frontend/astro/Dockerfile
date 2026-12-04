@@ -12,7 +12,8 @@ RUN adduser -D -u 10001 appuser && apk add --no-cache curl
 COPY package.json package-lock.json ./
 RUN npm ci --omit=dev --no-audit --no-fund --loglevel=error
 COPY --from=build /app/dist ./dist
-COPY smoke.sh ./
+COPY smoke ./smoke
+COPY contract/items.json ./contract/items.json
 USER 10001
 EXPOSE 8080
 ENV HOST=0.0.0.0 PORT=8080

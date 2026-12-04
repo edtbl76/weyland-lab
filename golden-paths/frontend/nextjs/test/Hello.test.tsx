@@ -1,6 +1,6 @@
-// Contract self-test (Next.js). The route handlers are SSR/runtime-verified by the smoke; the jest
-// lane tests the pure demo component + the shared greeting (no Next server runtime pulled into jest).
+// Contract self-test (Next.js): the demo greeting, the home page, and the shared greeting payload.
 import { render, screen } from '@testing-library/react';
+import Page from '../app/page';
 import { Hello } from '../components/Hello';
 import { greeting, SERVICE_NAME } from '../lib/greeting';
 
@@ -16,4 +16,10 @@ test('passes props', () => {
 
 test('greeting is the known payload', () => {
   expect(greeting()).toEqual({ service: SERVICE_NAME, message: 'hello, weyland' });
+});
+
+test('the home page shows the greeting and links to the items', () => {
+  render(<Page />);
+  expect(screen.getByRole('heading')).toHaveTextContent('hello, weyland');
+  expect(screen.getByRole('link', { name: 'Items' })).toHaveAttribute('href', '/items');
 });

@@ -1,1 +1,1 @@
-sh smoke.sh
+sh smoke/frontend_smoke.sh ssr node server.js

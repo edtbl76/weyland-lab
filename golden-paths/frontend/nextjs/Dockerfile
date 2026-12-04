@@ -12,7 +12,8 @@ WORKDIR /app
 RUN adduser -D -u 10001 appuser && apk add --no-cache curl
 COPY --from=build /app/.next/standalone ./
 COPY --from=build /app/.next/static ./.next/static
-COPY smoke.sh ./
+COPY smoke ./smoke
+COPY contract/items.json ./contract/items.json
 USER 10001
 EXPOSE 8080
 ENV PORT=8080 HOSTNAME=0.0.0.0
