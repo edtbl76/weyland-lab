@@ -54,3 +54,11 @@ def test_the_summary_line_counts_outcomes():
     report = _report([mr.Outcome(ci, mr.FIXED, "x"), mr.Outcome(ci, mr.NOT_FIXED, "y")])
     assert cli.summary_line(report) == "2 item(s): 1 fixed by an allowlisted retry, 1 not fixed"
     assert cli.summary_line(_report([])) == "quiet night"
+
+
+def test_a_recurring_incident_is_not_commented_again_every_morning():
+    # EMA-359 follow-up (2026-12-05): every open incident is now collected each morning; one already reported on an
+    # earlier night is a RECURRING item. The Slack report lists it every morning; Linear gets no daily repeat comment.
+    inc = mc.Failure("incidents", "incident:EMA-359", "Incident EMA-359", "x", extra={"identifier": "EMA-359"})
+    report = _report([mr.Outcome(inc, mr.RECURRING, "seen on earlier nights (2026-11-24: not fixed)")])
+    assert cli.linear_comments(report) == {}

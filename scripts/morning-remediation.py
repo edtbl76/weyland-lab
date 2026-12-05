@@ -47,7 +47,9 @@ def linear_comments(report) -> dict:
     out = {}
     for o in report.outcomes:
         ident = o.item.extra.get("identifier") if o.item.source == "incidents" else None
-        if ident:
+        # every open incident is collected each morning (EMA-359): one already reported on an earlier night is
+        # RECURRING, listed in the Slack report daily but not commented on again
+        if ident and o.result != mr.RECURRING:
             out[ident] = (f"**Morning remediation (B243), {report.date}: {o.result}**\n\n"
                           + (f"Diagnosis ({o.classification}): {o.diagnosis}\n\n" if o.diagnosis else "")
                           + (f"Action: {o.action}\n\n" if o.action else "") + f"Outcome: {o.detail}")

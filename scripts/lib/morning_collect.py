@@ -144,12 +144,38 @@ def parse_glitchtip(rows: list, since: float) -> list:
     return out
 
 
-def parse_linear(issues: list, since: float) -> list:
+def alert_labels(description: str) -> dict:
+    """The alert's labels from the table U14 writes into an incident (`| alertname | DagsterJobStale |`). A plain split,
+    not a regex: incident text is untrusted, and a backtracking pattern over it is a denial-of-service hotspot."""
+    labels = {}
+    for line in (description or "").splitlines():
+        row = line.strip()
+        if len(row) < 2 or row[0] != "|" or row[-1] != "|":
+            continue
+        cells = [c.strip() for c in row[1:-1].split("|")]
+        if len(cells) == 2 and cells[0] != "Label" and cells[0].replace("_", "").isalnum():
+            labels[cells[0]] = cells[1]
+    return labels
+
+
+def parse_linear(issues: list) -> list:
+    """Every OPEN Auto-Filed incident, whenever it was filed (EMA-359, 2026-12-05: one left open for 11 days was looked
+    at only on the morning it was filed). Its evidence is the incident's own text, which names what fired and on what;
+    the alert's labels close it, as the line a report shows. A repeat is the runner's RECURRING item, not a new triage."""
     closed = ("canceled", "completed")   # a closed incident needs nothing (2026-11-25: EMA-360 was commented after cancel)
-    return [Failure("incidents", f"incident:{i['identifier']}", f"Incident {i['identifier']}: {i['title']}",
-                    f"state {(i.get('state') or {}).get('name')}", i.get("url", ""),
-                    extra={"identifier": i["identifier"]})
-            for i in issues if iso_to_epoch(i["createdAt"]) >= since and (i.get("state") or {}).get("type") not in closed]
+    out = []
+    for i in issues:
+        state = i.get("state") or {}
+        if state.get("type") in closed:
+            continue
+        description = i.get("description") or ""
+        labels = alert_labels(description)
+        evidence = scrub(description) if description.strip() else "the incident has no description"
+        tail = ", ".join(f"{k}={v}" for k, v in labels.items()) or "no alert labels in the description"
+        out.append(Failure("incidents", f"incident:{i['identifier']}", f"Incident {i['identifier']}: {i['title']}",
+                           f"{evidence}\nstate {state.get('name')}; alert labels: {scrub(tail)}", i.get("url", ""),
+                           extra={"identifier": i["identifier"], "labels": labels}))
+    return out
 
 
 def parse_dependabot(repo: str, alerts: list, since: float) -> list:
@@ -373,14 +399,15 @@ def fetch_incidents(since: float):
     key = os.environ.get("LINEAR_API_KEY_RO")
     if not key:
         raise SourceUnavailable("LINEAR_API_KEY_RO not set")
-    iso = datetime.datetime.fromtimestamp(since, tz=datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
-    query = ('query($since: DateTimeOrDuration!){issues(first: 50, filter: {project: {name: {eq: "Weyland Auto-Filed"}}, '
-             'createdAt: {gte: $since}}){nodes{identifier title url createdAt state{name type}}}}')
+    # every OPEN incident, not only the night's new ones (EMA-359); `since` is the collector's shared signature
+    query = ('{issues(first: 50, filter: {project: {name: {eq: "Weyland Auto-Filed"}}, '
+             'state: {type: {nin: ["canceled", "completed"]}}}){nodes{identifier title url createdAt description '
+             'state{name type}}}}')
     data = _http_json("https://api.linear.app/graphql", {"Content-Type": "application/json", "Authorization": key},
-                      json.dumps({"query": query, "variables": {"since": iso}}).encode())
+                      json.dumps({"query": query}).encode())
     if data.get("errors"):
         raise SourceUnavailable(f"Linear: {data['errors'][0].get('message')}")
-    return parse_linear(data["data"]["issues"]["nodes"], since)
+    return parse_linear(data["data"]["issues"]["nodes"])
 
 
 def active_repos() -> list:

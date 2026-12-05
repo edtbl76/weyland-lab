@@ -8,6 +8,7 @@ cannot be read is reported as NOT CHECKED, never as "nothing broke", and evidenc
 """
 import base64
 import importlib.util
+import json
 import pathlib
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
@@ -103,7 +104,7 @@ def test_glitchtip_issues_seen_in_the_window_and_unresolved_count_new_ones_marke
 def test_auto_filed_incidents_in_the_window_become_failures():
     issues = [{"identifier": "EMA-900", "title": "[alert] KubeJobFailed", "url": "https://linear/EMA-900",
                "createdAt": "2026-11-24T02:00:00Z", "state": {"name": "Triage"}}]
-    out = mc.parse_linear(issues, since=mc.iso_to_epoch("2026-11-23T12:00:00Z"))
+    out = mc.parse_linear(issues)
     assert out[0].key == "incident:EMA-900" and out[0].link == "https://linear/EMA-900"
 
 
@@ -239,7 +240,7 @@ def test_a_canceled_or_done_incident_is_not_collected():
                "state": {"name": "Done", "type": "completed"}},
               {"identifier": "EMA-359", "title": "real", "url": "u", "createdAt": "2026-11-24T15:05:07Z",
                "state": {"name": "Todo", "type": "unstarted"}}]
-    assert [f.key for f in mc.parse_linear(issues, since=0)] == ["incident:EMA-359"]
+    assert [f.key for f in mc.parse_linear(issues)] == ["incident:EMA-359"]
 
 
 def test_a_failed_run_of_a_job_the_code_no_longer_defines_is_dropped_with_its_glitchtip_reports():
@@ -254,3 +255,60 @@ def test_a_failed_run_of_a_job_the_code_no_longer_defines_is_dropped_with_its_gl
                mc.Failure("glitchtip", "glitchtip:weyland-dagster/X-185", "a real error", "")]
     failures, _ = mc.collect(0, {"dagster": lambda _s: mc.parse_dagster(rows), "glitchtip": lambda _s: reports})
     assert [f.key for f in failures] == ["dagster:real_job", "glitchtip:weyland-dagster/X-185"]
+
+
+# --- incidents carry what the alert said (EMA-359, 2026-12-05) ------------------------------------------------------
+# Live: EMA-359 (DagsterJobStale on registrations_reconcile_job) was triaged on 11-24 from "state Todo" alone. Its
+# description names the job, but the query never fetched it, so both comments said the job was unknown. It then stayed
+# open 11 days and was never looked at again, because only incidents CREATED in the window were collected.
+_EMA_359 = ("**Dagster job registrations_reconcile_job has no success in 779355s (budget 691200s)**\n\n"
+            "registrations_reconcile_job has not completed successfully within its expected cadence.\n\n"
+            "Started: 2026-11-24T11:15:03Z\n\n| Label | Value |\n| -- | -- |\n| alertname | DagsterJobStale |\n"
+            "| job_name | registrations_reconcile_job |\n| namespace | weyland |\n| severity | critical |\n\n"
+            "Opened by the n8n workflow `alert-to-linear` (U14).\n\nalert-fingerprint: 779c5c8b78fadb02")
+
+
+def _incident(**over):
+    base = {"identifier": "EMA-359", "title": "U14 incident — DagsterJobStale (weyland)", "url": "u",
+            "createdAt": "2026-11-24T10:30:34Z", "state": {"name": "Todo", "type": "unstarted"},
+            "description": _EMA_359}
+    return {**base, **over}
+
+
+def test_an_incident_s_evidence_is_its_description_and_its_alert_labels_are_kept():
+    [f] = mc.parse_linear([_incident()])
+    assert "registrations_reconcile_job has no success" in f.evidence
+    assert f.extra["labels"] == {"alertname": "DagsterJobStale", "job_name": "registrations_reconcile_job",
+                                 "namespace": "weyland", "severity": "critical"}
+    assert "job_name=registrations_reconcile_job" in f.evidence.splitlines()[-1]
+
+
+def test_an_incident_description_is_scrubbed_of_secret_shaped_text():
+    [f] = mc.parse_linear([_incident(description="token=ghp_abcdefghijklmnopqrstuvwxyz0123456789 leaked")])
+    assert "leaked" in f.evidence                                       # the description IS the evidence...
+    assert "ghp_abcdefghijklmnopqrstuvwxyz0123456789" not in f.evidence  # ...with the secret-shaped text removed
+
+
+def test_an_incident_without_a_description_says_so_never_an_empty_evidence():
+    [f] = mc.parse_linear([_incident(description=None)])
+    assert "no description" in f.evidence and f.extra["labels"] == {}
+
+
+def test_an_open_incident_filed_before_the_window_is_still_collected():
+    old = _incident(createdAt="2026-11-24T10:30:34Z")
+    assert [f.key for f in mc.parse_linear([old])] == ["incident:EMA-359"]
+
+
+def test_the_incident_query_asks_for_descriptions_of_every_open_incident(monkeypatch):
+    seen = {}
+
+    def fake(url, headers, body=None):
+        seen["query"] = json.loads(body)["query"]
+        return {"data": {"issues": {"nodes": []}}}
+
+    monkeypatch.setenv("LINEAR_API_KEY_RO", "k")
+    monkeypatch.setattr(mc, "_http_json", fake)
+    assert mc.fetch_incidents(since=0) == []
+    assert "description" in seen["query"]
+    assert "createdAt: {gte" not in seen["query"]                       # not only the night's new ones
+    assert 'type: {nin: ["canceled", "completed"]}' in seen["query"]    # every open one
