@@ -64,6 +64,10 @@ steps:
     image: julia:1.11.9   # B268: pinned (it floated on 1.11)
     environment:
       LANG_JUNIT_DIR: reports/junit
+      # Julia precompiles with one worker per CPU thread: 33 on timberback's 32 CPUs, which brought the lane within
+      # 250-400 MiB of the 2Gi LimitRange cap (anon peak 1656-1785 MiB measured as 32 threads; 1400 MiB at 4) and the
+      # kernel OOM killer took test-julia in CI #800 (exit 137 during precompile, 2026-12-05). Capped at 4.
+      JULIA_NUM_PRECOMPILE_TASKS: "4"
     commands:
       - bash scripts/run-lang-tests.sh julia --self-check
       - bash scripts/run-lang-tests.sh julia
@@ -72,6 +76,11 @@ steps:
   - name: scan-julia
     when: [{event: [manual, cron], evaluate: 'SMOKE_ONLY != "smoke" && RUN_FIXTURES != "0" && (FIXTURE_LANES == "" || (" " + FIXTURE_LANES + " ") contains " julia ")'}]
     image: julia:1.11.9
+    environment:
+      # Julia precompiles with one worker per CPU thread: 33 on timberback's 32 CPUs, which brought the lane within
+      # 250-400 MiB of the 2Gi LimitRange cap (anon peak 1656-1785 MiB measured as 32 threads; 1400 MiB at 4) and the
+      # kernel OOM killer took test-julia in CI #800 (exit 137 during precompile, 2026-12-05). Capped at 4.
+      JULIA_NUM_PRECOMPILE_TASKS: "4"
     commands:
       - bash scripts/run-lang-scan.sh julia
 

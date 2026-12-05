@@ -341,6 +341,10 @@ steps:
     environment:
       LANG_JUNIT_DIR: reports/junit
       GOLDEN_DATABASE_URL: postgresql://postgres:golden@postgres:5432/golden
+      # Julia precompiles with one worker per CPU thread: 33 on timberback's 32 CPUs, which brought the lane within
+      # 250-400 MiB of the 2Gi LimitRange cap (anon peak 1656-1785 MiB measured as 32 threads; 1400 MiB at 4) and the
+      # kernel OOM killer took test-julia in CI #800 (exit 137 during precompile, 2026-12-05). Capped at 4.
+      JULIA_NUM_PRECOMPILE_TASKS: "4"
     commands:
       - sh scripts/ci/apt-install.sh --no-install-recommends perl
       - bash scripts/ci/golden-integration.sh julia
