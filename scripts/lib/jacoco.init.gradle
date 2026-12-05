@@ -1,0 +1,14 @@
+// coverage-ratchet.sh (B163): JaCoCo on a Gradle project without touching its build: the built-in jacoco plugin at the
+// owner-approved 0.8.16, a CSV report after the tests.
+allprojects {
+    apply plugin: 'jacoco'
+    jacoco { toolVersion = '0.8.16' }
+    tasks.withType(Test).configureEach { finalizedBy 'jacocoTestReport' }
+    tasks.matching { it.name == 'jacocoTestReport' }.configureEach {
+        reports {
+            csv.required = true
+            xml.required = false
+            html.required = false
+        }
+    }
+}

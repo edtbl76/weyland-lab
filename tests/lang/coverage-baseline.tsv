@@ -54,3 +54,7 @@ react:golden-paths/frontend/angular	100
 react:golden-paths/frontend/vue	100
 flutter:golden-paths/mobile/flutter	100
 react-native:golden-paths/mobile/react-native	100
+kotlin:golden-paths/kotlin/ktor	53.0
+scala:golden-paths/scala/http4s	44.7
+clojure:golden-paths/clojure/compojure	84.02
+clojure:golden-paths/clojure/ring	83.93

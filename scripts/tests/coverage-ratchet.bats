@@ -554,3 +554,109 @@ STUB
   run bash "$R" measure react-native "$SANDBOX/p"
   [ "$status" -eq 0 ] && [ "$output" = "97.5" ] || { echo "$output"; return 1; }
 }
+
+# ── B163 close-out: the JVM paths outside Java. Each stub writes what its real tool wrote in the lane image
+#    (observed 2026-12-04): Gradle's jacoco plugin CSV, JaCoCo's CLI CSV, cloverage's lcov. ─────────────────────────
+
+@test "kotlin, scala and clojure now have coverage extractors (B163)" {
+  local lang
+  for lang in kotlin scala clojure; do
+    run bash "$R" --supports "$lang"
+    [ "$status" -eq 0 ] || { echo "no coverage extractor for $lang"; return 1; }
+  done
+}
+
+@test "kotlin: JaCoCo through an init script; the CSV's INSTRUCTION counters, as java's (B163)" {
+  mkdir -p "$SANDBOX/p"
+  # writes the report only when handed the jacoco init script, as Gradle 8.10 with the built-in plugin does
+  cat > "$STUB_DIR/gradle" <<'STUB'
+#!/usr/bin/env bash
+init=""; while [ $# -gt 0 ]; do [ "$1" = "--init-script" ] && init="$2"; shift; done
+[ -f "$init" ] && grep -q "toolVersion = '0.8.16'" "$init" || exit 64
+mkdir -p build/reports/jacoco/test
+printf 'GROUP,PACKAGE,CLASS,INSTRUCTION_MISSED,INSTRUCTION_COVERED,BRANCH_MISSED,BRANCH_COVERED,LINE_MISSED,LINE_COVERED\ng,a,A,30,70,0,0,3,7\ng,b,B,20,30,0,0,2,3\n' > build/reports/jacoco/test/jacocoTestReport.csv
+STUB
+  chmod +x "$STUB_DIR/gradle"
+  run bash "$R" measure kotlin "$SANDBOX/p"
+  [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+  [ "$output" = "66.7" ] || { echo "$output"; return 1; }
+}
+
+@test "kotlin: an earlier run's report is never read; no fresh report is a BROKEN ratchet (B163)" {
+  mkdir -p "$SANDBOX/p/build/reports/jacoco/test"
+  printf 'GROUP,PACKAGE,CLASS,INSTRUCTION_MISSED,INSTRUCTION_COVERED\ng,a,A,0,100\n' > "$SANDBOX/p/build/reports/jacoco/test/jacocoTestReport.csv"
+  printf '#!/usr/bin/env bash\nexit 1\n' > "$STUB_DIR/gradle"
+  chmod +x "$STUB_DIR/gradle"
+  run bash "$R" measure kotlin "$SANDBOX/p"
+  [ "$status" -eq 2 ] || { echo "$output"; return 1; }
+  [[ "$output" == *"RATCHET BROKEN"* ]] || { echo "$output"; return 1; }
+}
+
+@test "scala: the JaCoCo agent on sbt over the project's own packages, then JaCoCo's CLI CSV (B163)" {
+  # the shared integration module is Java (src/main/java), compiled into the same project
+  mkdir -p "$SANDBOX/p/src/main/scala" "$SANDBOX/p/src/main/java" "$SANDBOX/jacoco"
+  printf 'package golden\n' > "$SANDBOX/p/src/main/scala/A.scala"
+  printf 'package lab.weyland.golden.shared;\n' > "$SANDBOX/p/src/main/java/B.java"
+  : > "$SANDBOX/jacoco/org.jacoco.agent-0.8.16-runtime.jar"; : > "$SANDBOX/jacoco/org.jacoco.cli-0.8.16-nodeps.jar"
+  # sbt: the agent must be on its JVM, covering both top-level packages; it compiles and writes the exec file
+  cat > "$STUB_DIR/sbt" <<'STUB'
+#!/usr/bin/env bash
+agent=""; for a in "$@"; do case "$a" in -J-javaagent:*) agent="$a" ;; esac; done
+[[ "$agent" == *"org.jacoco.agent-0.8.16-runtime.jar="* && "$agent" == *"includes=golden.*:lab.*"* ]] || { echo "bad agent: $agent" >&2; exit 64; }
+dest="${agent#*destfile=}"; dest="${dest%%,*}"
+mkdir -p target/scala-3.3.4/classes && : > "$dest"
+STUB
+  cat > "$STUB_DIR/java" <<'STUB'
+#!/usr/bin/env bash
+csv=""; while [ $# -gt 0 ]; do [ "$1" = "--csv" ] && csv="$2"; shift; done
+printf 'GROUP,PACKAGE,CLASS,INSTRUCTION_MISSED,INSTRUCTION_COVERED\nJaCoCo Coverage Report,golden,A,10,30\nJaCoCo Coverage Report,lab.weyland.golden.shared,B,10,0\n' > "$csv"
+STUB
+  chmod +x "$STUB_DIR/sbt" "$STUB_DIR/java"
+  JACOCO_DIR="$SANDBOX/jacoco" run bash "$R" measure scala "$SANDBOX/p"
+  [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+  [ "$output" = "60.0" ] || { echo "$output"; return 1; }
+}
+
+@test "scala: a JaCoCo jar whose SHA-1 does not match Maven Central's is refused, never used (B163)" {
+  mkdir -p "$SANDBOX/p/src/main/scala"
+  printf 'package golden\n' > "$SANDBOX/p/src/main/scala/A.scala"
+  # curl: every jar downloads, but its published .sha1 names other bytes
+  cat > "$STUB_DIR/curl" <<'STUB'
+#!/usr/bin/env bash
+out=""; url=""; while [ $# -gt 0 ]; do case "$1" in -o) out="$2"; shift ;; http*) url="$1" ;; esac; shift; done
+if [[ "$url" == *.sha1 ]]; then printf '0000000000000000000000000000000000000000\n'; else printf 'jar bytes' > "$out"; fi
+STUB
+  printf '#!/usr/bin/env bash\nexit 0\n' > "$STUB_DIR/sbt"
+  printf '#!/usr/bin/env bash\nexit 0\n' > "$STUB_DIR/java"
+  chmod +x "$STUB_DIR/curl" "$STUB_DIR/sbt" "$STUB_DIR/java"
+  JACOCO_DIR="$SANDBOX/jacoco" run bash "$R" measure scala "$SANDBOX/p"
+  [ "$status" -eq 2 ] || { echo "$output"; return 1; }
+  [[ "$output" == *"SHA-1"* ]] || { echo "$output"; return 1; }
+  [ ! -s "$SANDBOX/jacoco/org.jacoco.agent-0.8.16-runtime.jar" ] || { echo "the mismatched jar was kept"; return 1; }
+}
+
+@test "clojure: cloverage's lcov under the project's default test selector, LH over LF (B163)" {
+  mkdir -p "$SANDBOX/p"
+  # lein cloverage writes lcov.info into --output, and only runs when the selector keeps the selfcheck out
+  cat > "$STUB_DIR/lein" <<'STUB'
+#!/usr/bin/env bash
+[ "$1" = cloverage ] || exit 64
+out=""; sel=""; while [ $# -gt 0 ]; do case "$1" in --output) out="$2"; shift ;; --selector) sel="$2"; shift ;; esac; shift; done
+[ "$sel" = ":default" ] || { echo "no selector" >&2; exit 64; }
+mkdir -p "$out"
+printf 'SF:src/golden/v2.clj\nLF:100\nLH:84\nend_of_record\nSF:src/golden/core.clj\nLF:68\nLH:57\nend_of_record\n' > "$out/lcov.info"
+STUB
+  chmod +x "$STUB_DIR/lein"
+  run bash "$R" measure clojure "$SANDBOX/p"
+  [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+  [ "$output" = "83.93" ] || { echo "$output"; return 1; }
+}
+
+@test "clojure: lein without the cloverage plugin is a BROKEN ratchet, not a skip (B163)" {
+  mkdir -p "$SANDBOX/p"
+  printf '#!/usr/bin/env bash\necho "'"'"'cloverage'"'"' is not a task. See '"'"'lein help'"'"'." >&2\nexit 1\n' > "$STUB_DIR/lein"
+  chmod +x "$STUB_DIR/lein"
+  run bash "$R" measure clojure "$SANDBOX/p"
+  [ "$status" -eq 2 ] || { echo "$output"; return 1; }
+  [[ "$output" == *"RATCHET BROKEN"* ]] || { echo "$output"; return 1; }
+}

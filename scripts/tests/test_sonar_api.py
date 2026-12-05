@@ -373,6 +373,20 @@ def test_a_toml_only_change_is_not_scanned(tmp_path, monkeypatch, capsys):
     assert "precheck: nothing for Sonar to analyse (1 files: .toml)" in capsys.readouterr().out
 
 
+def test_a_gradle_groovy_script_is_not_scanned(tmp_path, monkeypatch, capsys):
+    # Observed 2026-12-04 (B163 close-out): scripts/lib/jacoco.init.gradle (a Groovy Gradle init script) was sent to the
+    # scanner, which analysed 0 files: the server has no Groovy analyser. A Groovy `.gradle` is a known non-analysed
+    # type (a Kotlin `.gradle.kts` ends `.kts`, and stays scanned).
+    monkeypatch.setenv("SONAR_ADMIN_PW", "pw")
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "jacoco.init.gradle").write_text("allprojects { apply plugin: 'jacoco' }\n")
+    seen = []
+    _serve(monkeypatch, _precheck_routes(), seen)
+    assert sa.main(["precheck", "jacoco.init.gradle"]) == 0
+    assert seen == []
+    assert "precheck: nothing for Sonar to analyse (1 files: .gradle)" in capsys.readouterr().out
+
+
 def test_precheck_scans_when_any_file_might_be_analysed(tmp_path, monkeypatch):
     monkeypatch.setenv("SONAR_ADMIN_PW", "pw")
     monkeypatch.chdir(tmp_path)

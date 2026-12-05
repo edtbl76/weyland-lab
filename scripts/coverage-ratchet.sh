@@ -86,7 +86,7 @@ An unparseable figure means extraction failed; treating it as 0 or as a skip wou
 # a broken lane (exit 2), never a silent pass.
 # supports <lang> — has a MEANINGFUL coverage extractor. Shell is deliberately absent: see
 # EXCLUDED_SHELL below. Everything else in the test-lane set is ratcheted.
-supports() { case "$1" in python|java|go|rust|typescript|javascript|react|nextjs|dotnet|ruby|php|elixir|erlang|perl|lua|julia|r|dart|swift|haskell|ada|c|cpp|flutter|react-native) return 0 ;; *) return 1 ;; esac; }
+supports() { case "$1" in python|java|go|rust|typescript|javascript|react|nextjs|dotnet|ruby|php|elixir|erlang|perl|lua|julia|r|dart|swift|haskell|ada|c|cpp|flutter|react-native|kotlin|scala|clojure) return 0 ;; *) return 1 ;; esac; }
 
 # SHELL IS INTENTIONALLY NOT RATCHETED, and this is a decision, not an oversight.
 #  (1) kcov (the only shell line-coverage tool) is not in Alpine repos, and the shell test lane runs
@@ -219,6 +219,67 @@ cov_dart() { # coverage's test_with_coverage (globally activated in the lane): l
     [ -f "$out/lcov.info" ] && awk -F: '/^LF:/{lf+=$2} /^LH:/{lh+=$2} END{if (lf) printf "%.2f\n", 100 * lh / lf}' "$out/lcov.info" )
 }
 
+# ── B163 close-out: the JVM paths outside Java (owner-approved JaCoCo 0.8.16, lein-cloverage 1.2.4). Like cov_java, the
+#    figure is JaCoCo's INSTRUCTION counters over everything the tests load, the shared integration module included. ──
+JACOCO_VERSION="0.8.16"
+jacoco_instructions() { # <csv>: covered / (missed + covered) instructions, as cov_java reads its CSV
+  awk -F, 'NR>1{miss+=$4; cov+=$5} END{ if((miss+cov)>0) printf "%.1f", cov*100/(miss+cov) }' "$1"
+}
+
+cov_kotlin() { # Gradle's built-in jacoco plugin, applied by an init script (the project's build is untouched)
+  need gradle gradle
+  ( cd "$1" || exit 0
+    rm -rf build/reports/jacoco   # an earlier run's report is never read
+    gradle --no-daemon -q test --init-script "$REPO_ROOT/scripts/lib/jacoco.init.gradle" >/dev/null 2>&1
+    csv="build/reports/jacoco/test/jacocoTestReport.csv"
+    [ -f "$csv" ] && jacoco_instructions "$csv" )
+}
+
+jacoco_jars() { # fetch JaCoCo's agent and CLI into $JACOCO_DIR once, each checked against Maven Central's SHA-1
+  local dir="${JACOCO_DIR:-$HOME/.cache/weyland-jacoco}" base="https://repo1.maven.org/maven2/org/jacoco" f want have
+  mkdir -p "$dir" || die "RATCHET BROKEN: cannot create $dir"
+  for f in "org.jacoco.agent/$JACOCO_VERSION/org.jacoco.agent-$JACOCO_VERSION-runtime.jar" \
+           "org.jacoco.cli/$JACOCO_VERSION/org.jacoco.cli-$JACOCO_VERSION-nodeps.jar"; do
+    [ -f "$dir/${f##*/}" ] && continue
+    need curl "the JaCoCo download"; need sha1sum "the JaCoCo download"
+    curl -sfL -o "$dir/${f##*/}.part" "$base/$f" || { rm -f "$dir/${f##*/}.part"; die "RATCHET BROKEN: could not download ${f##*/}"; }
+    want="$(curl -sfL "$base/$f.sha1" | cut -c1-40)"
+    have="$(sha1sum "$dir/${f##*/}.part" | cut -c1-40)"
+    if [ -z "$want" ] || [ "$want" != "$have" ]; then
+      rm -f "$dir/${f##*/}.part"
+      die "RATCHET BROKEN: ${f##*/} does not match Maven Central's SHA-1 (want '$want', got '$have'); refusing it"
+    fi
+    mv "$dir/${f##*/}.part" "$dir/${f##*/}"
+  done
+  printf '%s\n' "$dir"
+}
+
+cov_scala() { # the JaCoCo agent on sbt's JVM (the tests run in-process), over the project's own top-level packages
+  # (Scala and the shared Java integration module, both under src/main); then JaCoCo's CLI writes the CSV from the
+  # compiled classes
+  need sbt sbt; need java java
+  local jars; jars="$(jacoco_jars)" || exit 2
+  ( cd "$1" || exit 0
+    includes="$(grep -rhoE '^package [A-Za-z0-9_.]+' src/main 2>/dev/null | awk '{split($2, p, "."); print p[1] ".*"}' | sort -u | paste -sd: -)"
+    [ -n "$includes" ] || exit 0
+    out="$(mktemp -d)"
+    sbt -batch "-J-javaagent:$jars/org.jacoco.agent-$JACOCO_VERSION-runtime.jar=destfile=$out/jacoco.exec,includes=$includes" test >/dev/null 2>&1
+    [ -f "$out/jacoco.exec" ] || exit 0
+    classes="$(find target -type d -path '*/scala-*/classes' 2>/dev/null | head -1)"
+    [ -n "$classes" ] || exit 0
+    java -jar "$jars/org.jacoco.cli-$JACOCO_VERSION-nodeps.jar" report "$out/jacoco.exec" --classfiles "$classes" \
+      --sourcefiles src/main/scala --sourcefiles src/main/java --csv "$out/jacoco.csv" >/dev/null 2>&1
+    [ -f "$out/jacoco.csv" ] && jacoco_instructions "$out/jacoco.csv" )
+}
+
+cov_clojure() { # cloverage (lein-cloverage in the Lein user profile, as test2junit): Clojure compiles at runtime, so
+  # JaCoCo cannot map its classes. The project's :default test selector keeps the selfcheck and integration tests out.
+  need lein lein
+  local out; out="$(mktemp -d)"
+  ( cd "$1" && lein cloverage --lcov --selector :default --output "$out" >/dev/null 2>&1
+    [ -f "$out/lcov.info" ] && awk -F: '/^LF:/{lf+=$2} /^LH:/{lh+=$2} END{if (lf) printf "%.2f\n", 100 * lh / lf}' "$out/lcov.info" )
+}
+
 cov_flutter() { # B270: Flutter's own `flutter test --coverage`, written to a fresh path (never an earlier run's
   # coverage/lcov.info): lcov over the package's lib/, LH/LF summed
   need flutter flutter
@@ -307,6 +368,9 @@ extract() { # extract <lang> <dir>
     python) cov_python "$2" ;;
     typescript|javascript|react|nextjs|react-native) cov_node "$2" ;;
     flutter) cov_flutter "$2" ;;
+    kotlin) cov_kotlin "$2" ;;
+    scala) cov_scala "$2" ;;
+    clojure) cov_clojure "$2" ;;
     java) cov_java "$2" ;;
     rust) cov_rust "$2" ;;
     dotnet) cov_dotnet "$2" ;;
@@ -338,7 +402,7 @@ run_lang() {
     exit 0
   fi
   supports "$lang" || die "unknown language: '$lang'
-valid (ratcheted): python java go rust typescript javascript react nextjs dotnet ruby php elixir erlang perl lua julia r dart swift haskell ada c cpp flutter react-native   (shell: excluded by design)"
+valid (ratcheted): python java go rust typescript javascript react nextjs dotnet ruby php elixir erlang perl lua julia r dart swift haskell ada c cpp flutter react-native kotlin scala clojure   (shell: excluded by design)"
   local fixture; fixture="$(resolve_fixture "$lang" "$REPO_ROOT")"
   local -a targets=("$fixture")
   local d

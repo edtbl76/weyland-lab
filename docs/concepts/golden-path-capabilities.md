@@ -252,8 +252,13 @@ weight (Python first, the long tail last); the clients (10-11) come after the se
   http4s's `RequestId` middleware renders dashed UUIDs (a 4-line middleware keeps the 32-hex id); Compojure names a
   route `/items/:id` (normalised to `/items/{id}` for the metric); a handler that throws must still count under its
   route, so the router names the template on the request before handling; sbt and test2junit keep earlier runs'
-  reports, so the runner clears each report directory first. Kotlin, Scala and Clojure have no coverage extractor in
-  `coverage-ratchet.sh`, so these four have no coverage baseline (unchanged from before).
+  reports, so the runner clears each report directory first. Kotlin, Scala and Clojure had no coverage extractor in
+  `coverage-ratchet.sh`, so these four had no coverage baseline. **Closed 2026-12-04 (B163 close-out, owner: "Close the
+  JVM gap first"):** Ktor is measured by Gradle's built-in jacoco plugin (JaCoCo 0.8.16, from an init script, the build
+  untouched), http4s by the JaCoCo agent on sbt's JVM over its Scala and shared-Java packages, both on JaCoCo's
+  instruction counter as the Java paths are (Ktor 53.0, http4s 44.7, the shared integration module included); Ring and
+  Compojure by lein-cloverage 1.2.4 (Clojure compiles at runtime, so JaCoCo cannot map it), lines under the `:default`
+  selector (83.93, 84.02). Both packages owner-approved.
 - **B264 (nethttp, gin, echo, fiber), 2026-11-29:** all four on v2 (36/36/36/38 tests: the shared harness's 31
   rows, the drain, the process-level run and its three startup refusals; Fiber adds its own serve and last-resort
   handler), coverage 94.2/94.1/91.7/92.6 (baselines raised from 86.7/92.3/91.7/91.7), image smoke OK, integration 7/7
