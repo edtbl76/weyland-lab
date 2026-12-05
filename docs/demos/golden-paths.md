@@ -292,3 +292,19 @@ the new Flutter coverage ratchet, 100% to 99.38%: the formatter had put the "No 
 test showed a tagless item (now one does, with the recorded `create_second` item). Also found: the scaffolder refused
 every mobile path (no Dockerfile) and a scaffolded frontend kept "edit the source" in its JSON fixture copy; both
 fixed (owner-approved), and a scaffold of each mobile client passes its lane in its CI image.
+
+**B163 close-out in CI #796 (634bc978), 2026-12-04**, read from the step logs: the four JVM paths outside Java, which
+had no coverage extractor, now ratcheted (owner: "Close the JVM gap first"; JaCoCo 0.8.16 and lein-cloverage 1.2.4
+owner-approved).
+
+```
+test-kotlin    coverage held: kotlin:golden-paths/kotlin/ktor = 53.0%           (Gradle's jacoco plugin, an init script)
+test-scala     coverage held: scala:golden-paths/scala/http4s = 44.7%           (the JaCoCo agent on sbt, JaCoCo's CLI)
+test-clojure   coverage held: clojure:golden-paths/clojure/compojure = 84.02%
+               coverage held: clojure:golden-paths/clojure/ring = 83.93%        (cloverage, the :default selector)
+```
+
+Watched failing on the way: http4s measured 41.4% at first, because the agent's package list was read from the Scala
+sources only and missed the shared Java integration module (a test written Red, then fixed); the Sonar precheck failed
+closed on the Groovy init script (no analyser; `.gradle` now a known non-analysed type, test first). 47 of the 48
+paths now hold a coverage line; swift-tokamak cannot (carton reports no coverage), the one recorded exception.
