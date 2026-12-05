@@ -14,7 +14,7 @@ import types
 
 import pytest
 
-_PATH = pathlib.Path(__file__).resolve().parents[1] / "scripts" / "langfuse_eval.py"
+_PATH = pathlib.Path(__file__).resolve().parents[1] / "langfuse_eval.py"
 
 
 @pytest.fixture
