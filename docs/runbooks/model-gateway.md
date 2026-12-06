@@ -248,6 +248,7 @@ unblocked → 200 again.
 |---|---|---|---|
 | `ojay-floyd` | `OJAY_FLOYD_LITELLM_KEY` | `wl-private-rag`, `wl-private-reason` | OJay Floyd (B234) |
 | `sdd-selector` | `SDD_SELECTOR_LITELLM_KEY` | `wl-private-rag` | the SDD framework selector, `scripts/select_sdd_framework.py` (B86.1); minted 2026-11-02 with the command above (alias, lanes and env var changed), checked 200 / 403 |
+| `dify` | `DIFY_LITELLM_KEY` | `wl-local`, `wl-private-rag`, `wl-private-reason`, `wl-judge` | Dify's model provider (B161): local lanes only, so it cannot spend (owner, 2026-12-06); minted 2026-12-06 with the command above, checked `wl-local` 200 / `wl-default` 403 |
 
 ## 2. Smoke tests (on mother)
 

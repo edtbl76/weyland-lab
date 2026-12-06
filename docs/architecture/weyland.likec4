@@ -429,7 +429,7 @@ model {
   timberback.dify -> weyland.mother.mesh.stores.valkey "cache, Celery broker and agent state (db 4/5/6, no auth)"
   timberback.dify -> weyland.mother.ai.qdrant "knowledge bases (external vector store; no fourth store)"
   timberback.dify -> weyland.mother.ops.infra.minio "uploaded files + plugin packages (buckets dify, dify-plugins; a user scoped to them)"
-  timberback.dify -> weyland.mother.ops.edge.bifrost "model provider (OpenAI-compatible; no vendor keys in Dify)"
+  timberback.dify -> weyland.mother.ai.litellm "model provider: its own virtual key `dify`, local lanes only (wl-local, wl-private-*, wl-judge); no vendor keys in Dify"
   timberback.dify -> weyland.mother.ops.edge.mcpGateway "tools for its canvas (Dify is an MCP client)"
   timberback.dify -> weyland.mother.ops.obs.langfuse "per-app traces (Langfuse tracing integration)"
   weyland.mother.ops.edge.forwardAuth -> timberback.dify "SSO gate for dify.weyland.lab"

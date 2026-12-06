@@ -2,7 +2,8 @@
 # website fetches). Upstream routes those through a squid SSRF proxy; with none (no eligible squid tag, EMA-218), this
 # policy is the fence (owner, 2026-12-05: "Fence api/worker too"): every Dify pod except the two sandboxes (their own,
 # narrower policy is netpol-sandbox.yaml; NetworkPolicies add up, so this selector must never match them) may reach
-# DNS, istiod, the other Dify pods, exactly the estate services Dify uses, and the public internet. Nothing else in
+# DNS, istiod, the other Dify pods, exactly the estate services Dify uses (weyland-postgres, Valkey, Qdrant, MinIO,
+# LiteLLM, Bifrost, the MCP gateway, Langfuse), and the public internet. Nothing else in
 # the cluster, and nothing on the LAN.
 #
 # Residual risk, recorded in docs/runbooks/dify.md: Qdrant must stay reachable (knowledge bases), and it has no API
@@ -50,7 +51,11 @@ spec:
         - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: minio}}
           podSelector: {matchLabels: {app: minio}}
       ports: [{protocol: TCP, port: 9000}]
-    # the estate planes it is wired to: models, tools, traces
+    # the estate planes it is wired to: models (LiteLLM, its own virtual key `dify`, local lanes only), tools, traces
+    - to:
+        - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: weyland}}
+          podSelector: {matchLabels: {app: litellm}}
+      ports: [{protocol: TCP, port: 4000}]
     - to:
         - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: weyland}}
           podSelector: {matchLabels: {app: bifrost}}

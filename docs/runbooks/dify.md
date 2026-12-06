@@ -70,8 +70,11 @@ which Argo CD does not sync.
 
 ## Wire it to the estate (in Dify's UI; this state lives in its database)
 
-- **Models:** Settings → Model Provider → install *OpenAI-API-compatible* from the marketplace, point it at Bifrost's
-  OpenAI-compatible endpoint with a Bifrost virtual key. No vendor keys in Dify.
+- **Models:** Settings → Model Provider → install *OpenAI-API-compatible* from the marketplace, and add each model with
+  API endpoint `http://litellm.weyland.svc.cluster.local:4000/v1` and Dify's own LiteLLM virtual key (alias `dify`,
+  `DIFY_LITELLM_KEY` in `scripts/.env`; [model-gateway.md § 1d](model-gateway.md)). The key may call only the local lanes
+  `wl-local`, `wl-private-rag`, `wl-private-reason`, `wl-judge` (owner, 2026-12-06: "Local-only lanes"): Ollama on the
+  LAN, no paid fallback, so Dify cannot spend. Any other alias answers 403. No vendor keys in Dify.
 - **Tools:** Tools → MCP → add the MCP gateway.
 - **Traces:** each app → Monitoring → Langfuse, with a Langfuse project's keys and `http://langfuse.weyland.svc:3000`.
 
@@ -84,6 +87,6 @@ which Argo CD does not sync.
   was no eligible squid tag. `manifests/netpol-sandbox.yaml` lets the two code sandboxes reach DNS, istiod and public
   addresses only. `manifests/netpol-runtime.yaml` (owner: "Fence api/worker too") lets every other Dify pod reach DNS,
   istiod, the Dify pods, exactly the estate services it uses (weyland-postgres, Valkey, Qdrant, MinIO, Bifrost, the MCP
-  gateway, Langfuse) and public addresses: a workflow's HTTP Request node cannot reach any other cluster service or a
+  gateway, Langfuse, LiteLLM) and public addresses: a workflow's HTTP Request node cannot reach any other cluster service or a
   LAN host. **Residual risk:** Qdrant must stay reachable for knowledge bases and has no API key, so a workflow could
   read or write any Qdrant collection, not only Dify's. A Qdrant API key closes it, and touches every Qdrant client.
