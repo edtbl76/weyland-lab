@@ -41,6 +41,11 @@ spec:
         matchLabels: {kubernetes.io/metadata.name: jupyterhub}
       podSelector:
         matchLabels: {component: singleuser-server}
+    # Dify (B161, 2026-12-06): its cache, Celery broker and agent state, db 4/5/6. By label, in its own namespace.
+    - namespaceSelector:
+        matchLabels: {kubernetes.io/metadata.name: dify}
+      podSelector:
+        matchLabels: {app.kubernetes.io/instance: dify}
     - ipBlock: {cidr: 192.168.1.230/32}
     ports:
     - {protocol: TCP, port: 6379}

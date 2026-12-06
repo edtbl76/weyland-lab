@@ -1,0 +1,11 @@
+# B161: Dify has its own namespace so that every one of its pods is meshed. The weyland namespace injects a sidecar only
+# into pods LABELLED sidecar.istio.io/inject=true, and the Dify chart cannot label its pods (its Istio label block is
+# commented out), so the first deploy came up unmeshed and could not reach STRICT-mTLS weyland-postgres (owner,
+# 2026-12-06: "Own namespace"). istio-injection=enabled meshes every pod here; `owner` is Gatekeeper's required label.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: dify
+  labels:
+    istio-injection: enabled
+    owner: weyland-team

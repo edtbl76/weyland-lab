@@ -6,14 +6,15 @@
 #   2. MinIO: user `dify` with a policy limited to the buckets `dify` and `dify-plugins`, and the buckets. Not the root
 #      key: Dify's api and worker run user-built workflows, and MinIO also holds tofu state and the MLflow models.
 #   3. dify-secrets, sealed straight from a dry-run Secret (no live Secret is created by hand), written to
-#      k8s/sealed-secrets/sealed/weyland__dify-secrets.yaml for the owner to push.
+#      k8s/sealed-secrets/sealed/dify__dify-secrets.yaml for the owner to push. Sealed for the `dify` namespace (a
+#      SealedSecret decrypts only in the namespace it was sealed for).
 #
 # Every credential is generated here and never printed. Re-running re-mints the passwords and resets them in place
 # (ALTER ROLE, user re-add), so the stores and the sealed secret cannot drift apart: push the new sealed file after.
 # Any failed step stops the run before the seal. Exit 0 = all three done.
 set -euo pipefail
 REPO=/home/edwardmangini/IdeaProjects/weyland
-SEALED="$REPO/nodes/mother/lab/weyland-platform/k8s/sealed-secrets/sealed/weyland__dify-secrets.yaml"
+SEALED="$REPO/nodes/mother/lab/weyland-platform/k8s/sealed-secrets/sealed/dify__dify-secrets.yaml"
 MC_IMAGE="registry.weyland.lab/minio-client:cg-2026-10-22@sha256:f0b1d3d6ae12391d9bbe88345dee6da67027c93cda18dc5c9a463c2cc7d61b29"
 step() { printf '\n== %s\n' "$*"; }
 
@@ -55,10 +56,10 @@ printf '%s\n%s\n' "$MINIO_PASS" "$S3_SECRET_KEY" | kubectl -n minio run "mc-dify
     echo "minio: user dify (policy dify-rw), buckets dify and dify-plugins ready"'
 
 step "3/3 seal dify-secrets"
-kubectl -n weyland create secret generic dify-secrets \
+kubectl -n dify create secret generic dify-secrets \
   --from-literal=SECRET_KEY="$(openssl rand -base64 42)" \
   --from-literal=INTERNAL_API_KEY="$(openssl rand -hex 32)" \
-  --from-literal=AGENT_SERVER_SECRET_KEY="$(openssl rand -hex 32)" \
+  --from-literal=AGENT_SERVER_SECRET_KEY="$(python3 -c 'import secrets; print(secrets.token_urlsafe(32))')" \
   --from-literal=DB_PASSWORD="$DB_PASSWORD" \
   --from-literal=S3_ACCESS_KEY=dify \
   --from-literal=S3_SECRET_KEY="$S3_SECRET_KEY" \

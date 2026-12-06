@@ -322,10 +322,12 @@ pinned() {   # pinned <file> <policy> <port> <expected sources...>
   pinned data-mesh/netpol-redpanda.yaml redpanda-front-door-only 9644 app=redpanda app=redpanda-console
 }
 
-@test "the shared Valkey admits only its seven clients, the JupyterHub servers, rogueone's NodePort (and Prometheus on the sidecar)" {
+@test "the shared Valkey admits only its eight clients, the JupyterHub servers, rogueone's NodePort (and Prometheus on the sidecar)" {
+  # Dify (B161, 2026-12-06): its cache, Celery broker and agent state, db 4/5/6.
   pinned data-mesh/netpol-valkey.yaml valkey-front-door-only 6379 \
     app=feast-server app=superset app=superset-worker \
     ns=weyland,app=dagster-user-code ns=weyland,app=langfuse-web ns=weyland,app=langfuse-worker ns=weyland,app=sourcebot \
+    ns=dify,app.kubernetes.io/instance=dify \
     ns=jupyterhub,component=singleuser-server ip=192.168.1.230/32
   pinned data-mesh/netpol-valkey.yaml valkey-front-door-only 15020 ns=monitoring,app.kubernetes.io/name=prometheus
 }

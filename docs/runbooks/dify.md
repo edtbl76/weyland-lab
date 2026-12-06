@@ -8,13 +8,19 @@ service instead (positioning: [concepts/dify-evaluation.md](../concepts/dify-eva
 |---|---|
 | Chart | community `BorisPolonsky/dify-helm` **0.40.0** (Dify **1.18.0**); Dify ships no official chart |
 | Argo app | `dify` in `k8s/argocd/applications/helm-apps.yaml` (chart + `k8s/dify/values.yaml` + `k8s/dify/manifests/`) |
-| Runtime | 9 Deployments in `weyland`, all pinned to **timberback**, always on, meshed (owner, 2026-12-05) |
+| Runtime | 9 Deployments in their own namespace **`dify`**, all pinned to **timberback**, always on (owner, 2026-12-05); meshed by the namespace's `istio-injection=enabled` |
 | Images | mirrored to `registry.weyland.lab` (`dify-api`, `dify-web`, `dify-sandbox`, `dify-plugin-daemon`, `dify-agent-backend`, `dify-agent-local-sandbox`, `nginx`) |
 | App + plugin DB | `weyland-postgres`, databases `dify` and `dify_plugin`, role `dify` (STRICT mTLS, so Dify's pods are meshed) |
 | Cache / broker | `valkey.data-mesh:6379`, db 4 (app), 5 (Celery), 6 (agent); no auth |
 | Knowledge | external Qdrant (`qdrant.weyland:6333`); Dify adds no vector store of its own |
 | Files, plugins | MinIO buckets `dify` and `dify-plugins`, user `dify` with policy `dify-rw` (those two buckets only) |
-| Credentials | SealedSecret `dify-secrets` (`k8s/sealed-secrets/sealed/weyland__dify-secrets.yaml`) |
+| Credentials | SealedSecret `dify-secrets` (`k8s/sealed-secrets/sealed/dify__dify-secrets.yaml`, sealed for `dify`) |
+| Edge | `manifests/ingress.yaml` + a forward-auth Middleware local to `dify` (`manifests/forward-auth.yaml`), the wildcard cert copied in |
+
+**Why its own namespace (owner, 2026-12-06):** the `weyland` namespace injects an Istio sidecar only into a pod
+*labelled* `sidecar.istio.io/inject=true`, and this chart cannot label its pods (its Istio label block is commented
+out). The first deploy, in `weyland`, came up unmeshed and the plugin daemon could not reach STRICT-mTLS Postgres.
+`dify` carries `istio-injection=enabled`, which meshes every pod.
 
 Owner decisions (EMA-218, 2026-12-05): always-on on timberback; chart 0.40.0 / Dify 1.18.0 (0.41.0 / 1.20.0 becomes
 eligible under the 14-day rule on 2026-12-14); no squid SSRF proxy (no eligible tag), a NetworkPolicy fences the code
@@ -33,7 +39,7 @@ placeholder; for `SECRET_KEY`, a string anyone can read in git):
 
 [rogueone]
 ```
-helm template dify dify --repo https://borispolonsky.github.io/dify-helm --version 0.40.0 -n weyland -f /home/edwardmangini/IdeaProjects/weyland/nodes/mother/lab/weyland-platform/k8s/dify/values.yaml | python3 /home/edwardmangini/IdeaProjects/weyland/scripts/check-dify-values.py
+helm template dify dify --repo https://borispolonsky.github.io/dify-helm --version 0.40.0 -n dify -f /home/edwardmangini/IdeaProjects/weyland/nodes/mother/lab/weyland-platform/k8s/dify/values.yaml | python3 /home/edwardmangini/IdeaProjects/weyland/scripts/check-dify-values.py
 ```
 
 It must print `check-dify-values: OK, every placeholder credential is overridden from dify-secrets`. Exempt by name: the
@@ -52,7 +58,13 @@ which Argo CD does not sync.
    ```
    It creates the role and both databases (with `uuid-ossp`, which Dify's migrations need and the non-superuser role
    cannot create), the MinIO user, policy and buckets, and writes the SealedSecret.
-3. Push `k8s/dify/`, the Argo app and the sealed file; Argo syncs both apps.
+3. Push `k8s/dify/`, the Argo app and the sealed file; Argo creates the `dify` namespace and syncs both apps.
+   Then copy the wildcard certificate into it (mkcert-made, replicated by hand into each namespace that serves TLS):
+
+   [rogueone]
+   ```
+   kubectl get secret weyland-wildcard-tls -n weyland -o json | jq 'del(.metadata.namespace,.metadata.resourceVersion,.metadata.uid,.metadata.creationTimestamp,.metadata.managedFields,.metadata.ownerReferences)' | kubectl apply -n dify -f -
+   ```
 4. rogueone resolves lab names from `/etc/hosts`, not the LAN wildcard: add `192.168.1.243 dify.weyland.lab`.
 5. First browser visit: Keycloak, then Dify's own setup page. **The first account created is the workspace owner.**
 

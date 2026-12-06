@@ -8,7 +8,8 @@
 #     Valkey (db 4/5/6, no auth), Qdrant (knowledge), MinIO (buckets dify + dify-plugins, a user scoped to them)
 #   - no bundled Postgres/Redis/Weaviate; no squid SSRF proxy (NetworkPolicies fence the code sandboxes and every
 #     other Dify pod instead, manifests/netpol-sandbox.yaml and netpol-runtime.yaml)
-#   - meshed (weyland-postgres is STRICT mTLS); dify.weyland.lab behind Keycloak forward-auth (ingress.yaml)
+#   - its own namespace `dify`, meshed (weyland-postgres is STRICT mTLS); dify.weyland.lab behind Keycloak forward-auth
+#     (manifests/ingress.yaml, forward-auth.yaml)
 #
 # SECRETS. The chart writes every credential into per-component Secrets from these values, so every credential value
 # here is a placeholder, and each component overrides the real ones from the SealedSecret `dify-secrets` through
@@ -42,9 +43,8 @@ image:
   agentBackend: {repository: registry.weyland.lab/dify-agent-backend, tag: "1.18.0", pullPolicy: IfNotPresent}
   localSandbox: {repository: registry.weyland.lab/dify-agent-local-sandbox, tag: "1.18.0", pullPolicy: IfNotPresent}
 
-# Every Dify pod: meshed, on timberback.
-annotations:
-  sidecar.istio.io/inject: "true"
+# Every Dify pod on timberback. Meshed by its namespace (manifests/namespace.yaml: istio-injection=enabled); the chart
+# cannot label pods, and only a pod label injects a sidecar in the weyland namespace.
 nodeSelector:
   kubernetes.io/hostname: timberback
 
@@ -215,4 +215,4 @@ externalS3:
   region: "us-east-1"
 
 ingress:
-  enabled: false         # ingress.yaml: Traefik + Keycloak forward-auth, the estate's wildcard TLS
+  enabled: false         # manifests/ingress.yaml: Traefik + Keycloak forward-auth, the estate's wildcard TLS

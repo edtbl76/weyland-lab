@@ -11,7 +11,7 @@ apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
   name: dify-runtime-egress
-  namespace: weyland
+  namespace: dify
 spec:
   podSelector:
     matchExpressions:
@@ -35,14 +35,16 @@ spec:
         - podSelector: {matchLabels: {app.kubernetes.io/instance: dify}}
     # its state on the shared servers
     - to:
-        - podSelector: {matchLabels: {app: weyland-postgres}}
+        - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: weyland}}
+          podSelector: {matchLabels: {app: weyland-postgres}}
       ports: [{protocol: TCP, port: 5432}]
     - to:
         - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: data-mesh}}
           podSelector: {matchLabels: {app: valkey}}
       ports: [{protocol: TCP, port: 6379}]
     - to:
-        - podSelector: {matchLabels: {app: qdrant}}
+        - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: weyland}}
+          podSelector: {matchLabels: {app: qdrant}}
       ports: [{protocol: TCP, port: 6333}]
     - to:
         - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: minio}}
@@ -50,13 +52,16 @@ spec:
       ports: [{protocol: TCP, port: 9000}]
     # the estate planes it is wired to: models, tools, traces
     - to:
-        - podSelector: {matchLabels: {app: bifrost}}
+        - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: weyland}}
+          podSelector: {matchLabels: {app: bifrost}}
       ports: [{protocol: TCP, port: 8080}]
     - to:
-        - podSelector: {matchLabels: {app: weyland-mcp-gateway}}
+        - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: weyland}}
+          podSelector: {matchLabels: {app: weyland-mcp-gateway}}
       ports: [{protocol: TCP, port: 8080}]
     - to:
-        - podSelector: {matchLabels: {app: langfuse-web}}
+        - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: weyland}}
+          podSelector: {matchLabels: {app: langfuse-web}}
       ports: [{protocol: TCP, port: 3000}]
     # plugins from marketplace.dify.ai and PyPI, public URLs in workflows
     - to:

@@ -1,0 +1,34 @@
+# B161: Keycloak forward-auth for dify.weyland.lab, local to the dify namespace (Traefik blocks cross-namespace
+# middleware refs). The same chain as every namespace's copy (k8s/opensearch/forward-auth.yaml): upgrade http to https
+# FIRST, then authenticate through the shared traefik-forward-auth service in weyland. Over plain http the proxy built
+# redirect_uri=http://auth.weyland.lab/_oauth, which Keycloak rejects.
+apiVersion: traefik.io/v1alpha1
+kind: Middleware
+metadata:
+  name: traefik-forward-auth
+  namespace: dify
+spec:
+  chain:
+    middlewares:
+      - name: traefik-forward-auth-https
+      - name: traefik-forward-auth-core
+---
+apiVersion: traefik.io/v1alpha1
+kind: Middleware
+metadata:
+  name: traefik-forward-auth-https
+  namespace: dify
+spec:
+  redirectScheme: { scheme: https, permanent: false }
+---
+apiVersion: traefik.io/v1alpha1
+kind: Middleware
+metadata:
+  name: traefik-forward-auth-core
+  namespace: dify
+spec:
+  forwardAuth:
+    address: http://traefik-forward-auth.weyland.svc.cluster.local:4181
+    trustForwardHeader: true
+    authResponseHeaders:
+      - X-Forwarded-User
