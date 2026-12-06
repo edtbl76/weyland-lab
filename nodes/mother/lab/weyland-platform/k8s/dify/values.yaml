@@ -1,0 +1,218 @@
+# B161 Phase 2: Dify, the low-code LLM-app front door (docs/concepts/dify-evaluation.md), deployed thin.
+# Chart: BorisPolonsky/dify-helm 0.40.0 (Dify 1.18.0), owner-approved 2026-12-05 (EMA-218); Argo app in
+# k8s/argocd/applications/helm-apps.yaml. Runbook: docs/runbooks/dify.md.
+#
+# Shape (owner decisions, 2026-12-05):
+#   - always on, every Dify pod pinned to timberback (nodeSelector below); only stateless pods run there
+#   - state on the shared servers on mother: weyland-postgres (databases dify + dify_plugin, role dify), the data-mesh
+#     Valkey (db 4/5/6, no auth), Qdrant (knowledge), MinIO (buckets dify + dify-plugins, a user scoped to them)
+#   - no bundled Postgres/Redis/Weaviate; no squid SSRF proxy (NetworkPolicies fence the code sandboxes and every
+#     other Dify pod instead, manifests/netpol-sandbox.yaml and netpol-runtime.yaml)
+#   - meshed (weyland-postgres is STRICT mTLS); dify.weyland.lab behind Keycloak forward-auth (ingress.yaml)
+#
+# SECRETS. The chart writes every credential into per-component Secrets from these values, so every credential value
+# here is a placeholder, and each component overrides the real ones from the SealedSecret `dify-secrets` through
+# `extraEnv` (an explicit env entry wins over envFrom). scripts/check-dify-values.py renders the chart and fails if a
+# pod would receive any placeholder credential without an override.
+
+global:
+  edition: "COMMUNITY"
+  appSecretKey: "OVERRIDDEN-BY-dify-secrets"
+  internalApiKey: "OVERRIDDEN-BY-dify-secrets"
+  # one host: the chart's proxy routes /console/api, /api, /v1, /files to the api and the rest to web
+  consoleApiDomain: ""
+  consoleWebDomain: ""
+  serviceApiDomain: ""
+  appApiDomain: ""
+  appWebDomain: ""
+  filesDomain: ""
+  triggerDomain: ""
+  marketplace:
+    enabled: true            # plugins (the OpenAI-API-compatible provider among them) install from marketplace.dify.ai
+    url: "https://marketplace.dify.ai"
+    apiUrl: "https://marketplace.dify.ai"
+    apiProxyEnabled: false
+
+image:
+  api: {repository: registry.weyland.lab/dify-api, tag: "1.18.0", pullPolicy: IfNotPresent}
+  web: {repository: registry.weyland.lab/dify-web, tag: "1.18.0", pullPolicy: IfNotPresent}
+  sandbox: {repository: registry.weyland.lab/dify-sandbox, tag: "0.2.15", pullPolicy: IfNotPresent}
+  proxy: {repository: registry.weyland.lab/nginx, tag: "1.27-alpine", pullPolicy: IfNotPresent}
+  pluginDaemon: {repository: registry.weyland.lab/dify-plugin-daemon, tag: "0.6.10-local", pullPolicy: IfNotPresent}
+  agentBackend: {repository: registry.weyland.lab/dify-agent-backend, tag: "1.18.0", pullPolicy: IfNotPresent}
+  localSandbox: {repository: registry.weyland.lab/dify-agent-local-sandbox, tag: "1.18.0", pullPolicy: IfNotPresent}
+
+# Every Dify pod: meshed, on timberback.
+annotations:
+  sidecar.istio.io/inject: "true"
+nodeSelector:
+  kubernetes.io/hostname: timberback
+
+# ── the real credentials come from the SealedSecret dify-secrets: one shared internal token (the chart's own model,
+#    global.internalApiKey) for the components' calls to each other, plus SECRET_KEY, the DB password, the S3 keys ──
+api:
+  enabled: true
+  migration: true
+  resources:
+    requests: {cpu: 200m, memory: 1Gi}
+    limits: {memory: 2Gi}
+  extraEnv: &apiWorkerEnv
+    - name: SECRET_KEY
+      valueFrom: {secretKeyRef: {name: dify-secrets, key: SECRET_KEY}}
+    - name: DB_PASSWORD
+      valueFrom: {secretKeyRef: {name: dify-secrets, key: DB_PASSWORD}}
+    - name: S3_ACCESS_KEY
+      valueFrom: {secretKeyRef: {name: dify-secrets, key: S3_ACCESS_KEY}}
+    - name: S3_SECRET_KEY
+      valueFrom: {secretKeyRef: {name: dify-secrets, key: S3_SECRET_KEY}}
+    - name: CODE_EXECUTION_API_KEY
+      valueFrom: {secretKeyRef: {name: dify-secrets, key: INTERNAL_API_KEY}}
+    - name: PLUGIN_DAEMON_KEY
+      valueFrom: {secretKeyRef: {name: dify-secrets, key: INTERNAL_API_KEY}}
+    - name: INNER_API_KEY_FOR_PLUGIN
+      valueFrom: {secretKeyRef: {name: dify-secrets, key: INTERNAL_API_KEY}}
+    - name: AGENT_BACKEND_API_TOKEN
+      valueFrom: {secretKeyRef: {name: dify-secrets, key: INTERNAL_API_KEY}}
+
+worker:
+  enabled: true
+  resources:
+    requests: {cpu: 200m, memory: 1Gi}
+    limits: {memory: 2Gi}
+  extraEnv: *apiWorkerEnv
+
+beat:
+  enabled: true
+  resources:
+    requests: {cpu: 50m, memory: 256Mi}
+    limits: {memory: 512Mi}
+  extraEnv: *apiWorkerEnv
+
+apiWebsocket:
+  enabled: false
+
+proxy:
+  enabled: true
+  resources:
+    requests: {cpu: 20m, memory: 32Mi}
+    limits: {memory: 128Mi}
+
+web:
+  enabled: true
+  resources:
+    requests: {cpu: 50m, memory: 256Mi}
+    limits: {memory: 1Gi}
+
+sandbox:
+  enabled: true
+  resources:
+    requests: {cpu: 50m, memory: 256Mi}
+    limits: {memory: 1Gi}
+  extraEnv:
+    - name: API_KEY
+      valueFrom: {secretKeyRef: {name: dify-secrets, key: INTERNAL_API_KEY}}
+
+ssrfProxy:
+  enabled: false   # no eligible squid tag (only edge/beta); manifests/netpol-sandbox.yaml and netpol-runtime.yaml fence
+                   # the sandboxes and every other Dify pod instead (owner, 2026-12-05)
+
+pluginDaemon:
+  enabled: true
+  resources:
+    requests: {cpu: 100m, memory: 512Mi}
+    limits: {memory: 2Gi}
+  extraEnv:
+    - name: SERVER_KEY
+      valueFrom: {secretKeyRef: {name: dify-secrets, key: INTERNAL_API_KEY}}
+    - name: DIFY_INNER_API_KEY
+      valueFrom: {secretKeyRef: {name: dify-secrets, key: INTERNAL_API_KEY}}
+    - name: DB_PASSWORD
+      valueFrom: {secretKeyRef: {name: dify-secrets, key: DB_PASSWORD}}
+    - name: AWS_ACCESS_KEY
+      valueFrom: {secretKeyRef: {name: dify-secrets, key: S3_ACCESS_KEY}}
+    - name: AWS_SECRET_KEY
+      valueFrom: {secretKeyRef: {name: dify-secrets, key: S3_SECRET_KEY}}
+
+agentBackend:
+  enabled: true
+  resources:
+    requests: {cpu: 50m, memory: 256Mi}
+    limits: {memory: 1Gi}
+  extraEnv:
+    - name: DIFY_AGENT_API_TOKEN
+      valueFrom: {secretKeyRef: {name: dify-secrets, key: INTERNAL_API_KEY}}
+    - name: DIFY_AGENT_INNER_API_KEY
+      valueFrom: {secretKeyRef: {name: dify-secrets, key: INTERNAL_API_KEY}}
+    - name: DIFY_AGENT_PLUGIN_DAEMON_API_KEY
+      valueFrom: {secretKeyRef: {name: dify-secrets, key: INTERNAL_API_KEY}}
+    - name: DIFY_AGENT_LOCAL_SANDBOX_AUTH_TOKEN
+      valueFrom: {secretKeyRef: {name: dify-secrets, key: INTERNAL_API_KEY}}
+    - name: DIFY_AGENT_SERVER_SECRET_KEY
+      valueFrom: {secretKeyRef: {name: dify-secrets, key: AGENT_SERVER_SECRET_KEY}}
+
+localSandbox:
+  enabled: true
+  resources:
+    requests: {cpu: 50m, memory: 256Mi}
+    limits: {memory: 1Gi}
+  extraEnv:
+    - name: SHELLCTL_AUTH_TOKEN
+      valueFrom: {secretKeyRef: {name: dify-secrets, key: INTERNAL_API_KEY}}
+  # Agent homes and workspaces are ephemeral: a volume here would be node-local state on timberback with its own
+  # backup. Recorded in docs/runbooks/dify.md (an agent's working files do not survive a pod restart).
+  persistence:
+    home: {enabled: false}
+    workspace: {enabled: false}
+
+# ── state on the shared servers ──────────────────────────────────────────────────────────────────────────────────
+postgresql:
+  enabled: false
+redis:
+  enabled: false
+weaviate:
+  enabled: false
+
+externalPostgres:
+  enabled: true
+  username: "dify"
+  password: "OVERRIDDEN-BY-dify-secrets"
+  address: weyland-postgres.weyland.svc.cluster.local
+  port: 5432
+  database:
+    api: "dify"
+    pluginDaemon: "dify_plugin"
+
+externalRedis:
+  enabled: true
+  host: "valkey.data-mesh.svc.cluster.local"
+  port: 6379
+  username: ""
+  password: ""           # the shared data-mesh Valkey has no auth; an empty password sends no AUTH (redis-py)
+  db:
+    app: 4               # 0 and 1 are in use (2026-12-05: INFO keyspace); 4-6 are Dify's
+    celery: 5
+    agent: 6
+  useSSL: false
+
+externalQdrant:
+  enabled: true
+  endpoint: "http://qdrant.weyland.svc.cluster.local:6333"
+  apiKey: ""             # the in-cluster Qdrant has no API key
+  timeout: 20
+  grpc:
+    enabled: false
+
+externalS3:
+  enabled: true
+  endpoint: "http://minio.minio.svc.cluster.local:9000"
+  pathStyle: true
+  accessKey: "OVERRIDDEN-BY-dify-secrets"
+  secretKey: "OVERRIDDEN-BY-dify-secrets"
+  bucketName:
+    api: "dify"
+    pluginDaemon: "dify-plugins"
+  useIAM: false
+  region: "us-east-1"
+
+ingress:
+  enabled: false         # ingress.yaml: Traefik + Keycloak forward-auth, the estate's wildcard TLS

@@ -66,6 +66,7 @@ model {
     whisper = component "whisper" "Speech-to-text (B134 plan step 2, 2026-11-14): whisper.cpp v1.9.5 CUDA (ggml-large-v3, ~4 GB VRAM, one of 4 GPU time-slices) + the OpenAI shim :9000/v1 and native :8080/inference. In-cluster whisper.weyland.svc; rogueone via the whisper-lan NodePort .233:30901 (NetworkPolicy: Open WebUI, Kuma, rogueone only). Replaces CT 103."
     minioReplica = component "MinIO replica" "B134 (2026-11-16): a second MinIO holding a copy of EVERY bucket from the primary (mother USB), filled nightly by minio-replica-sync (00:25 NY, mc mirror + mc diff). Versioned, 30 days of history. Plus the core Postgres dumps, which are plain files MinIO does not list, copied as files by minio-replica-pgdumps (00:30 NY) into pg-dumps. Closes dr.md gaps 1, 3, 4; same house, so not off-site."
     gpuPlugin = component "NVIDIA device plugin" "nvidia-device-plugin 0.20.1 (Argo): advertises the RTX 5070 Ti time-sliced into 4 (nvidia.com/gpu: 4). Time-slicing shares compute, not VRAM: budget in runbooks/timberback.md."
+    dify = component "Dify" "B161 (2026-12-05): the low-code LLM-app front door (visual workflow + agent canvas), deployed thin from the community chart (BorisPolonsky/dify-helm 0.40.0, Dify 1.18.0). Its stateless runtime (api, worker, beat, web, proxy, plugin daemon, agent backend, two code sandboxes) runs here always-on; its state lives on the shared servers on mother. dify.weyland.lab behind Keycloak forward-auth; the sandboxes are fenced off the cluster and LAN by NetworkPolicy"
   }
 
   weyland = system "weyland" "Home AI lab on a Minisforum MS-A2 (Proxmox, .232). LAN-only." {
@@ -188,7 +189,7 @@ model {
         }
 
         platform = zone "Delivery + governance" {
-          argocd = component "Argo CD" "GitOps CD — app-of-apps, 86 apps"
+          argocd = component "Argo CD" "GitOps CD — app-of-apps, 87 apps"
           woodpecker = component "Woodpecker CI" "CI/CD — mixed fleet (B57b): weyland jobs = k8s backend (pods), STUD.io CI = local backend (rogueone agents). Since B200 the weyland-lab pipeline is 10 parallel workflows on two k8s agent pools chosen by label: mother (platform, deliver, finish) and timberback (sample-app lanes + three golden-path shards, 7 slots); ~18 min a full run. LAN NodePorts :30980 (CLI/REST) + :30900 (agent gRPC). State: one SQLite file (WAL, 1-connection pool since B201) on a local-path PVC, backed up nightly by woodpecker-backup (23:50, drilled); Loki alerts on database-locked / task-expired"
           buildkitd = component "buildkitd" "B57a — persistent BuildKit daemon; the weyland image CI's build step is a thin buildctl client to it (:1234). Daemonless BuildKit couldn't mount in an ephemeral step pod on k3s. Runs on timberback since 2026-11-17 (12 GiB limit, cache buildkitd-cache-tb); reached via its Service."
           gatekeeper = component "OPA Gatekeeper" "Admission control + Policy Manager"
@@ -424,6 +425,14 @@ model {
   weyland.mother.ops.platform.scanSuite -> weyland.mother.ops.infra.registry "pulls the 23 deployed images to scan them (trivy-images, B213; a failed pull is broken, never zero)"
   weyland.mother.mesh.ml.mlflow -> weyland.mother.ops.infra.minio "artifact store"
   weyland.mother.ops.infra.minio -> timberback.minioReplica "nightly mirror of every bucket (minio-replica-sync 00:25 NY; versioned, 30-day history)"
+  timberback.dify -> weyland.mother.ai.pg "app + plugin databases dify, dify_plugin (role dify; meshed, STRICT mTLS)"
+  timberback.dify -> weyland.mother.mesh.stores.valkey "cache, Celery broker and agent state (db 4/5/6, no auth)"
+  timberback.dify -> weyland.mother.ai.qdrant "knowledge bases (external vector store; no fourth store)"
+  timberback.dify -> weyland.mother.ops.infra.minio "uploaded files + plugin packages (buckets dify, dify-plugins; a user scoped to them)"
+  timberback.dify -> weyland.mother.ops.edge.bifrost "model provider (OpenAI-compatible; no vendor keys in Dify)"
+  timberback.dify -> weyland.mother.ops.edge.mcpGateway "tools for its canvas (Dify is an MCP client)"
+  timberback.dify -> weyland.mother.ops.obs.langfuse "per-app traces (Langfuse tracing integration)"
+  weyland.mother.ops.edge.forwardAuth -> timberback.dify "SSO gate for dify.weyland.lab"
   weyland.mother.mesh.ml.aiGateway -> rogueone.ollama "local models (8) + guard/eval judge qwen3:14b /v1 (thinking off)"
   weyland.mother.mesh.ml.aiGateway -> weyland.mother.ai.litellm "LiteLLM-routed hosted providers"
   weyland.mother.mesh.ml.aiGateway -> hostedModels "native hosted providers (gated egress)"
@@ -455,7 +464,7 @@ model {
   weyland.mother.ops.obs.grafana -> rogueone.dcgmExporter "scrape :9400 (static target, B128)"
   weyland.mother.ops.obs.placementCoverage -> weyland.mother.ops.obs.grafana "reads kube-state-metrics, node-exporter systemd units and pve-exporter series"
   weyland.mother.ops.obs.kiali -> weyland.mother.ops.obs.grafana "Envoy mesh metrics"
-  weyland.mother.ops.platform.argocd -> github "GitOps reconcile (86 apps)"
+  weyland.mother.ops.platform.argocd -> github "GitOps reconcile (87 apps)"
   weyland.mother.ops.platform.opencost -> weyland.mother.ops.obs.grafana "cost metrics"
   weyland.mother.ops.platform.portAgent -> port "claim action runs"
   weyland.mother.ops.platform.portAgent -> weyland.mother.mesh.gov.storeScaler "run store scale"

@@ -1,0 +1,71 @@
+# B161: Dify's api and worker fetch URLs a workflow author types in (the HTTP Request node, tool calls, file and
+# website fetches). Upstream routes those through a squid SSRF proxy; with none (no eligible squid tag, EMA-218), this
+# policy is the fence (owner, 2026-12-05: "Fence api/worker too"): every Dify pod except the two sandboxes (their own,
+# narrower policy is netpol-sandbox.yaml; NetworkPolicies add up, so this selector must never match them) may reach
+# DNS, istiod, the other Dify pods, exactly the estate services Dify uses, and the public internet. Nothing else in
+# the cluster, and nothing on the LAN.
+#
+# Residual risk, recorded in docs/runbooks/dify.md: Qdrant must stay reachable (knowledge bases), and it has no API
+# key, so a workflow's HTTP Request node could read or write any Qdrant collection, not only Dify's.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: dify-runtime-egress
+  namespace: weyland
+spec:
+  podSelector:
+    matchExpressions:
+      - {key: app.kubernetes.io/instance, operator: In, values: [dify]}
+      - {key: component, operator: NotIn, values: [sandbox, local-sandbox]}
+  policyTypes: [Egress]
+  egress:
+    - to:
+        - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: kube-system}}
+          podSelector: {matchLabels: {k8s-app: kube-dns}}
+      ports:
+        - {protocol: UDP, port: 53}
+        - {protocol: TCP, port: 53}
+    - to:
+        - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: istio-system}}
+          podSelector: {matchLabels: {app: istiod}}
+      ports:
+        - {protocol: TCP, port: 15012}
+    # the other Dify components (api <-> plugin daemon, sandboxes, agent backend; proxy -> api, web)
+    - to:
+        - podSelector: {matchLabels: {app.kubernetes.io/instance: dify}}
+    # its state on the shared servers
+    - to:
+        - podSelector: {matchLabels: {app: weyland-postgres}}
+      ports: [{protocol: TCP, port: 5432}]
+    - to:
+        - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: data-mesh}}
+          podSelector: {matchLabels: {app: valkey}}
+      ports: [{protocol: TCP, port: 6379}]
+    - to:
+        - podSelector: {matchLabels: {app: qdrant}}
+      ports: [{protocol: TCP, port: 6333}]
+    - to:
+        - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: minio}}
+          podSelector: {matchLabels: {app: minio}}
+      ports: [{protocol: TCP, port: 9000}]
+    # the estate planes it is wired to: models, tools, traces
+    - to:
+        - podSelector: {matchLabels: {app: bifrost}}
+      ports: [{protocol: TCP, port: 8080}]
+    - to:
+        - podSelector: {matchLabels: {app: weyland-mcp-gateway}}
+      ports: [{protocol: TCP, port: 8080}]
+    - to:
+        - podSelector: {matchLabels: {app: langfuse-web}}
+      ports: [{protocol: TCP, port: 3000}]
+    # plugins from marketplace.dify.ai and PyPI, public URLs in workflows
+    - to:
+        - ipBlock:
+            cidr: 0.0.0.0/0
+            except:
+              - 10.0.0.0/8         # pods (10.42/16) and services (10.43/16)
+              - 172.16.0.0/12
+              - 192.168.0.0/16     # the LAN
+              - 100.64.0.0/10      # carrier-grade NAT / tailnet
+              - 169.254.0.0/16     # link-local, cloud metadata
+              - 127.0.0.0/8

@@ -667,3 +667,36 @@ spec:
     syncOptions:
       - ServerSideApply=true
       - CreateNamespace=true
+---
+# B161 (2026-12-05): Dify, the low-code LLM-app front door. The community chart BorisPolonsky/dify-helm (Dify ships no
+# official chart), owner-approved at 0.40.0 / Dify 1.18.0 (0.41.0 is under 14 days old until 2026-12-14). Values and the
+# chart-external objects (ingress, the sandbox NetworkPolicy) come from k8s/dify/; dify-secrets is a SealedSecret in
+# k8s/sealed-secrets/sealed/. Runbook: docs/runbooks/dify.md.
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: dify
+  namespace: argocd
+spec:
+  project: default
+  sources:
+    - repoURL: https://borispolonsky.github.io/dify-helm
+      chart: dify
+      targetRevision: 0.40.0
+      helm:
+        releaseName: dify
+        valueFiles:
+          - $values/nodes/mother/lab/weyland-platform/k8s/dify/values.yaml
+    - repoURL: https://github.com/edtbl76/weyland-lab.git
+      targetRevision: main
+      ref: values
+    - repoURL: https://github.com/edtbl76/weyland-lab.git
+      targetRevision: main
+      path: nodes/mother/lab/weyland-platform/k8s/dify/manifests
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: weyland
+  syncPolicy:
+    automated: { selfHeal: true, prune: true }
+    syncOptions:
+      - ServerSideApply=true

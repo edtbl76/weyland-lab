@@ -9,7 +9,7 @@
 #
 # COMPLETENESS: every deployed Argo CD Application + the non-k8s services (Ollama on rogueone; the whisper CT is retired) + data-mesh
 # sub-components appears here — as an `applications:` entry (a component) or `excluded:` (store/plumbing).
-# scripts/check-app-registry.sh enforces it (86 Argo apps, all accounted). As of 2026-08-22 that guard
+# scripts/check-app-registry.sh enforces it (87 Argo apps, all accounted). As of 2026-08-22 that guard
 # DOES run in CI — the `repo-guards` step in .woodpecker/ci.yml, blocking — so "enforces" now means what it
 # says. (It previously did not, and this comment said so.)
 #
@@ -69,6 +69,7 @@ applications:
   - {key: flink, runbook: "flink.md", deployed: true, writes: true, pod_app: weyland-flink, metrics: true, ingress: true, name: Flink, group: core-producer, datahub_application: true, owns: ["analytics.", ".analytics_", "flink,"], capabilities: ["streaming", "transformation", "data-production"], port_component: flink, description: "Stream processing — streaming iceberg analytics.*."}
   - {key: grafana, runbook: "observability.md", deployed: true, writes: true, front_door: "Grafana login (Keycloak OIDC) or a service-account token for API writes", metrics: false, ingress: true, name: Grafana, group: observability, datahub_application: true, owns: ["grafana,"], capabilities: ["observability", "visualization"], port_component: grafana, description: "Observability UI — its dashboards/datasources are cataloged."}
   - {key: langfuse, runbook: "langfuse.md", deployed: true, writes: true, front_door: "its own login, and project API keys for ingestion", metrics: false, ingress: true, name: Langfuse, group: observability, datahub_application: true, owns: ["postgres,langfuse.", "clickhouse,langfuse."], capabilities: ["observability", "tracing"], port_component: langfuse, description: "LLM observability (B103) — traces/scores/prompts; owns its langfuse PG + ClickHouse DBs."}
+  - {key: dify, runbook: "dify.md", deployed: true, writes: true, front_door: "Keycloak forward-auth at dify.weyland.lab, then Dify's own accounts and per-app API keys", metrics: false, ingress: true, name: Dify, group: ai-serving, datahub_application: false, owns: [], capabilities: ["workflow-automation", "agent", "retrieval-rag"], port_component: dify, description: "Low-code LLM-app front door (B161): visual workflow + agent canvas over the estate's model, tool, vector and tracing planes. No Prometheus /metrics."}
 
   - {key: feast, runbook: "datasets-hydration.md#feast-feature-store-b18-2026-07-05", deployed: true, writes: true, pod_app: feast-server, metrics: false, ingress: true, name: Feast, group: data-platform, datahub_application: true, owns: ["feast,", "postgres,feast."], capabilities: ["feature-store"], port_component: feast, description: "Feature store — owns its feature views."}
   - {key: cube, runbook: "cube.md", deployed: true, writes: false, metrics: false, ingress: true, name: Cube, group: data-platform, datahub_application: true, owns: ["cube,"], capabilities: ["semantic-layer"], port_component: cube, description: "Semantic layer over the marts."}

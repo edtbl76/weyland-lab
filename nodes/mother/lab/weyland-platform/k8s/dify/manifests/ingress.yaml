@@ -1,0 +1,26 @@
+# B161: dify.weyland.lab, behind Keycloak forward-auth, on the estate's wildcard certificate. The backend is the chart's
+# proxy (nginx), which routes /console/api, /api, /v1 and /files to dify-api and the rest to dify-web. In-cluster
+# callers of Dify's service API use http://dify.weyland.svc (meshed, no forward-auth), as Langfuse's SDK clients do.
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: dify
+  namespace: weyland
+  annotations:
+    traefik.ingress.kubernetes.io/router.middlewares: weyland-traefik-forward-auth@kubernetescrd
+spec:
+  tls:
+    - hosts:
+        - dify.weyland.lab
+      secretName: weyland-wildcard-tls
+  rules:
+    - host: dify.weyland.lab
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: dify
+                port:
+                  number: 80

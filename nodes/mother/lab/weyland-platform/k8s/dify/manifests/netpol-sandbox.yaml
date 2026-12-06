@@ -1,0 +1,38 @@
+# B161: Dify's two sandboxes run code that workflow and agent authors write (dify-sandbox for Code nodes, the agent
+# local sandbox for agent shells). Upstream fences them with a squid SSRF proxy; no eligible squid tag existed
+# (owner decision 2026-12-05, EMA-218), so this policy fences them instead: DNS, istiod (their sidecars need it to
+# start), and the public internet only, never the cluster, the LAN or the cloud-metadata range. The api and worker
+# call INTO the sandboxes; the sandboxes need to call none of them.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: dify-sandbox-egress
+  namespace: weyland
+spec:
+  podSelector:
+    matchExpressions:
+      - {key: app.kubernetes.io/instance, operator: In, values: [dify]}
+      - {key: component, operator: In, values: [sandbox, local-sandbox]}
+  policyTypes: [Egress]
+  egress:
+    - to:
+        - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: kube-system}}
+          podSelector: {matchLabels: {k8s-app: kube-dns}}
+      ports:
+        - {protocol: UDP, port: 53}
+        - {protocol: TCP, port: 53}
+    - to:
+        - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: istio-system}}
+          podSelector: {matchLabels: {app: istiod}}
+      ports:
+        - {protocol: TCP, port: 15012}
+    - to:
+        - ipBlock:
+            cidr: 0.0.0.0/0
+            except:
+              - 10.0.0.0/8         # pods (10.42/16) and services (10.43/16)
+              - 172.16.0.0/12
+              - 192.168.0.0/16     # the LAN
+              - 100.64.0.0/10      # carrier-grade NAT / tailnet
+              - 169.254.0.0/16     # link-local, cloud metadata
+              - 127.0.0.0/8
