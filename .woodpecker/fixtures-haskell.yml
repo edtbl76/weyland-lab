@@ -11,7 +11,7 @@ steps:
 
   - name: test-haskell
     when: [{event: [manual, cron], evaluate: 'SMOKE_ONLY != "smoke" && RUN_FIXTURES != "0" && (FIXTURE_LANES == "" || (" " + FIXTURE_LANES + " ") contains " haskell ")'}]
-    image: haskell:9.8.4   # B268: pinned (it floated on 9.8)
+    image: haskell:9.8.4@sha256:ed21f5c111bcdaff2350b5d9efe66345868e8e0dfd9bd5e570ba43a2f6b755ff   # B268: pinned (it floated on 9.8)
     # GHC rebuilds Scotty's whole dep graph cold (no cabal cache volume yet) — heavy + best-effort, so
     # full-parallelism ($ncpus packages at once) OOM-killed the step pod on the RAM-tight node (#122).
     # Memory request → Burstable (not first-to-die); CABAL_BUILD_JOBS caps package parallelism so peak
@@ -35,7 +35,7 @@ steps:
 
   - name: scan-haskell
     when: [{event: [manual, cron], evaluate: 'SMOKE_ONLY != "smoke" && RUN_FIXTURES != "0" && (FIXTURE_LANES == "" || (" " + FIXTURE_LANES + " ") contains " haskell ")'}]
-    image: haskell:9.8.4   # B268: pinned (it floated on 9.8)
+    image: haskell:9.8.4@sha256:ed21f5c111bcdaff2350b5d9efe66345868e8e0dfd9bd5e570ba43a2f6b755ff   # B268: pinned (it floated on 9.8)
     # `cabal install hlint` builds hlint + its deps (aeson/conduit/yaml/vector/…) FROM SOURCE — the same
     # heavy source-build OOM class as test-haskell (#125), and best-effort by default. Burstable request +
     # --jobs=2 cap + 6Gi limit. run-lang-scan.sh's hlint run itself is light; the install is the heavy part.
@@ -57,7 +57,7 @@ steps:
   # exactly when at least one lane here ran, and then a run with no report is red (fail closed).
   # trunk-upload.sh judges each upload from the CLI's printed output. Runbook: docs/runbooks/trunk-flaky-tests.md.
   - name: trunk-upload
-    image: alpine:3.20
+    image: alpine:3.20.10@sha256:d9e853e87e55526f6b2917df91a2115c36dd7c696a35be12163d44e6e2a4b6bc
     when:
       - event: [manual, cron]
         status: [success, failure]

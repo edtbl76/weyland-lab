@@ -11,7 +11,7 @@ steps:
 
   - name: test-node
     when: [{event: [manual, cron], evaluate: 'SMOKE_ONLY != "smoke" && RUN_FIXTURES != "0" && (FIXTURE_LANES == "" || (" " + FIXTURE_LANES + " ") contains " node ")'}]
-    image: node:24-alpine
+    image: node:24.22.3-alpine3.24@sha256:116b800c3754b440ee0aa3ed2f20f5bf3d99a554bfd9adeea09ea8017f6e85f5
     environment:
       LANG_JUNIT_DIR: reports/junit   # B189 (see test-python)
       # B189 phase 2b: jest's JUnit reporter, installed OUTSIDE the projects (first command below) so the golden paths
@@ -43,7 +43,7 @@ steps:
 
   - name: scan-node
     when: [{event: [manual, cron], evaluate: 'SMOKE_ONLY != "smoke" && RUN_FIXTURES != "0" && (FIXTURE_LANES == "" || (" " + FIXTURE_LANES + " ") contains " node ")'}]
-    image: node:24-alpine
+    image: node:24.22.3-alpine3.24@sha256:116b800c3754b440ee0aa3ed2f20f5bf3d99a554bfd9adeea09ea8017f6e85f5
     environment:
       npm_config_cache: /cache/npm            # B88 #6 — same npm cache as test-node
     volumes:
@@ -63,7 +63,7 @@ steps:
   # the Mac hardware gate and #if canImport(SwiftUI)-guarded so the Linux build stays green.
   - name: test-react-native
     when: [{event: [manual, cron], evaluate: 'SMOKE_ONLY != "smoke" && RUN_FIXTURES != "0" && (FIXTURE_LANES == "" || (" " + FIXTURE_LANES + " ") contains " react-native ")'}]
-    image: node:24
+    image: node:24.22.3-bookworm@sha256:49f7adaf9f1574bc45c20ea317139b39a59d7e758d0e93745e112fd85cb42623
     environment:
       npm_config_cache: /cache/npm            # same npm cache as test-node
       LANG_JUNIT_DIR: reports/junit   # B189 (see test-python)
@@ -89,7 +89,7 @@ steps:
   # B164 mobile scan lanes. react-native reuses eslint (eslint.config.mjs); flutter uses `flutter analyze`.
   - name: scan-react-native
     when: [{event: [manual, cron], evaluate: 'SMOKE_ONLY != "smoke" && RUN_FIXTURES != "0" && (FIXTURE_LANES == "" || (" " + FIXTURE_LANES + " ") contains " react-native ")'}]
-    image: node:24
+    image: node:24.22.3-bookworm@sha256:49f7adaf9f1574bc45c20ea317139b39a59d7e758d0e93745e112fd85cb42623
     environment:
       npm_config_cache: /cache/npm            # same npm cache as test-node/scan-node
     volumes:
@@ -101,7 +101,7 @@ steps:
     when: [{event: [manual, cron], evaluate: 'SMOKE_ONLY != "smoke" && RUN_FIXTURES != "0" && (FIXTURE_LANES == "" || (" " + FIXTURE_LANES + " ") contains " flutter ")'}]
     # B270: pinned to 3.44.0, which is what `stable` was: CirrusLabs stopped publishing in May 2026 (image built
     # 2026-05-20). The committed pubspec.lock pins the packages (owner-approved provider 6.1.5+1, http 1.6.0).
-    image: ghcr.io/cirruslabs/flutter:3.44.0   # the standard Flutter CI image (Ubuntu; bash + flutter SDK)
+    image: ghcr.io/cirruslabs/flutter:3.44.0@sha256:46691e311715845de03a3ba4753a475476936805b29431b1f00f1816981033f8   # the standard Flutter CI image (Ubuntu; bash + flutter SDK)
     environment:
       LANG_JUNIT_DIR: reports/junit
     commands:
@@ -116,7 +116,7 @@ steps:
 
   - name: scan-flutter
     when: [{event: [manual, cron], evaluate: 'SMOKE_ONLY != "smoke" && RUN_FIXTURES != "0" && (FIXTURE_LANES == "" || (" " + FIXTURE_LANES + " ") contains " flutter ")'}]
-    image: ghcr.io/cirruslabs/flutter:3.44.0   # B270: pinned, as test-flutter
+    image: ghcr.io/cirruslabs/flutter:3.44.0@sha256:46691e311715845de03a3ba4753a475476936805b29431b1f00f1816981033f8   # B270: pinned, as test-flutter
     commands:
       - bash scripts/run-lang-scan.sh flutter
 
@@ -124,7 +124,7 @@ steps:
   # junitreport, outside the project, for the coverage ratchet.
   - name: test-dart
     when: [{event: [manual, cron], evaluate: 'SMOKE_ONLY != "smoke" && RUN_FIXTURES != "0" && (FIXTURE_LANES == "" || (" " + FIXTURE_LANES + " ") contains " dart ")'}]
-    image: dart:3.14.0
+    image: dart:3.14.0@sha256:c78970229c8944bd6076caf4e5977ef569ba66750d301a2149f63b41a6725cec
     environment:
       LANG_JUNIT_DIR: reports/junit
     commands:
@@ -139,7 +139,7 @@ steps:
 
   - name: scan-dart
     when: [{event: [manual, cron], evaluate: 'SMOKE_ONLY != "smoke" && RUN_FIXTURES != "0" && (FIXTURE_LANES == "" || (" " + FIXTURE_LANES + " ") contains " dart ")'}]
-    image: dart:3.14.0
+    image: dart:3.14.0@sha256:c78970229c8944bd6076caf4e5977ef569ba66750d301a2149f63b41a6725cec
     commands:
       - bash scripts/run-lang-scan.sh dart
 
@@ -148,7 +148,7 @@ steps:
     # Pinned (2026-12-02, owner): llvm-cov counts code regions differently per rustc, so the floating rust:1-slim made
     # the coverage ratchet flip with whichever toolchain a node had cached (rocket 62.01 / 61.43, #769 and #778). A Rust
     # bump is now a deliberate change that re-measures tests/lang/coverage-baseline.tsv's rust rows in the same commit.
-    image: rust:1.99.1-slim
+    image: rust:1.99.1-slim@sha256:f6c4a35d21dbb3c89d7a8d056c193e94fc09037f2b58dd858b09c39a47dd02d7
     # B88 #6 — persist CARGO_HOME (registry + cargo-installed bins, so cargo-llvm-cov is not recompiled
     # every run). PATH is set LITERALLY (image PATH + the cache bin) rather than with $PATH, so the
     # scripts' `command -v cargo-llvm-cov` finds the cached binary; RUSTUP_HOME stays the image default.
@@ -206,7 +206,7 @@ steps:
   # in run-lang-scan.sh already does the filtering: findings are 0, broken is 2.
   - name: scan-rust
     when: [{event: [manual, cron], evaluate: 'SMOKE_ONLY != "smoke" && RUN_FIXTURES != "0" && (FIXTURE_LANES == "" || (" " + FIXTURE_LANES + " ") contains " rust ")'}]
-    image: rust:1-slim
+    image: rust:1.100.0-slim@sha256:24516ae4487ab804e3db145c93f7240e58e225587ab9b7c62ea31a218727bf67
     environment:                              # B88 #6 — same cargo cache as test-rust (audit/deny bins persist)
       CARGO_HOME: /cache/cargo
       PATH: /cache/cargo/bin:/usr/local/cargo/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
@@ -230,7 +230,7 @@ steps:
 
   - name: test-go
     when: [{event: [manual, cron], evaluate: 'SMOKE_ONLY != "smoke" && RUN_FIXTURES != "0" && (FIXTURE_LANES == "" || (" " + FIXTURE_LANES + " ") contains " go ")'}]
-    image: golang:1.26
+    image: golang:1.26.11@sha256:dd1390438221f8eeb6ac8d2c298a22a55a7212a09d2e66bee100f6103e036d62
     environment:                              # B88 #6 — persist the go module + build caches
       GOMODCACHE: /cache/go/mod
       GOCACHE: /cache/go/build
@@ -251,7 +251,7 @@ steps:
 
   - name: test-c
     when: [{event: [manual, cron], evaluate: 'SMOKE_ONLY != "smoke" && RUN_FIXTURES != "0" && (FIXTURE_LANES == "" || (" " + FIXTURE_LANES + " ") contains " c ")'}]
-    image: gcc:14.3.0   # B268: pinned (gcc:14 moved to 14.4 on 2026-11-25, inside the 14-day rule)
+    image: gcc:14.3.0@sha256:4e2d22617a3b4af1ad0150ba6ca3cb8a975c44c1abac6f9a09870b93cb5c363b   # B268: pinned (gcc:14 moved to 14.4 on 2026-11-25, inside the 14-day rule)
     environment:
       LANG_JUNIT_DIR: reports/junit
     commands:
@@ -262,14 +262,14 @@ steps:
 
   - name: scan-c
     when: [{event: [manual, cron], evaluate: 'SMOKE_ONLY != "smoke" && RUN_FIXTURES != "0" && (FIXTURE_LANES == "" || (" " + FIXTURE_LANES + " ") contains " c ")'}]
-    image: gcc:14.3.0   # B268: pinned (gcc:14 moved to 14.4 on 2026-11-25, inside the 14-day rule)
+    image: gcc:14.3.0@sha256:4e2d22617a3b4af1ad0150ba6ca3cb8a975c44c1abac6f9a09870b93cb5c363b   # B268: pinned (gcc:14 moved to 14.4 on 2026-11-25, inside the 14-day rule)
     commands:
       - sh scripts/ci/apt-install.sh --no-install-recommends cppcheck >/dev/null
       - bash scripts/run-lang-scan.sh c
 
   - name: test-cpp
     when: [{event: [manual, cron], evaluate: 'SMOKE_ONLY != "smoke" && RUN_FIXTURES != "0" && (FIXTURE_LANES == "" || (" " + FIXTURE_LANES + " ") contains " cpp ")'}]
-    image: gcc:14.3.0   # trixie-based; B268: pinned (gcc:14 moved to 14.4 on 2026-11-25); cmake + git for FetchContent
+    image: gcc:14.3.0@sha256:4e2d22617a3b4af1ad0150ba6ca3cb8a975c44c1abac6f9a09870b93cb5c363b   # trixie-based; B268: pinned (gcc:14 moved to 14.4 on 2026-11-25); cmake + git for FetchContent
     environment:
       LANG_JUNIT_DIR: reports/junit
     commands:
@@ -280,7 +280,7 @@ steps:
 
   - name: scan-cpp
     when: [{event: [manual, cron], evaluate: 'SMOKE_ONLY != "smoke" && RUN_FIXTURES != "0" && (FIXTURE_LANES == "" || (" " + FIXTURE_LANES + " ") contains " cpp ")'}]
-    image: gcc:14.3.0   # B268: pinned
+    image: gcc:14.3.0@sha256:4e2d22617a3b4af1ad0150ba6ca3cb8a975c44c1abac6f9a09870b93cb5c363b   # B268: pinned
     commands:
       - sh scripts/ci/apt-install.sh --no-install-recommends cppcheck >/dev/null
       - bash scripts/run-lang-scan.sh cpp
@@ -290,7 +290,7 @@ steps:
   # days old). busted 2.2.0 and luacheck 1.2.0 are pinned.
   - name: test-lua
     when: [{event: [manual, cron], evaluate: 'SMOKE_ONLY != "smoke" && RUN_FIXTURES != "0" && (FIXTURE_LANES == "" || (" " + FIXTURE_LANES + " ") contains " lua ")'}]
-    image: openresty/openresty:1.27.1.2-13-alpine-fat
+    image: openresty/openresty:1.27.1.2-13-alpine-fat@sha256:47f3ba33dc95b4abc2bae7a4fa0b5759f0c0b5b338d1e515ca3d8f61a5dbc7b5
     environment:
       LANG_JUNIT_DIR: reports/junit
     commands:
@@ -302,7 +302,7 @@ steps:
 
   - name: scan-lua
     when: [{event: [manual, cron], evaluate: 'SMOKE_ONLY != "smoke" && RUN_FIXTURES != "0" && (FIXTURE_LANES == "" || (" " + FIXTURE_LANES + " ") contains " lua ")'}]
-    image: openresty/openresty:1.27.1.2-13-alpine-fat
+    image: openresty/openresty:1.27.1.2-13-alpine-fat@sha256:47f3ba33dc95b4abc2bae7a4fa0b5759f0c0b5b338d1e515ca3d8f61a5dbc7b5
     commands:
       - apk add --no-cache bash >/dev/null
       - luarocks install luacheck 1.2.0-1 >/dev/null
@@ -312,7 +312,7 @@ steps:
   # in the FrankenPHP image (Debian; bash included). It has no Composer and no unzip: both are installed here.
   - name: test-php
     when: [{event: [manual, cron], evaluate: 'SMOKE_ONLY != "smoke" && RUN_FIXTURES != "0" && (FIXTURE_LANES == "" || (" " + FIXTURE_LANES + " ") contains " php ")'}]
-    image: dunglas/frankenphp:1.13.5-php8.4.27
+    image: dunglas/frankenphp:1.13.5-php8.4.27@sha256:8f0d509ad824fa86da88b55c5ea9f1605380f423ab55ec3a72864cc223491bfd
     environment:
       LANG_JUNIT_DIR: reports/junit
     commands:
@@ -324,7 +324,7 @@ steps:
 
   - name: scan-php
     when: [{event: [manual, cron], evaluate: 'SMOKE_ONLY != "smoke" && RUN_FIXTURES != "0" && (FIXTURE_LANES == "" || (" " + FIXTURE_LANES + " ") contains " php ")'}]
-    image: dunglas/frankenphp:1.13.5-php8.4.27
+    image: dunglas/frankenphp:1.13.5-php8.4.27@sha256:8f0d509ad824fa86da88b55c5ea9f1605380f423ab55ec3a72864cc223491bfd
     commands:
       - install-php-extensions @composer-2.8.12
       - sh scripts/ci/apt-install.sh --no-install-recommends unzip >/dev/null
@@ -336,7 +336,7 @@ steps:
   # exactly when at least one lane here ran, and then a run with no report is red (fail closed).
   # trunk-upload.sh judges each upload from the CLI's printed output. Runbook: docs/runbooks/trunk-flaky-tests.md.
   - name: trunk-upload
-    image: alpine:3.20
+    image: alpine:3.20.10@sha256:d9e853e87e55526f6b2917df91a2115c36dd7c696a35be12163d44e6e2a4b6bc
     when:
       - event: [manual, cron]
         status: [success, failure]

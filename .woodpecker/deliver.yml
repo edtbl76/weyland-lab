@@ -13,7 +13,7 @@ steps:
   # ── 2. detect which images changed since their currently-deployed git-<sha> ──
   - name: detect-changes
     when: [{event: [manual, cron], evaluate: 'SMOKE_ONLY != "smoke"'}]
-    image: alpine/git:latest
+    image: alpine/git:v2.56.1@sha256:e4b3f90659bd0bb4f68a3ebbefe976ec5d7b65e9299ec7f11448ecb876b719ec
     commands:
       - sh scripts/ci/detect-changes.sh
 
@@ -24,7 +24,7 @@ steps:
   # The client-side context filesync uses inotify — fine now that mother's fs.inotify.max_user_instances = 8192.
   - name: build
     when: [{event: [manual, cron], evaluate: 'SMOKE_ONLY != "smoke"'}]
-    image: moby/buildkit:latest
+    image: moby/buildkit:v0.35.1@sha256:baf6138eb8c37644800c7c913fba051e840ebb9ba13eaf92d92ef9a1712d0b4c
     environment:
       BUILDKIT_HOST: tcp://buildkitd:1234
       TRIVY_CACHE_DIR: /cache/trivy           # B88 #6 — persist trivy's 109MB vuln DB across runs (was re-downloaded every build)
@@ -102,7 +102,7 @@ steps:
   # ── 4. schema-validate the manifests that will carry the new tag ────────────
   - name: kubeconform
     when: [{event: [manual, cron], evaluate: 'SMOKE_ONLY != "smoke"'}]
-    image: ghcr.io/yannh/kubeconform:latest-alpine
+    image: ghcr.io/yannh/kubeconform:v0.8.0-alpine@sha256:6b90a5f23d846140ce0194fe050b1995e546eba938f3a6bf10c039dd5e24588f
     commands:
       - |
         [ -s .ci-image-bumps ] || { echo "kubeconform: nothing built — skip"; exit 0; }
@@ -118,7 +118,7 @@ steps:
 
   # ── 5. deploy handoff: bump tags → branch → PR (you merge → Argo deploys) ────
   - name: deploy-handoff
-    image: alpine:latest
+    image: alpine:3.24.4@sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0f5a48c71bf
     when:
       - status: success
         evaluate: 'SMOKE_ONLY != "smoke"'

@@ -441,6 +441,48 @@ re-downloading (build 682s→370s) — ~9 min/run. RWO is correct: each cache is
 on timberback: the `-tb` cargo/go/npm copies by `fixtures-b`, since B200 step 3; mother's cargo/go/npm were removed at the B200 close-out), whose steps run in order, so there is one writer at a time, which the caches need anyway
 (`scripts/tests/pipeline-layout.bats` fails if a second workflow mounts one). **Apply the PVCs before the run** or step pods hang Pending.
 
+## CI image pins (2026-12-07)
+
+**Rule:** every `image:` in `.woodpecker/*.yml` (steps and services) is `<image>:<exact version>@sha256:<digest>`.
+The digest makes it immutable; the version tag beside it is for the person reviewing a bump. Never a floating word
+(`latest`, `stable`, `edge`, `main`, …). Guard: `scripts/check-ci-image-pins.sh` in `repo-guards` (tests:
+`scripts/tests/ci-image-pins.bats`). `scripts/local-gates.py` reads its images from `platform.yml`, so local runs
+the exact images CI does.
+
+**Why:** nightly #803 failed with no commit behind it. `koalaman/shellcheck-alpine:stable` had moved to shellcheck
+0.12.0 (released 2026-12-03, four days old), which flags `state=timeout` as SC2209, while local-gates still ran the
+cached 0.11.0 and passed. 41 CI images had no digest and about half floated, so any gate could change verdict
+overnight and run a release nobody had checked against the 14-day rule.
+
+**Bump an image** (a deliberate change, reviewed like code):
+1. Pick the version and check that it was **released** at least 14 days ago. That is the release date, not the
+   image's push date: official images are rebuilt for OS patches, which re-pushes old versions.
+2. Resolve its multi-arch index digest. Paste the whole `<image>:<version>@<digest>` into every line that uses the image:
+
+[rogueone]
+```
+docker buildx imagetools inspect node:24.22.3-alpine3.24 | grep -m1 '^Digest:'
+```
+3. Run `python3 /home/edwardmangini/IdeaProjects/weyland/scripts/local-gates.py`; it pulls and runs the new image.
+
+**A rebuild is not a bump:** when upstream re-pushes the same tag for an OS patch, our digest keeps the old build until
+someone bumps it on purpose. That's intended: CI changes only by a commit.
+
+**Held back on 2026-12-07 by the 14-day rule** (each was the floating tag's target that day; bump when eligible):
+
+| Image | Pinned | Held back from (released) | Eligible from |
+|---|---|---|---|
+| `koalaman/shellcheck-alpine` | v0.11.0 | v0.12.0 (2026-12-03); SC2209 at `run-scan-suite.sh:41` already fixed | 2026-12-17 |
+| `alpine` (was `latest`) | 3.24.4 | 3.25.0 (2026-12-03) | 2026-12-17 |
+| `node` (24, 24-alpine, 24-slim) | 24.22.3 | 24.23.0 (2026-11-30); `-alpine3.24`, not 3.25 | 2026-12-14 |
+| `erlang` | 27.3.4.19 | 27.3.4.20 (2026-11-24) | 2026-12-08 |
+| `rust` (was `1-slim`) | 1.100.0-slim | 1.100.1 (2026-11-27) | 2026-12-11 |
+| `cljkondo/clj-kondo` | 2026.10.26 | 2026.12.07 / 2026.12.01 | 2026-12-15 |
+| `pipelinecomponents/yamllint` | 0.35.27 | 0.35.28 to 0.35.31 (pushed 2026-11-28/29) | 2026-12-13 |
+
+**Not covered by this guard (open):** `FROM` lines in Dockerfiles (golden paths, services) and `image:` in cluster
+manifests still use floating tags in places; those run outside CI and are not pinned yet.
+
 ## Gotchas (hard-won)
 - **Install apt packages through `scripts/ci/apt-install.sh`, never a bare `apt-get install`** (2026-11-10). Nightly
   #622's `test-ada` failed on `404 Not Found` for `perl-base`: the install ran ~3 min on a slow mirror, and Ubuntu's
