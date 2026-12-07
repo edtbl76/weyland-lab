@@ -276,7 +276,7 @@ pod env (`bifrost-provider-keys`).
 **VK -> client scoping (durable; through the API since B203, 2026-10-09):** a VK only serves the tools of the MCP clients
 *granted* to it. Codified in **`scripts/register_bifrost_vk_mcp.py`** (`SCOPING`: coding-agents -> fleet / Context7 / HF /
 Linear / Perplexity / Playwright / GitHub / Jam **read tools only** (`JAM_READ`, B192); operator -> Excalidraw / Malwarebytes;
-chat-eval -> none; **agents-read** (B209) -> fleet / Context7 / Perplexity / GitHub **read tools** / Hugging Face read
+chat-eval -> none; **dify** (B161) -> fleet / Context7 / GitHub **read tools** (Dify's canvas; no write, no paid tool); **agents-read** (B209) -> fleet / Context7 / Perplexity / GitHub **read tools** / Hugging Face read
 (no key holds Agent_Memory since B256, 2026-11-23: memory only through `/mcp-memory`): the key for UNATTENDED agents (the Realm), with no Playwright, Linear or any write; any
 other key, e.g. `realm-llm`, is never touched). The interactive harnesses keep `coding-agents`, where a person approves
 each call. It uses v2's `PUT /api/governance/virtual-keys/{id}`
@@ -287,7 +287,19 @@ key, an unregistered client (it never drops a grant silently) or a read-back mis
 ```
 kubectl -n weyland exec -i deploy/weyland-guard -- env BIFROST_URL=http://bifrost.weyland.svc.cluster.local:8080 python - < /home/edwardmangini/IdeaProjects/weyland/nodes/mother/lab/weyland-platform/scripts/register_bifrost_vk_mcp.py
 ```
-Expect `<key>: unchanged (N client(s))` per key, or `updated → …`. **History:** until B203 this was
+Expect `<key>: unchanged (N client(s))` per key, or `updated → …`.
+
+**Create a new key** (B161, 2026-12-06: until then there was no command, only the UI). Created empty (no providers, no
+tools), its value written straight to `scripts/.env` and never printed; then add its row to `SCOPING` (with a test in
+`scripts/tests/test_register_bifrost_vk_mcp.py`) and run the scoping command above, which grants its tools. Replace
+`dify` / `DIFY_BIFROST_VK` / the description:
+
+[rogueone]
+```
+V="$(kubectl -n weyland exec deploy/weyland-guard -- python -c 'import os,json,urllib.request as u; h={"X-Bifrost-Setup-Token":os.environ.get("BIFROST_SETUP_TOKEN",""),"Content-Type":"application/json"}; b={"name":"dify","description":"B161: Dify tools only (read-only MCP)","is_active":True,"allow_all_providers":False}; r=json.load(u.urlopen(u.Request("http://bifrost.weyland.svc.cluster.local:8080/api/governance/virtual-keys",data=json.dumps(b).encode(),headers=h,method="POST"))); print((r.get("virtual_key") or r)["value"])')" && [ -n "$V" ] && printf 'DIFY_BIFROST_VK=%s\n' "$V" >> /home/edwardmangini/IdeaProjects/weyland/scripts/.env; unset V
+```
+
+Keys created this way: `dify` (B161: fleet reads, Context7, GitHub reads; `DIFY_BIFROST_VK`). **History:** until B203 this was
 `attach_bifrost_vk_mcp.py`, a direct `config.db` write plus a mandatory `rollout restart`, because v1.6.7's API could not
 attach runtime-registered clients ("failed to get MCP client: not found"). Retired 2026-10-09.
 

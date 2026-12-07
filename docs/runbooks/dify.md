@@ -75,7 +75,12 @@ which Argo CD does not sync.
   `DIFY_LITELLM_KEY` in `scripts/.env`; [model-gateway.md § 1d](model-gateway.md)). The key may call only the local lanes
   `wl-local`, `wl-private-rag`, `wl-private-reason`, `wl-judge` (owner, 2026-12-06: "Local-only lanes"): Ollama on the
   LAN, no paid fallback, so Dify cannot spend. Any other alias answers 403. No vendor keys in Dify.
-- **Tools:** Tools → MCP → add the MCP gateway.
+- **Tools:** Tools → MCP → add an MCP server (HTTP): URL `http://bifrost.weyland.svc.cluster.local:8080/mcp`, header
+  `x-bf-vk` = Dify's own Bifrost virtual key (`DIFY_BIFROST_VK` in `scripts/.env`). The key (`dify`, owner 2026-12-06:
+  "Approve as listed") is scoped by `register_bifrost_vk_mcp.py` to read-only tools: the fleet's reads, Context7, GitHub
+  read tools (130 tools, checked 2026-12-06); no Perplexity, Playwright, Linear, memory or any write, because a published
+  workflow runs with no person approving each call. Not the weyland-mcp-gateway: it takes only short-lived Keycloak
+  tokens, which Dify's MCP client cannot renew.
 - **Traces:** each app → Monitoring → Langfuse, with a Langfuse project's keys and `http://langfuse.weyland.svc:3000`.
 
 ## Known limits
@@ -86,7 +91,7 @@ which Argo CD does not sync.
 - **SSRF is fenced by NetworkPolicy, not a proxy.** Upstream routes user-supplied URLs through a squid SSRF proxy; there
   was no eligible squid tag. `manifests/netpol-sandbox.yaml` lets the two code sandboxes reach DNS, istiod and public
   addresses only. `manifests/netpol-runtime.yaml` (owner: "Fence api/worker too") lets every other Dify pod reach DNS,
-  istiod, the Dify pods, exactly the estate services it uses (weyland-postgres, Valkey, Qdrant, MinIO, Bifrost, the MCP
-  gateway, Langfuse, LiteLLM) and public addresses: a workflow's HTTP Request node cannot reach any other cluster service or a
+  istiod, the Dify pods, exactly the estate services it uses (weyland-postgres, Valkey, Qdrant, MinIO, LiteLLM, Bifrost,
+  Langfuse) and public addresses: a workflow's HTTP Request node cannot reach any other cluster service or a
   LAN host. **Residual risk:** Qdrant must stay reachable for knowledge bases and has no API key, so a workflow could
   read or write any Qdrant collection, not only Dify's. A Qdrant API key closes it, and touches every Qdrant client.

@@ -430,7 +430,7 @@ model {
   timberback.dify -> weyland.mother.ai.qdrant "knowledge bases (external vector store; no fourth store)"
   timberback.dify -> weyland.mother.ops.infra.minio "uploaded files + plugin packages (buckets dify, dify-plugins; a user scoped to them)"
   timberback.dify -> weyland.mother.ai.litellm "model provider: its own virtual key `dify`, local lanes only (wl-local, wl-private-*, wl-judge); no vendor keys in Dify"
-  timberback.dify -> weyland.mother.ops.edge.mcpGateway "tools for its canvas (Dify is an MCP client)"
+  timberback.dify -> weyland.mother.ops.edge.bifrost "tools for its canvas: Bifrost /mcp with its own read-only virtual key `dify` (fleet reads, Context7, GitHub reads)"
   timberback.dify -> weyland.mother.ops.obs.langfuse "per-app traces (Langfuse tracing integration)"
   weyland.mother.ops.edge.forwardAuth -> timberback.dify "SSO gate for dify.weyland.lab"
   weyland.mother.mesh.ml.aiGateway -> rogueone.ollama "local models (8) + guard/eval judge qwen3:14b /v1 (thinking off)"

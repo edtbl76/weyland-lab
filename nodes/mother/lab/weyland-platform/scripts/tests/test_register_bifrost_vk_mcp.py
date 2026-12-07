@@ -35,6 +35,7 @@ def _settled():
         _vk("v4", "realm-llm", []),
         _vk("v5", "agents-read", [_cfg(n, t) for n, t in r.desired("agents-read").items()]),
         _vk("v6", "ship-txn", [_cfg("weyland_fleet", ["k8s_namespaces_list"])]),
+        _vk("v7", "dify", [_cfg(n, t) for n, t in r.desired("dify").items()]),
     ]
 
 
@@ -214,6 +215,21 @@ def test_agents_read_keeps_what_realms_roster_uses():
     grants = r.desired("agents-read")
     assert {"weyland_fleet", "Context7", "Perplexity"} <= set(grants)
     assert "Agent_Memory" not in grants   # B256: memory only through the governed gateway; the Realm declares none
+
+
+# --- B161 (2026-12-06): `dify`, the key Dify's canvas uses for tools. A published Dify workflow runs with no person
+# approving each call, so the agents-read rule applies: no write anywhere. No Perplexity either (paid), and no memory.
+# Owner-approved scope: fleet reads, Context7, GitHub read tools. Models do not come through this key (LiteLLM does). --
+def test_dify_holds_exactly_the_approved_read_only_clients():
+    grants = r.desired("dify")
+    assert set(grants) == {"weyland_fleet", "Context7", "GitHub_Remote"}
+    assert grants["GitHub_Remote"] == sorted(r.GITHUB_READ)
+    for client, tools in grants.items():
+        if tools == ["*"]:
+            assert client in READ_ONLY_CLIENTS, f"{client} granted '*' on dify's read-only key"
+            continue
+        writes = [t for t in tools if any(w in t for w in WRITE_WORDS)]
+        assert not writes, f"{client} grants write-shaped tools on dify's key: {writes}"
 
 
 # --- 2026-10-16: `ship-txn`, the key the ship's MCP transaction uses from rogueone. It lives in a .env file on a laptop,

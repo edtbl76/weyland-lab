@@ -49,6 +49,10 @@ SCOPING = {
     # and Hugging Face. The interactive harnesses keep `coding-agents`, where a person approves each call.
     "agents-read":   ["weyland_fleet", "Context7", "Perplexity", ("GitHub_Remote", GITHUB_READ),
                       ("Hugging_Face", HUGGING_FACE_READ)],   # memory: none (the Realm declares no memory tool)
+    # B161 (2026-12-06): Dify's canvas. A published Dify workflow runs with no person approving each call, so the
+    # agents-read rule: no write anywhere, and no Perplexity (paid) or memory. Owner-approved: fleet reads, Context7,
+    # GitHub read tools. Dify's models come from LiteLLM (its own key), never through this one.
+    "dify":          ["weyland_fleet", "Context7", ("GitHub_Remote", GITHUB_READ)],
     # 2026-10-16: the ship's end-to-end MCP transaction (scripts/ship-images.sh txn_bifrost_fleet). ONE read-only tool,
     # so the key in rogueone's scripts/.env can list namespaces and nothing else. It proves the path agents use:
     # Bifrost -> compositor -> a backing server (a compositor ship strands Bifrost's session until Bifrost restarts).
