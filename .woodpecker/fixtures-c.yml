@@ -19,7 +19,7 @@ steps:
   # on-device surface stays parked on the Mac hardware gate (swift-ios).
   - name: test-swift-tokamak
     when: [{event: [manual, cron], evaluate: 'SMOKE_ONLY != "smoke" && RUN_FIXTURES != "0" && (FIXTURE_LANES == "" || (" " + FIXTURE_LANES + " ") contains " swift-tokamak ")'}]
-    image: ghcr.io/swiftwasm/carton:0.20.1
+    image: ghcr.io/swiftwasm/carton:0.20.1@sha256:8a966aeeaad18b5d45605964a8fc54675b8465d9328ea6d7f10e0ab43a498483
     # carton compiles Tokamak + OpenCombine + JavaScriptKit to wasm — heavy like test-swift, and equally
     # best-effort by default. Same memory-request→Burstable fix so a RAM spike doesn't OOM-kill it on the
     # tight node. (carton drives swift build internally; no straightforward -j knob, so the limit + request
@@ -42,7 +42,7 @@ steps:
 
   - name: test-kotlin
     when: [{event: [manual, cron], evaluate: 'SMOKE_ONLY != "smoke" && RUN_FIXTURES != "0" && (FIXTURE_LANES == "" || (" " + FIXTURE_LANES + " ") contains " kotlin ")'}]
-    image: gradle:8.10-jdk21
+    image: gradle:8.10-jdk21@sha256:963d59f7f22767da4efbcf46b661361b61af5fb88b0309da1071c4234c647eba
     environment:
       LANG_JUNIT_DIR: reports/junit
     commands:
@@ -55,13 +55,13 @@ steps:
 
   - name: scan-kotlin
     when: [{event: [manual, cron], evaluate: 'SMOKE_ONLY != "smoke" && RUN_FIXTURES != "0" && (FIXTURE_LANES == "" || (" " + FIXTURE_LANES + " ") contains " kotlin ")'}]
-    image: gradle:8.10-jdk21
+    image: gradle:8.10-jdk21@sha256:963d59f7f22767da4efbcf46b661361b61af5fb88b0309da1071c4234c647eba
     commands:
       - bash scripts/run-lang-scan.sh kotlin
 
   - name: test-julia
     when: [{event: [manual, cron], evaluate: 'SMOKE_ONLY != "smoke" && RUN_FIXTURES != "0" && (FIXTURE_LANES == "" || (" " + FIXTURE_LANES + " ") contains " julia ")'}]
-    image: julia:1.11.9   # B268: pinned (it floated on 1.11)
+    image: julia:1.11.9@sha256:d5ee107d21db337c1d5b32c1c1abb4d5711fc13d8339bee35d48d1512efe0917   # B268: pinned (it floated on 1.11)
     environment:
       LANG_JUNIT_DIR: reports/junit
       # Julia precompiles with one worker per CPU thread: 33 on timberback's 32 CPUs, which brought the lane within
@@ -75,7 +75,7 @@ steps:
 
   - name: scan-julia
     when: [{event: [manual, cron], evaluate: 'SMOKE_ONLY != "smoke" && RUN_FIXTURES != "0" && (FIXTURE_LANES == "" || (" " + FIXTURE_LANES + " ") contains " julia ")'}]
-    image: julia:1.11.9
+    image: julia:1.11.9@sha256:d5ee107d21db337c1d5b32c1c1abb4d5711fc13d8339bee35d48d1512efe0917
     environment:
       # Julia precompiles with one worker per CPU thread: 33 on timberback's 32 CPUs, which brought the lane within
       # 250-400 MiB of the 2Gi LimitRange cap (anon peak 1656-1785 MiB measured as 32 threads; 1400 MiB at 4) and the
@@ -86,7 +86,7 @@ steps:
 
   - name: test-ruby
     when: [{event: [manual, cron], evaluate: 'SMOKE_ONLY != "smoke" && RUN_FIXTURES != "0" && (FIXTURE_LANES == "" || (" " + FIXTURE_LANES + " ") contains " ruby ")'}]
-    image: ruby:3.3   # Debian-based: bash + build-essential (puma C ext) already present, no apk dance
+    image: ruby:3.3.14@sha256:b4412f52b305201f13b9e4b7c6b3596b9cdc8c86de7c5ded37baa4af80ac2da9   # Debian-based: bash + build-essential (puma C ext) already present, no apk dance
     environment:
       LANG_JUNIT_DIR: reports/junit   # B189 (see test-python)
       # B189 phase 2b: minitest-reporters (owner-approved 1.8.0), added by run-lang-tests.sh through a CI-only Gemfile
@@ -99,13 +99,13 @@ steps:
 
   - name: scan-ruby
     when: [{event: [manual, cron], evaluate: 'SMOKE_ONLY != "smoke" && RUN_FIXTURES != "0" && (FIXTURE_LANES == "" || (" " + FIXTURE_LANES + " ") contains " ruby ")'}]
-    image: ruby:3.3
+    image: ruby:3.3.14@sha256:b4412f52b305201f13b9e4b7c6b3596b9cdc8c86de7c5ded37baa4af80ac2da9
     commands:
       - bash scripts/run-lang-scan.sh ruby
 
   - name: test-scala
     when: [{event: [manual, cron], evaluate: 'SMOKE_ONLY != "smoke" && RUN_FIXTURES != "0" && (FIXTURE_LANES == "" || (" " + FIXTURE_LANES + " ") contains " scala ")'}]
-    image: sbtscala/scala-sbt:eclipse-temurin-21.0.12_8_1.13.0_3.8.4
+    image: sbtscala/scala-sbt:eclipse-temurin-21.0.12_8_1.13.0_3.8.4@sha256:eafe9c4c5934377cdf98e4ac6fe4f4b5d7e7dea6377fc9bc423a66c20adbdca0
     environment:
       LANG_JUNIT_DIR: reports/junit
     commands:
@@ -118,13 +118,13 @@ steps:
 
   - name: scan-scala
     when: [{event: [manual, cron], evaluate: 'SMOKE_ONLY != "smoke" && RUN_FIXTURES != "0" && (FIXTURE_LANES == "" || (" " + FIXTURE_LANES + " ") contains " scala ")'}]
-    image: sbtscala/scala-sbt:eclipse-temurin-21.0.12_8_1.13.0_3.8.4
+    image: sbtscala/scala-sbt:eclipse-temurin-21.0.12_8_1.13.0_3.8.4@sha256:eafe9c4c5934377cdf98e4ac6fe4f4b5d7e7dea6377fc9bc423a66c20adbdca0
     commands:
       - bash scripts/run-lang-scan.sh scala
 
   - name: test-perl
     when: [{event: [manual, cron], evaluate: 'SMOKE_ONLY != "smoke" && RUN_FIXTURES != "0" && (FIXTURE_LANES == "" || (" " + FIXTURE_LANES + " ") contains " perl ")'}]
-    image: perl:5.40
+    image: perl:5.40.5@sha256:8b79eccd677096b51fd6181d0bed59d806a3402c6b82813b97901d5e7cc35267
     environment:
       LANG_JUNIT_DIR: reports/junit
     commands:
@@ -136,14 +136,14 @@ steps:
 
   - name: scan-perl
     when: [{event: [manual, cron], evaluate: 'SMOKE_ONLY != "smoke" && RUN_FIXTURES != "0" && (FIXTURE_LANES == "" || (" " + FIXTURE_LANES + " ") contains " perl ")'}]
-    image: perl:5.40
+    image: perl:5.40.5@sha256:8b79eccd677096b51fd6181d0bed59d806a3402c6b82813b97901d5e7cc35267
     commands:
       - cpanm --quiet --notest Perl::Critic
       - bash scripts/run-lang-scan.sh perl
 
   - name: test-dotnet
     when: [{event: [manual, cron], evaluate: 'SMOKE_ONLY != "smoke" && RUN_FIXTURES != "0" && (FIXTURE_LANES == "" || (" " + FIXTURE_LANES + " ") contains " dotnet ")'}]
-    image: mcr.microsoft.com/dotnet/sdk:10.0   # B266: .NET 10 LTS (.NET 8 support ended 2026-11-10)
+    image: mcr.microsoft.com/dotnet/sdk:10.0.404@sha256:cf3f65c82e25016f002204a1940137934f5a368b4fa7084b6b744b08a4832eff   # B266: .NET 10 LTS (.NET 8 support ended 2026-11-10)
     environment:
       LANG_JUNIT_DIR: reports/junit   # B189 (see test-python)
       # B189 phase 2b: JunitXml.TestLogger (owner-approved 8.0.0), loaded by adapter path from here (no PackageReference)
@@ -162,7 +162,7 @@ steps:
 
   - name: scan-dotnet
     when: [{event: [manual, cron], evaluate: 'SMOKE_ONLY != "smoke" && RUN_FIXTURES != "0" && (FIXTURE_LANES == "" || (" " + FIXTURE_LANES + " ") contains " dotnet ")'}]
-    image: mcr.microsoft.com/dotnet/sdk:10.0   # B266: .NET 10 LTS (.NET 8 support ended 2026-11-10)
+    image: mcr.microsoft.com/dotnet/sdk:10.0.404@sha256:cf3f65c82e25016f002204a1940137934f5a368b4fa7084b6b744b08a4832eff   # B266: .NET 10 LTS (.NET 8 support ended 2026-11-10)
     commands:
       - bash scripts/run-lang-scan.sh dotnet
 
@@ -173,7 +173,7 @@ steps:
   # coverage ratchet; curl for the process tests.
   - name: test-r
     when: [{event: [manual, cron], evaluate: 'SMOKE_ONLY != "smoke" && RUN_FIXTURES != "0" && (FIXTURE_LANES == "" || (" " + FIXTURE_LANES + " ") contains " r ")'}]
-    image: rocker/r-ver:4.6.2
+    image: rocker/r-ver:4.6.2@sha256:b344cf44c8cfb787d9e091cb88a9694fbc771e7600edaa7b545030babfc05bf3
     environment:
       LANG_JUNIT_DIR: reports/junit
     commands:
@@ -190,7 +190,7 @@ steps:
   # B164 optional/breadth scan lanes.
   - name: scan-r
     when: [{event: [manual, cron], evaluate: 'SMOKE_ONLY != "smoke" && RUN_FIXTURES != "0" && (FIXTURE_LANES == "" || (" " + FIXTURE_LANES + " ") contains " r ")'}]
-    image: rocker/r-ver:4.6.2
+    image: rocker/r-ver:4.6.2@sha256:b344cf44c8cfb787d9e091cb88a9694fbc771e7600edaa7b545030babfc05bf3
     commands:
       - echo 'options(repos = c(CRAN = "https://p3m.dev/cran/__linux__/resolute/2026-11-15"))' >> /usr/local/lib/R/etc/Rprofile.site
       # scan_r installs lintr on demand (fail-closed), from the snapshot above
@@ -198,7 +198,7 @@ steps:
 
   - name: test-clojure
     when: [{event: [manual, cron], evaluate: 'SMOKE_ONLY != "smoke" && RUN_FIXTURES != "0" && (FIXTURE_LANES == "" || (" " + FIXTURE_LANES + " ") contains " clojure ")'}]
-    image: clojure:temurin-21-lein   # Debian-based: bash present; lein is the toolchain
+    image: clojure:temurin-21-lein-2.13.1-bookworm@sha256:a48e3d1c74c1a095871e8ad8c8add021d76122ce413c1da40ca1b81adc3bb7fc   # Debian-based: bash present; lein is the toolchain
     environment:
       LANG_JUNIT_DIR: reports/junit
     commands:
@@ -211,14 +211,14 @@ steps:
 
   - name: scan-clojure
     when: [{event: [manual, cron], evaluate: 'SMOKE_ONLY != "smoke" && RUN_FIXTURES != "0" && (FIXTURE_LANES == "" || (" " + FIXTURE_LANES + " ") contains " clojure ")'}]
-    image: cljkondo/clj-kondo:latest   # ships clj-kondo + bash; lints statically, no lein/dep fetch
+    image: cljkondo/clj-kondo:2026.10.26@sha256:c3c4b2f4bfb3f476a0863f6542fda9e9500e9559d6eaaaf2600b6efe86cc7704   # ships clj-kondo + bash; lints statically, no lein/dep fetch
     commands:
       - bash scripts/run-lang-scan.sh clojure
 
   # B164 extended-language wave — clean keeps. Each verified in its toolchain image on rogueone before wiring.
   - name: test-erlang
     when: [{event: [manual, cron], evaluate: 'SMOKE_ONLY != "smoke" && RUN_FIXTURES != "0" && (FIXTURE_LANES == "" || (" " + FIXTURE_LANES + " ") contains " erlang ")'}]
-    image: erlang:27
+    image: erlang:27.3.4.19@sha256:86bb5bb89e544fe9da3ee463da275afb639379d15633308e3ec6a8574bb12d5a
     environment:
       LANG_JUNIT_DIR: reports/junit
     commands:
@@ -229,7 +229,7 @@ steps:
   # B164 extended-language wave — scan lanes (advisory findings; lane fails only if the scanner is missing).
   - name: scan-erlang
     when: [{event: [manual, cron], evaluate: 'SMOKE_ONLY != "smoke" && RUN_FIXTURES != "0" && (FIXTURE_LANES == "" || (" " + FIXTURE_LANES + " ") contains " erlang ")'}]
-    image: erlang:27
+    image: erlang:27.3.4.19@sha256:86bb5bb89e544fe9da3ee463da275afb639379d15633308e3ec6a8574bb12d5a
     commands:
       - bash scripts/run-lang-scan.sh erlang
 
@@ -239,7 +239,7 @@ steps:
   # exactly when at least one lane here ran, and then a run with no report is red (fail closed).
   # trunk-upload.sh judges each upload from the CLI's printed output. Runbook: docs/runbooks/trunk-flaky-tests.md.
   - name: trunk-upload
-    image: alpine:3.20
+    image: alpine:3.20.10@sha256:d9e853e87e55526f6b2917df91a2115c36dd7c696a35be12163d44e6e2a4b6bc
     when:
       - event: [manual, cron]
         status: [success, failure]

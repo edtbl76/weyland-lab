@@ -21,7 +21,7 @@ steps:
   # workflow and (correctly) refuses to call that a success.
   # notify-port is NOT gated: the CI-reliability signal posts in every mode (smoke included).
   - name: notify-port
-    image: alpine:3.20
+    image: alpine:3.20.10@sha256:d9e853e87e55526f6b2917df91a2115c36dd7c696a35be12163d44e6e2a4b6bc
     environment:
       PORT_INGEST_URL:
         from_secret: port_ingest_url
@@ -40,7 +40,7 @@ steps:
   # Slack on a failed (or unknown) pipeline only. It always runs and decides from the true status itself, because a
   # `when: status: failure` here would only ever see this workflow, which succeeds.
   - name: notify-slack
-    image: alpine:3.20
+    image: alpine:3.20.10@sha256:d9e853e87e55526f6b2917df91a2115c36dd7c696a35be12163d44e6e2a4b6bc
     environment:
       SLACK_WEBHOOK:
         from_secret: slack_webhook_deploys

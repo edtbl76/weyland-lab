@@ -31,7 +31,7 @@ steps:
     when:
       - event: [manual, cron]
         evaluate: 'SMOKE_ONLY == "smoke" || (RUN_FIXTURES != "0" && (FIXTURE_LANES == "" || GOLDEN_PATH_ONLY != ""))'
-    image: moby/buildkit:latest
+    image: moby/buildkit:v0.35.1@sha256:baf6138eb8c37644800c7c913fba051e840ebb9ba13eaf92d92ef9a1712d0b4c
     environment:
       BUILDKIT_ADDR: tcp://buildkitd:1234       # step runs in ns woodpecker, so the bare service name resolves
       # B211: push through the authenticated push host (registry.weyland.lab takes GET/HEAD only); Jobs pull by the
@@ -71,7 +71,7 @@ steps:
   # (B200 step 2 dropped this upload for golden paths by mistake, #687-#691; scripts/tests/pipeline-layout.bats now
   # fails any workflow whose steps write JUnit without a trunk-upload.) Runbook: docs/runbooks/trunk-flaky-tests.md.
   - name: trunk-upload
-    image: alpine:3.20
+    image: alpine:3.20.10@sha256:d9e853e87e55526f6b2917df91a2115c36dd7c696a35be12163d44e6e2a4b6bc
     when:
       - event: [manual, cron]
         status: [success, failure]

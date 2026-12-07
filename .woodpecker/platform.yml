@@ -10,7 +10,7 @@ when:
 steps:
   # ── 1. lint the k8s manifests (syntax) ──────────────────────────────────────
   - name: yaml-syntax
-    image: pipelinecomponents/yamllint:latest
+    image: pipelinecomponents/yamllint:0.35.27@sha256:f7f7b4f8824839e33690a880dbe20944128b0dc9c55522a0b92a29b3a905cecf
     commands:
       - yamllint nodes/mother/lab/weyland-platform/k8s/
 
@@ -36,7 +36,7 @@ steps:
   # "enforce" and "guard" things while nothing ran them. All three are pure file analysis (python3 +
   # pyyaml, no cluster access), so there is no reason they were not in CI other than nobody adding them.
   - name: repo-guards
-    image: node:24-alpine
+    image: node:24.22.3-alpine3.24@sha256:116b800c3754b440ee0aa3ed2f20f5bf3d99a554bfd9adeea09ea8017f6e85f5
     commands:
       - apk add --no-cache bash python3 py3-yaml jq opentofu >/dev/null   # jq: check-odcs-contracts.sh (B157); opentofu: check-tofu-fmt.sh
       # The mermaid parser needs its own resolution root: ESM ignores NODE_PATH, so a global install
@@ -149,6 +149,11 @@ steps:
       # code (kubectl port-forward, IntelliJ Forward Ports, the Python client's portforward). Prose that rejects it
       # passes; docs/backlog.md history is not scanned. Fail-closed 0/1/2 (scanning nothing is 2). python3 above.
       - bash scripts/check-no-port-forward.sh
+      # 2026-12-07 — every CI image is immutable: a version tag AND `@sha256:` digest, never a floating word
+      # (`latest`, `stable`, ...). Nightly #803 failed with no commit because `shellcheck-alpine:stable` moved to a
+      # 4-day-old release while local-gates ran the cached one. file:line + reason on failure. Fail-closed 0/1/2
+      # (no workflow file or no image line is 2). Bumps: docs/runbooks/woodpecker.md § CI image pins. python3 above.
+      - bash scripts/check-ci-image-pins.sh
       # 2026-10-19 (B223) — no config or code may name an Anthropic model that is retired, or deprecated with its
       # retirement inside 30 days (scripts/anthropic-models.json, from Anthropic's deprecations page; file:line +
       # replacement on failure). Docs, history, tests and notebook outputs are not scanned. The running gateways are
@@ -172,7 +177,7 @@ steps:
   # events cron+manual — a secret that does not cover the triggering event is a whole-config PARSE
   # error, not a failed step). An advisory guard left advisory is how fifteen diagrams rotted.
   - name: port-iac-coverage
-    image: alpine:latest
+    image: alpine:3.24.4@sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0f5a48c71bf
     environment:
       PORT_CLIENT_ID:
         from_secret: port_client_id
@@ -205,7 +210,7 @@ steps:
   # not cover the triggering event is a whole-config PARSE error, not a failed step (learned when
   # port_client_id shipped). Read scope is sufficient; the guard has no write path.
   - name: linear-sync
-    image: alpine:latest
+    image: alpine:3.24.4@sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0f5a48c71bf
     environment:
       LINEAR_API_KEY:
         from_secret: linear_api_key
@@ -232,7 +237,7 @@ steps:
   # PARSE error.
   - name: issue-readiness
     when: [{event: manual, evaluate: 'SMOKE_ONLY != "smoke"'}]
-    image: alpine:latest
+    image: alpine:3.24.4@sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0f5a48c71bf
     failure: ignore
     environment:
       LINEAR_API_KEY:
@@ -249,7 +254,7 @@ steps:
   # word-split, unreachable code, bad test operators). There is no .shellcheckrc — the severity flag
   # is the whole policy, kept visible here rather than hidden in a dotfile.
   - name: shellcheck
-    image: koalaman/shellcheck-alpine:stable
+    image: koalaman/shellcheck-alpine:v0.11.0@sha256:9955be09ea7f0dbf7ae942ac1f2094355bb30d96fffba0ec09f5432207544002
     commands:
       - shellcheck --severity=warning scripts/*.sh scripts/lib/*.sh scripts/ci/*.sh scripts/integration/*.sh scripts/perf/*.sh eval/coding-agents/tasks/*/grade.sh eval/sdd-bakeoff/*.sh eval/sdd-bakeoff/quality/*.sh
       # B230 (2026-10-19) — the shell scripts that live INSIDE k8s ConfigMaps (pr-staleness, port-pr-reconcile,
@@ -269,7 +274,7 @@ steps:
   # tests additionally extract the CronJob's decision logic straight out of its ConfigMap, so the
   # cluster runs the same text the suite exercises.
   - name: shell-tests
-    image: bats/bats:latest
+    image: bats/bats:1.14.0@sha256:5322b877351fda0cc435de8c6116de7d0a2ec79d7c680132a0ef329a633bc66f
     commands:
       # python3 + pyyaml are NOT in bats/bats:latest. check-cron-freshness-budgets.sh needs them
       # to read CronJob manifests and the PrometheusRule, and its end-to-end tests exercise the
@@ -302,7 +307,7 @@ steps:
   # the bar in scripts/complexity-triage.json. Engine (lizard + tree-sitter) + wrapper have their own suites in
   # the python/shell lanes; this step RUNS the reading + gate over the real code every build.
   - name: complexity-triage
-    image: python:3.12-slim
+    image: python:3.12.16-slim@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016
     commands:
       - pip install --quiet -r scripts/requirements-test.txt
       - bash scripts/check-complexity.sh --gate
@@ -350,7 +355,7 @@ steps:
   # ConstraintTemplate and EXERCISES the signature constraint against real admission payloads,
   # because a policy that compiles can still be backwards.
   - name: rego-policies
-    image: python:3.12-slim
+    image: python:3.12.16-slim@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016
     commands:
       - pip install --quiet pyyaml
       - sh scripts/ci/apt-install.sh -qq curl >/dev/null
@@ -360,7 +365,7 @@ steps:
 
   - name: test-python
     when: [{event: [manual, cron], evaluate: 'SMOKE_ONLY != "smoke"'}]
-    image: python:3.12-slim
+    image: python:3.12.16-slim@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016
     environment:
       # B189: every NORMAL lane run leaves JUnit under reports/junit/<lang>/ for the trunk-upload step (the
       # workspace is shared across steps). Self-check never reports. See scripts/run-lang-tests.sh § JUnit.
@@ -376,7 +381,7 @@ steps:
 
   - name: test-shell
     when: [{event: [manual, cron], evaluate: 'SMOKE_ONLY != "smoke"'}]
-    image: bats/bats:latest
+    image: bats/bats:1.14.0@sha256:5322b877351fda0cc435de8c6116de7d0a2ec79d7c680132a0ef329a633bc66f
     # B189: the ONLY step that reports scripts/tests to Trunk. shell-tests runs the same suite; reporting both
     # would count every bats result twice against the span budget.
     environment:
@@ -392,7 +397,7 @@ steps:
     # temurin-21: the Java golden paths (B153 fixtures) target release 21 and their Dockerfiles build on
     # this exact image; JDK 21 also compiles the real Flink modules' release-17 target fine (backward-compat)
     # and their tests are pure JUnit (arithmetic extracted out of the operators — no MiniCluster, no JVM sensitivity).
-    image: maven:3.9-eclipse-temurin-21
+    image: maven:3.9.16-eclipse-temurin-21@sha256:99e61abcff91a9b1333463bd8451fb18495d6eba9250ac66a338b518f8278320
     volumes:
       - ci-cache-maven:/root/.m2/repository   # B88 #6 — persist downloaded maven plugins/deps
     environment:
@@ -408,7 +413,7 @@ steps:
 
   - name: scan-java
     when: [{event: [manual, cron], evaluate: 'SMOKE_ONLY != "smoke"'}]
-    image: maven:3.9-eclipse-temurin-21   # match test-java: JDK 21 for the release-21 golden paths (see above)
+    image: maven:3.9.16-eclipse-temurin-21@sha256:99e61abcff91a9b1333463bd8451fb18495d6eba9250ac66a338b518f8278320   # match test-java: JDK 21 for the release-21 golden paths (see above)
     volumes:
       - ci-cache-maven:/root/.m2/repository   # B88 #6 — same maven cache as test-java
     commands:
@@ -432,7 +437,7 @@ steps:
   # — reaching app.py, the HTTP layer un-importable in the unit lane (0% there). Curl-only, no jq.
   - name: test-integration-guard
     when: [{event: [manual, cron], evaluate: 'SMOKE_ONLY != "smoke"'}]
-    image: alpine:latest
+    image: alpine:3.24.4@sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0f5a48c71bf
     commands:
       - apk add --no-cache bash curl >/dev/null
       - bash scripts/integration/guard-blackbox.sh
@@ -443,7 +448,7 @@ steps:
   # broker shows it. Uses the deployed redpanda image so rpk matches the broker version.
   - name: test-integration-datahub
     when: [{event: [manual, cron], evaluate: 'SMOKE_ONLY != "smoke"'}]
-    image: docker.redpanda.com/redpandadata/redpanda:v24.2.7
+    image: docker.redpanda.com/redpandadata/redpanda:v24.2.7@sha256:82a69763bef8d8b55ea5a520fa1b38f993908ef68946819ca1aed43541824c48
     commands:
       - bash scripts/integration/datahub-redpanda-blackbox.sh
 
@@ -466,7 +471,7 @@ steps:
   # gate-WAIT flags (its enforcing behavior); the CronJob adds nothing and just reports.
   - name: sonar-gate
     when: [{event: [manual, cron], evaluate: 'SMOKE_ONLY != "smoke"'}]
-    image: sonarsource/sonar-scanner-cli:latest
+    image: sonarsource/sonar-scanner-cli:12.5.0.4351_8.5.0@sha256:8bb84373f00346f9a579adb7ccb2999f8cd050ab7167fa9ae08a16069de03c84
     environment:
       SONAR_HOST_URL: http://sonarqube.weyland.svc.cluster.local:9000
       SONAR_TOKEN:
@@ -500,7 +505,7 @@ steps:
   # with no report is then red (fail closed). shell-tests writes none. Smoke run #693 failed on the ungated version.
   # trunk-upload.sh judges each upload from the CLI's printed output. Runbook: docs/runbooks/trunk-flaky-tests.md.
   - name: trunk-upload
-    image: alpine:3.20
+    image: alpine:3.20.10@sha256:d9e853e87e55526f6b2917df91a2115c36dd7c696a35be12163d44e6e2a4b6bc
     when:
       - event: [manual, cron]
         status: [success, failure]

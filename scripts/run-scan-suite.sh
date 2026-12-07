@@ -38,7 +38,7 @@ while :; do
     *" Complete "*) state=complete; break ;;
     *" Failed "*) state=failed; break ;;
   esac
-  [ "$SECONDS" -ge "$WAIT_S" ] && { state=timeout; break; }
+  [ "$SECONDS" -ge "$WAIT_S" ] && { state="timeout"; break; }
   sleep "$POLL"
 done
 complete=0
