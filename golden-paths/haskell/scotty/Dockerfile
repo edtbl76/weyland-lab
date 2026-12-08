@@ -8,7 +8,7 @@
 # (COPY the .cabal/project first, then `cabal build --only-dependencies`) so source edits reuse it.
 # bullseye-slim MATCHES haskell:9.8's own base (Debian 11), so the dynamically-linked binary's
 # glibc + libffi7 line up; a newer slim (bookworm libffi8) would break it at runtime.
-FROM haskell:9.8.4 AS build
+FROM haskell:9.8.4@sha256:ed21f5c111bcdaff2350b5d9efe66345868e8e0dfd9bd5e570ba43a2f6b755ff AS build
 WORKDIR /app
 # One COPY: the executable depends on the in-package library, so --only-dependencies can't
 # pre-build deps without the sources anyway. cabal.project.freeze pins every version; the whole
@@ -26,7 +26,7 @@ RUN if grep -q 'postgresql-simple' cabal.project.freeze; then echo "postgresql-s
 # curl/ca-certificates install from a live repo. The one library that differs is libffi: the GHC
 # RTS links libffi.so.7 (bullseye) but bookworm ships libffi8 — so carry libffi.so.7 over from the
 # build stage. libgmp.so.10 exists on both, installed from bookworm.
-FROM debian:bookworm-slim
+FROM debian:bookworm-20261123-slim@sha256:e67eeead736ff7bbe258ef088bff683635c561b1fcfefad0806c1df4ab49ce0e
 WORKDIR /app
 RUN apt-get update \
   && apt-get install -y --no-install-recommends libgmp10 ca-certificates curl \

@@ -7,7 +7,7 @@
 # "Submit Job", the Port action) can launch it — `python /home/ray/train_genre.py --tune` — with no client-side
 # working_dir upload. Build with the genre-trainer dir as context so train_genre.py is single-sourced:
 #   docker build -f services/ray-head/Dockerfile -t registry.weyland.lab/ray-head:vN services/genre-trainer   (next FREE tag)
-FROM rayproject/ray:2.56.0-py311
+FROM rayproject/ray:2.56.0-py311@sha256:31532d1a916da5592ada962c616ebc941867ca0c6f10aecd2b8cf9667a00cafd
 
 # 2026-10-16: pinned (requirements-ray-head.txt in the genre-trainer context: v7's additions, four raised past advisories).
 # 2026-10-22: conda's OWN certifi + CA bundle to 2026.10.19 (GHSA-6q48-6c7w-9gw2). The pip pin below already fixed the

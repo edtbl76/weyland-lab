@@ -19,7 +19,7 @@ spec:
     spec:
       containers:
         - name: nessie
-          image: ghcr.io/projectnessie/nessie:0.107.9
+          image: ghcr.io/projectnessie/nessie:0.107.9@sha256:52ec3fa5a3f01b12092b7b2ea203ab1d0d708f9b801aeaca1fb78cae3fb21e0a
           ports:
             - { name: http, containerPort: 19120 }
             - { name: mgmt, containerPort: 9000 }   # Quarkus management/health (pod-local; not MinIO's 9000)

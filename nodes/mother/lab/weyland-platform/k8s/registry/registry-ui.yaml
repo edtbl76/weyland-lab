@@ -24,7 +24,7 @@ spec:
     spec:
       containers:
         - name: registry-ui
-          image: joxit/docker-registry-ui:2.5.7  # nosemgrep: yaml.kubernetes.security.run-as-non-root.run-as-non-root
+          image: joxit/docker-registry-ui:2.5.7@sha256:5594b76bf8dd9de479648e28f38572d020d260568be40b7e52b9758b442275e1  # nosemgrep: yaml.kubernetes.security.run-as-non-root.run-as-non-root
           imagePullPolicy: IfNotPresent
           # B47 hardening: drop priv-esc + seccomp (see arch)
           securityContext:

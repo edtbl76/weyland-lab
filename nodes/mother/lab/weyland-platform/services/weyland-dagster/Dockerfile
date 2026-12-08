@@ -2,7 +2,7 @@
 # The RAG-KB embedder (SentenceTransformerResource) is bge-base; the datasets_lib vector-store hydrator is
 # bge-small. We export both once (transformer graph → model.onnx + tokenizer.json); the runtime stage runs them
 # on raw ONNX Runtime — no torch/transformers/sentence-transformers (and no CUDA wheel stack) at runtime.
-FROM python:3.11-slim AS bge-export
+FROM python:3.11.18-slim@sha256:7032841967d07aa3353905945dc186901c89b6b319c61425f4439f677a4a8a34 AS bge-export
 # 2026-10-16: pinned (requirements-bge-export.txt, today's resolution; torch from the PyTorch CPU index).
 COPY requirements-bge-export.txt /tmp/requirements-bge-export.txt
 RUN pip install --no-cache-dir -r /tmp/requirements-bge-export.txt
@@ -14,7 +14,7 @@ ARG ONNX_EXPORT_RECORD=
 RUN python /tmp/onnx/onnx_export.py build /tmp/onnx/onnx_models.json
 
 # ── runtime ──────────────────────────────────────────────────────────────────────────────────────
-FROM python:3.11-slim
+FROM python:3.11.18-slim@sha256:7032841967d07aa3353905945dc186901c89b6b319c61425f4439f677a4a8a34
 
 WORKDIR /app
 

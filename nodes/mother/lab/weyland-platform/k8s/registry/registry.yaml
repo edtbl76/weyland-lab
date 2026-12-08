@@ -32,7 +32,7 @@ spec:
     spec:
       containers:
         - name: registry
-          image: registry:2.8.3  # nosemgrep: yaml.kubernetes.security.run-as-non-root.run-as-non-root
+          image: registry:2.8.3@sha256:a3d8aaa63ed8681a604f1dea0aa03f100d5895b6a58ace528858a7b332415373  # nosemgrep: yaml.kubernetes.security.run-as-non-root.run-as-non-root
           imagePullPolicy: IfNotPresent
           # B47 hardening: drop priv-esc + seccomp (see arch)
           securityContext:

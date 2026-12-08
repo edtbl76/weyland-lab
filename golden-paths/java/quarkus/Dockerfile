@@ -1,5 +1,5 @@
 # Golden path Java / Quarkus. Multi-stage: maven build -> JRE run (JVM mode). buildkit -> registry.weyland.lab/golden-java-quarkus.
-FROM maven:3.9-eclipse-temurin-21 AS build
+FROM maven:3.9.16-eclipse-temurin-21@sha256:99e61abcff91a9b1333463bd8451fb18495d6eba9250ac66a338b518f8278320 AS build
 WORKDIR /app
 COPY pom.xml .
 RUN mvn -B -q dependency:go-offline 2>/dev/null || true
@@ -11,7 +11,7 @@ RUN if ls target/quarkus-app/lib/main | grep -E '^(org\.postgresql\.postgresql|i
       echo "integration client packaged into quarkus-app/lib (they are provided scope)" >&2; exit 1; fi
 # The v2 smoke (shared, JDK-only) compiled on its own, so the JRE image can run it beside the app (.smoke).
 RUN javac -d smoke src/main/java/lab/weyland/golden/shared/V2Smoke.java
-FROM eclipse-temurin:21-jre
+FROM eclipse-temurin:21.0.13_9-jre@sha256:ca73b4d3961703d6d7830a4361f49ef0478f8f28b39defc07bb72f4cc7f834f6
 WORKDIR /app
 RUN useradd --uid 10001 --no-create-home --shell /usr/sbin/nologin appuser
 COPY --from=build /app/target/quarkus-app/ ./quarkus-app/

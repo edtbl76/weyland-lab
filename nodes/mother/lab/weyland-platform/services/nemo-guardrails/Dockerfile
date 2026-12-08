@@ -4,7 +4,7 @@
 # Two stages (2026-10-17, B220): build-essential compiles NeMo's source-only transitive deps (annoy, …), but it also
 # installs linux-libc-dev (kernel headers), which carried 5 HIGH advisories with no Debian fix into the RUNTIME image.
 # The builder compiles into /install; the runtime image gets only the installed packages — no compiler, no headers.
-FROM python:3.11-slim AS build
+FROM python:3.11.18-slim@sha256:7032841967d07aa3353905945dc186901c89b6b319c61425f4439f677a4a8a34 AS build
 # git for pip VCS installs if pulled.
 RUN apt-get update && apt-get install -y --no-install-recommends build-essential git \
     && rm -rf /var/lib/apt/lists/*
@@ -13,7 +13,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends build-essential
 COPY requirements.txt /tmp/requirements.txt
 RUN pip install --no-cache-dir --prefix=/install -r /tmp/requirements.txt
 
-FROM python:3.11-slim
+FROM python:3.11.18-slim@sha256:7032841967d07aa3353905945dc186901c89b6b319c61425f4439f677a4a8a34
 WORKDIR /app
 COPY --from=build /install /usr/local
 

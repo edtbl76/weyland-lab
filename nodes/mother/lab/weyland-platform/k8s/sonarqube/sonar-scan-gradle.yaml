@@ -29,7 +29,7 @@ spec:
           restartPolicy: Never
           initContainers:
             - name: clone
-              image: alpine/git:latest
+              image: alpine/git:v2.56.1@sha256:e4b3f90659bd0bb4f68a3ebbefe976ec5d7b65e9299ec7f11448ecb876b719ec
               command:
                 - sh
                 - -c
@@ -44,7 +44,7 @@ spec:
               volumeMounts:
                 - { name: src, mountPath: /src }
             - name: gradle-build
-              image: gradle:8.10-jdk21
+              image: gradle:8.10-jdk21@sha256:963d59f7f22767da4efbcf46b661361b61af5fb88b0309da1071c4234c647eba
               workingDir: /src
               # Compile every module's main sources so Sonar's Java analyzer has bytecode. Use the repo's OWN
               # wrapper (pinned Gradle version); --no-daemon in a one-shot pod. Best-effort: a module that fails to
@@ -56,7 +56,7 @@ spec:
                 - { name: src, mountPath: /src }
           containers:
             - name: scanner
-              image: sonarsource/sonar-scanner-cli:latest
+              image: sonarsource/sonar-scanner-cli:12.5.0.4351_8.5.0@sha256:8bb84373f00346f9a579adb7ccb2999f8cd050ab7167fa9ae08a16069de03c84
               args:
                 - -Dsonar.projectKey=ServiceTransformation
                 - -Dsonar.projectBaseDir=/src

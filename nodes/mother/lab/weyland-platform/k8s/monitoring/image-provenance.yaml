@@ -469,7 +469,7 @@ spec:
               # which is distroless (no shell) — this `/bin/sh -c` init hit `exec /bin/sh: no such file` →
               # Init:StartError on every run (found 2026-09-22, broken ~3d). docs-site-rebuild keeps
               # rancher/kubectl because it calls `command: ["kubectl", ...]` directly and needs no shell.
-              image: alpine/k8s:1.35.6
+              image: alpine/k8s:1.35.6@sha256:b7a12c5ddf261994c33d2eaaa06fd69a0803ff6b38683bfa3d30a76dcdf92807
               command: ["/bin/sh", "-c"]
               args:
                 - |
@@ -484,7 +484,7 @@ spec:
             - name: check
               # python for the JSON shaping; bash for the guard. No pyyaml — both feeders are injected,
               # so the guard's file-parse/scan paths never run here.
-              image: python:3.12-alpine
+              image: python:3.12.16-alpine3.24@sha256:c5ba3deef00c7758561a0f03c26f44f10589263d40e732b8748e0d1f38f6dd89
               command: ["/bin/sh", "-c"]
               args:
                 - |

@@ -1,7 +1,7 @@
 # Golden path Perl / Mojolicious (B164; deep contract v2, B268). Multi-stage: perl:5.40 build (cpanm --installdeps into
 # a self-contained local::lib, every distribution pinned in the cpanfile) -> perl:5.40-slim run.
 # buildkit -> registry.weyland.lab/golden-perl-mojolicious.
-FROM perl:5.40 AS build
+FROM perl:5.40.5@sha256:8b79eccd677096b51fd6181d0bed59d806a3402c6b82813b97901d5e7cc35267 AS build
 WORKDIR /app
 COPY cpanfile ./
 # The runtime set only: the cpanfile's `integration` feature (Mojo::Pg, DBD::Pg) is never installed here.
@@ -14,7 +14,7 @@ COPY script ./script
 COPY smoke ./smoke
 
 # Minimal non-root runtime: the interpreter + the vendored deps + curl/sh for the .smoke harness.
-FROM perl:5.40-slim
+FROM perl:5.40.5-slim@sha256:6de6c5ca04dd4a5abcc444eca75a7ad2ecfdf751b0fbb0e15282db85f41cfddc
 WORKDIR /app
 RUN apt-get update \
   && apt-get install -y --no-install-recommends curl ca-certificates \

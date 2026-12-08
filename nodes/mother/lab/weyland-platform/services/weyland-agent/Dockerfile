@@ -1,7 +1,7 @@
 # ── builder: export bge-base-en-v1.5 → ONNX (U13). torch lives ONLY here and is thrown away. ──
 # We export the model once (transformer graph → model.onnx) + save its tokenizer.json, then the runtime
 # stage below runs it on raw ONNX Runtime — no torch/transformers/sentence-transformers at runtime.
-FROM python:3.12-slim AS bge-export
+FROM python:3.12.16-slim@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016 AS bge-export
 # 2026-10-16: pinned (requirements-bge-export.txt, today's resolution; torch from the PyTorch CPU index).
 COPY requirements-bge-export.txt /tmp/requirements-bge-export.txt
 RUN pip install --no-cache-dir -r /tmp/requirements-bge-export.txt
@@ -13,7 +13,7 @@ ARG ONNX_EXPORT_RECORD=
 RUN python /tmp/onnx/onnx_export.py build /tmp/onnx/onnx_models.json
 
 # ── runtime ──────────────────────────────────────────────────────────────────────────────────────
-FROM python:3.12-slim
+FROM python:3.12.16-slim@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016
 WORKDIR /app
 
 # U13 (2026-09-13): the in-process bge query-embedder is raw ONNX Runtime now. torch (~1.2 GB CPU wheel) +

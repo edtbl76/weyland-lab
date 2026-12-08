@@ -3,7 +3,7 @@
 # Llama-Prompt-Guard-2-22M (binary DeBERTa classifier). Both export cleanly with a fast tokenizer.json, so the
 # runtime stage runs them on raw ONNX Runtime — no torch/transformers/sentence-transformers. (llama_guard.safety
 # is a REMOTE httpx client and pii.presidio is spaCy — neither pulled torch, so both are untouched.)
-FROM python:3.12-slim AS onnx-export
+FROM python:3.12.16-slim@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016 AS onnx-export
 # 2026-10-16: pinned (requirements-onnx-export.txt, today's resolution; torch from the PyTorch CPU index).
 COPY requirements-onnx-export.txt /tmp/requirements-onnx-export.txt
 RUN pip install --no-cache-dir -r /tmp/requirements-onnx-export.txt
@@ -15,7 +15,7 @@ ARG ONNX_EXPORT_RECORD=
 RUN python /tmp/onnx/onnx_export.py build /tmp/onnx/onnx_models.json
 
 # ── runtime ──────────────────────────────────────────────────────────────────────────────────────
-FROM python:3.12-slim
+FROM python:3.12.16-slim@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016
 
 WORKDIR /app
 

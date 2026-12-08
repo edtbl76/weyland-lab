@@ -441,18 +441,42 @@ re-downloading (build 682s→370s) — ~9 min/run. RWO is correct: each cache is
 on timberback: the `-tb` cargo/go/npm copies by `fixtures-b`, since B200 step 3; mother's cargo/go/npm were removed at the B200 close-out), whose steps run in order, so there is one writer at a time, which the caches need anyway
 (`scripts/tests/pipeline-layout.bats` fails if a second workflow mounts one). **Apply the PVCs before the run** or step pods hang Pending.
 
-## CI image pins (2026-12-07)
+## Image pins (2026-12-07)
 
-**Rule:** every `image:` in `.woodpecker/*.yml` (steps and services) is `<image>:<exact version>@sha256:<digest>`.
-The digest makes it immutable; the version tag beside it is for the person reviewing a bump. Never a floating word
-(`latest`, `stable`, `edge`, `main`, …). Guard: `scripts/check-ci-image-pins.sh` in `repo-guards` (tests:
-`scripts/tests/ci-image-pins.bats`). `scripts/local-gates.py` reads its images from `platform.yml`, so local runs
-the exact images CI does.
+**Rule:** every image the lab builds from or runs is `<image>:<exact version>@sha256:<digest>`. The digest makes it
+immutable; the version tag beside it is for the person reviewing a bump. Never a floating word (`latest`, `stable`,
+`edge`, `main`, …). It covers four surfaces: `.woodpecker/*.yml` steps and services, Dockerfile `FROM` and
+`COPY --from=<image>`, `image:` in every manifest, and Helm values `repository:` + `tag:` pairs (the digest goes on the
+tag line: `tag: v4@sha256:…`). Guard: `scripts/check-image-pins.sh` in `repo-guards` (tests:
+`scripts/tests/image-pins.bats`). `scripts/local-gates.py` reads its images from `platform.yml`, so local runs the
+exact images CI does.
+
+- **Our own registry** (`registry.weyland.lab/`) needs no digest when the tag is `git-<sha>` (written by
+  `ship-images.sh`) or an exact version: nothing re-pushes those tags. A floating own tag (`v4`) carries a digest.
+- **Exceptions** live in `/home/edwardmangini/IdeaProjects/weyland/image-pin-exemptions.yaml`, one entry per
+  file and image, each with a reason. An entry with no reason, or one whose image is gone, fails the guard.
+  Kinds today: images a Helm chart picks itself (the chart version is pinned), images built on a node (`:local`), two
+  bare-digest images whose version can no longer be established, and batch 2 (below).
 
 **Why:** nightly #803 failed with no commit behind it. `koalaman/shellcheck-alpine:stable` had moved to shellcheck
 0.12.0 (released 2026-12-03, four days old), which flags `state=timeout` as SC2209, while local-gates still ran the
-cached 0.11.0 and passed. 41 CI images had no digest and about half floated, so any gate could change verdict
-overnight and run a release nobody had checked against the 14-day rule.
+cached 0.11.0 and passed. The cluster had the same problem: two nodes ran two different builds of one CronJob's
+`python:3.12-alpine`, and the core Postgres floated on `pgvector:pg16`.
+
+**How each image was pinned on 2026-12-07** (so no running code changed by accident):
+- a **running long-lived workload** (Deployment, StatefulSet, DaemonSet) got the digest its pod was running, read from
+  the pod's `imageID`, labelled with the version that digest is (found from its tags, or from the image's own
+  `*_VERSION` / OCI version label). No version changed; each restarts once when Argo syncs.
+- a CronJob, Job, init container or Dockerfile got the version CI pins for the same image when there is one, so CI and
+  the cluster agree; otherwise the tag's current version, stepped back when it was under 14 days old.
+
+**Rolling out the cluster pins (owner, 2026-12-07: "Two batches"):** pushing a pin restarts each changed workload once
+(the pod spec changes even when the image is identical), because every Argo app auto-syncs.
+- **Batch 1** (pushed first): Dockerfiles, CronJobs and Jobs, and stateless services.
+- **Batch 2**: the stateful core, at a time the owner picks: Postgres (core and MusicBrainz), Valkey, Neo4j, Mongo,
+  Timescale, Cassandra, MySQL, ClickHouse, CockroachDB, Qdrant, Weaviate, MinIO, etcd, Redpanda, Keycloak, Langfuse and
+  traefik-forward-auth. Its lines are batch-2 entries in the exemption file until that push removes them; watch each
+  come back Ready and probe it.
 
 **Bump an image** (a deliberate change, reviewed like code):
 1. Pick the version and check that it was **released** at least 14 days ago. That is the release date, not the
@@ -466,7 +490,14 @@ docker buildx imagetools inspect node:24.22.3-alpine3.24 | grep -m1 '^Digest:'
 3. Run `python3 /home/edwardmangini/IdeaProjects/weyland/scripts/local-gates.py`; it pulls and runs the new image.
 
 **A rebuild is not a bump:** when upstream re-pushes the same tag for an OS patch, our digest keeps the old build until
-someone bumps it on purpose. That's intended: CI changes only by a commit.
+someone bumps it on purpose. That's intended: CI and the cluster change only by a commit.
+
+**Docker Hub's anonymous limit** (found 2026-12-07): the nodes have no Docker Hub mirror (k3s `registries.yaml` mirrors
+only our registry), so every Docker Hub pull counts against an hourly per-IP limit (100/hour). Many digest lookups or a
+CI run that pulls dozens of new images can use it up; a pod that then needs a pull fails with `429 Too Many
+Requests`. Pins help (a pinned image with the default `IfNotPresent` is never re-pulled once a node has it). Check the
+remaining quota before a bulk lookup with a HEAD on Docker's test repo (`ratelimitpreview/test`): it returns
+`ratelimit-remaining`.
 
 **Held back on 2026-12-07 by the 14-day rule** (each was the floating tag's target that day; bump when eligible):
 
@@ -479,9 +510,6 @@ someone bumps it on purpose. That's intended: CI changes only by a commit.
 | `rust` (was `1-slim`) | 1.100.0-slim | 1.100.1 (2026-11-27) | 2026-12-11 |
 | `cljkondo/clj-kondo` | 2026.10.26 | 2026.12.07 / 2026.12.01 | 2026-12-15 |
 | `pipelinecomponents/yamllint` | 0.35.27 | 0.35.28 to 0.35.31 (pushed 2026-11-28/29) | 2026-12-13 |
-
-**Not covered by this guard (open):** `FROM` lines in Dockerfiles (golden paths, services) and `image:` in cluster
-manifests still use floating tags in places; those run outside CI and are not pinned yet.
 
 ## Gotchas (hard-won)
 - **Install apt packages through `scripts/ci/apt-install.sh`, never a bare `apt-get install`** (2026-11-10). Nightly

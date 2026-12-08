@@ -8,19 +8,19 @@
 # VERSIONS = the validate-points. If a curl 404s at build, the coordinate/version is wrong — bump the ARG.
 #   Flink 1.20.1 · Iceberg 1.7.1 · Kafka connector 3.3.0-1.20 · avro-confluent format tracks Flink (1.20.1).
 # Stage 1 (B83): build the tiny in-repo SQL runner jar so FlinkSessionJobs can run declarative Flink SQL.
-FROM maven:3.9-eclipse-temurin-17 AS sqlrunner
+FROM maven:3.9.16-eclipse-temurin-17@sha256:1a352420f7aba21f5ad08df31bab55f74c013fb491f1ae8ab1dd7ff9ed698584 AS sqlrunner
 WORKDIR /build
 COPY sql-runner/ .
 RUN mvn -q -B -DskipTests package
 
 # Stage 1b (B83): build the Java DataStream health job (shaded fat jar - bundles the Kafka connector + Avro).
-FROM maven:3.9-eclipse-temurin-17 AS healthjob
+FROM maven:3.9.16-eclipse-temurin-17@sha256:1a352420f7aba21f5ad08df31bab55f74c013fb491f1ae8ab1dd7ff9ed698584 AS healthjob
 WORKDIR /build
 COPY health-job/ .
 RUN mvn -q -B -DskipTests package
 
 # Stage 2: the Flink session-cluster image.
-FROM flink:1.20.4-java17
+FROM flink:1.20.4-java17@sha256:da329fbe16821e8b4749513f4b86eac2172f395c2d5f050017ea8396a7fa98f9
 
 ARG ICEBERG_VER=1.7.1
 ARG KAFKA_CONN_VER=3.3.0-1.20

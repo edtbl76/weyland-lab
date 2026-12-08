@@ -1,7 +1,7 @@
 # guardrails-structure (B115 Structure layer) — Guardrails AI ISOLATED in its own image. It can't co-install with the
 # Dagster/dbt/huggingface stack (guardrails-ai pins click<=8.2.0 vs the stack's click>=8.4.2), so it lives here alone,
 # where its dep tree (litellm + friends) resolves freely. FastAPI front door; the eval judge POSTs its raw JSON here.
-FROM python:3.11-slim
+FROM python:3.11.18-slim@sha256:7032841967d07aa3353905945dc186901c89b6b319c61425f4439f677a4a8a34
 
 WORKDIR /app
 

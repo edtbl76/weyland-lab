@@ -225,7 +225,7 @@ spec:
           automountServiceAccountToken: false
           containers:
             - name: backup
-              image: python:3.12-alpine        # stdlib only: sqlite3 + tarfile
+              image: python:3.12.16-alpine3.24@sha256:c5ba3deef00c7758561a0f03c26f44f10589263d40e732b8748e0d1f38f6dd89        # stdlib only: sqlite3 + tarfile
               command: ["python3", "/opt/backup/sqlite_backup.py", "--db", "webui.db", "--require", "user", "--count", "chat",
                         "--archive", "vector_db", "--archive", "uploads", "--keep", "7", "/data", "/backup/open-webui"]
               # ROOT, deliberately: Open WebUI runs as root and its files are root-owned 0644; a WAL-mode SQLite reader

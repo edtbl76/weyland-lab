@@ -3,7 +3,7 @@
 # instead of bloating the shared session cluster (and its running CDC job). Only the Kafka connector + Confluent
 # Avro format are needed here (source = lastfm, sink = upsert-kafka JSON) - NO Iceberg/Nessie/Hadoop, since this
 # job writes Kafka, not the lakehouse. Build on mother + `ctr import` into k3s (single node), like the other images.
-FROM flink:1.20.4-java17
+FROM flink:1.20.4-java17@sha256:da329fbe16821e8b4749513f4b86eac2172f395c2d5f050017ea8396a7fa98f9
 
 ARG KAFKA_CONN_VER=3.3.0-1.20
 ARG FLINK_VER=1.20.4

@@ -95,7 +95,7 @@ spec:
     spec:
       containers:
         - name: viewer
-          image: ghcr.io/lance-format/lance-data-viewer:lancedb-0.33.0
+          image: ghcr.io/lance-format/lance-data-viewer:lancedb-0.33.0@sha256:9e7e91ac4d755fc40f33f7248b43047c51fd25a0a9fcbdd7434f315d40f143ce
           ports:
             - { containerPort: 8080, name: http }
           env:

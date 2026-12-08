@@ -25,7 +25,7 @@ spec:
     spec:
       containers:
         - name: unleash
-          image: unleashorg/unleash-server:8.0.1  # nosemgrep: yaml.kubernetes.security.run-as-non-root.run-as-non-root
+          image: unleashorg/unleash-server:8.0.1@sha256:07139700dd09a68b35bac8b4b49456fbb1ec1bfb4cc80c360a1c2877dcbf9510  # nosemgrep: yaml.kubernetes.security.run-as-non-root.run-as-non-root
           imagePullPolicy: IfNotPresent
           # B47 hardening: drop priv-esc + seccomp (see arch)
           securityContext:

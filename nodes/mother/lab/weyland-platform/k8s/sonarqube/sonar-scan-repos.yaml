@@ -94,7 +94,7 @@ spec:
           restartPolicy: Never
           initContainers:
             - name: clone
-              image: alpine/git:latest
+              image: alpine/git:v2.56.1@sha256:e4b3f90659bd0bb4f68a3ebbefe976ec5d7b65e9299ec7f11448ecb876b719ec
               command:
                 - sh
                 - -c
@@ -120,7 +120,7 @@ spec:
                 - { name: src, mountPath: /src }
           containers:
             - name: scanner
-              image: sonarsource/sonar-scanner-cli:latest
+              image: sonarsource/sonar-scanner-cli:12.5.0.4351_8.5.0@sha256:8bb84373f00346f9a579adb7ccb2999f8cd050ab7167fa9ae08a16069de03c84
               command: ["sh", "/runner/sonar-all.sh"]
               env:
                 - name: SONAR_HOST_URL

@@ -82,7 +82,7 @@ spec:
       containers:
         - name: sourcebot
           # nosemgrep: yaml.kubernetes.security.run-as-non-root.run-as-non-root
-          image: ghcr.io/sourcebot-dev/sourcebot:v5.1.12   # pinned to the bake-off-observed tag
+          image: ghcr.io/sourcebot-dev/sourcebot:v5.1.12@sha256:b0901627082d6b4299dd8b9ce14f531c23862614201cde16b43f2fee9d425879   # pinned to the bake-off-observed tag
           imagePullPolicy: IfNotPresent
           securityContext:
             allowPrivilegeEscalation: false

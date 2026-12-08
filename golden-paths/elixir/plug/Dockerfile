@@ -1,6 +1,6 @@
 # Golden path Elixir / Plug. Multi-stage: mix release (self-contained, bundles ERTS) → slim runtime.
 # buildkit → registry.weyland.lab/golden-elixir-plug.
-FROM elixir:1.17 AS build
+FROM elixir:1.17.3@sha256:ef91fd78deadec83d011aad34a83f16fd14e84763e8f346a3c9e3bd8acbff560 AS build
 WORKDIR /app
 ENV MIX_ENV=prod
 RUN mix local.hex --force && mix local.rebar --force
@@ -16,7 +16,7 @@ RUN for d in postgrex redix brod kafka_protocol ex_aws ex_aws_s3 hackney; do \
 
 # The release bundles ERTS, so the runtime needs only the shared libs OTP links against (openssl,
 # ncurses, libstdc++ via debian-slim). bookworm-slim matches the elixir:1.17 (bookworm) build base.
-FROM debian:bookworm-slim
+FROM debian:bookworm-20261123-slim@sha256:e67eeead736ff7bbe258ef088bff683635c561b1fcfefad0806c1df4ab49ce0e
 WORKDIR /app
 RUN useradd --uid 10001 --no-create-home --shell /usr/sbin/nologin appuser \
  && apt-get update && apt-get install -y --no-install-recommends libncurses6 openssl ca-certificates \

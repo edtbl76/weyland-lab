@@ -46,7 +46,7 @@ spec:
           containers:
             - name: index
               # nosemgrep: yaml.kubernetes.security.run-as-non-root.run-as-non-root
-              image: sourcegraph/zoekt-indexserver:0.0.0-20250506123554-490422d1adb4   # pinned (== latest 2025-05-06); has zoekt-git-index AND /usr/bin/git (verified)
+              image: sourcegraph/zoekt-indexserver:0.0.0-20250506123554-490422d1adb4@sha256:0ab695c0c0fb48fa52802b17829d808c2840545a6d0f8b1db8486e6480f16c4f   # pinned (== latest 2025-05-06); has zoekt-git-index AND /usr/bin/git (verified)
               imagePullPolicy: IfNotPresent
               securityContext:
                 allowPrivilegeEscalation: false
@@ -97,7 +97,7 @@ spec:
       containers:
         - name: zoekt-webserver
           # nosemgrep: yaml.kubernetes.security.run-as-non-root.run-as-non-root
-          image: sourcegraph/zoekt-webserver:0.0.0-20250506123554-490422d1adb4   # pinned (== latest 2025-05-06)
+          image: sourcegraph/zoekt-webserver:0.0.0-20250506123554-490422d1adb4@sha256:34c77a62bcafc41ce3ee193e44f42aa84690d9ec51b953e7efae4dfdfae80aff   # pinned (== latest 2025-05-06)
           imagePullPolicy: IfNotPresent
           securityContext:
             allowPrivilegeEscalation: false

@@ -63,7 +63,7 @@ spec:
         searches: [weyland.lab]
       containers:
         - name: blackbox-exporter
-          image: quay.io/prometheus/blackbox-exporter:v0.25.0
+          image: quay.io/prometheus/blackbox-exporter:v0.25.0@sha256:b04a9fef4fa086a02fc7fcd8dcdbc4b7b35cc30cdee860fdc6a19dd8b208d63e
           args: ["--config.file=/config/blackbox.yml"]
           ports:
             - { name: http, containerPort: 9115 }

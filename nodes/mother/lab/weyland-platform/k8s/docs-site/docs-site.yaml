@@ -21,7 +21,7 @@ spec:
     spec:
       initContainers:
         - name: build
-          image: squidfunk/mkdocs-material:9
+          image: squidfunk/mkdocs-material:9.8.1@sha256:f797da217ff01b20b298d2185eb9d88fb81f5a322c439eba854f2e4de8a48e65
           command: ["/bin/sh", "-c"]
           args:
             - |
@@ -41,7 +41,7 @@ spec:
               mountPath: /site
       containers:
         - name: nginx
-          image: nginx:1.27-alpine  # nosemgrep: yaml.kubernetes.security.run-as-non-root.run-as-non-root
+          image: nginx:1.27-alpine@sha256:65645c7bb6a0661892a8b03b89d0743208a18dd2f3f17a54ef4b76fb8e2f2a10  # nosemgrep: yaml.kubernetes.security.run-as-non-root.run-as-non-root
           # B47 hardening: drop priv-esc + seccomp (see arch)
           securityContext:
             allowPrivilegeEscalation: false

@@ -397,7 +397,7 @@ spec:
     spec:
       serviceAccountName: kiali
       containers:
-      - image: "quay.io/kiali/kiali:v2.26"
+      - image: "quay.io/kiali/kiali:v2.26@sha256:1d17fc217ea67f0a1c88c546aaf03f9aeda806a5e2b33bc65076371a1d19b21c"
         imagePullPolicy: "IfNotPresent"
         name: kiali
         command:

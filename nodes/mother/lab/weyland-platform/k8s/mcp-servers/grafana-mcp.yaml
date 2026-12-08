@@ -22,7 +22,7 @@ spec:
     spec:
       containers:
         - name: grafana-mcp
-          image: grafana/mcp-grafana:1.0.0   # pinned (Gatekeeper no-latest; Docker Hub tag is 1.0.0, no "v"); mirror to registry.weyland.lab if Docker Hub egress is an issue
+          image: grafana/mcp-grafana:1.0.0@sha256:5efeafd01cd7e1aea9c4b0f03305951f2944db8f43e5ae290cce9578c977f241   # pinned (Gatekeeper no-latest; Docker Hub tag is 1.0.0, no "v"); mirror to registry.weyland.lab if Docker Hub egress is an issue
           # streamable-http :8000/mcp; read-only; allow the k8s service host forms (DNS-rebinding guard defaults to loopback only).
           args:
             - -t

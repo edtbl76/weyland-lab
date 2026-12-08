@@ -76,13 +76,13 @@ spec:
         # concat keeps public CAs working too. (If this initContainer errors on the cat path, the image's CA
         # bundle lives elsewhere — adjust /etc/ssl/certs/ca-certificates.crt.)
         - name: ca-bundle
-          image: glitchtip/glitchtip:6.2.0
+          image: glitchtip/glitchtip:6.2.0@sha256:a1208e3c696b9d96d20f44026f73b8a15af863a9aa149a603ff3bda8600d259c
           command: ["sh", "-c", "cat /etc/ssl/certs/ca-certificates.crt /mkcert/rootCA.pem > /cabundle/ca-bundle.crt"]
           volumeMounts:
             - { name: mkcert-ca, mountPath: /mkcert, readOnly: true }
             - { name: ca-bundle, mountPath: /cabundle }
         - name: migrate
-          image: glitchtip/glitchtip:6.2.0
+          image: glitchtip/glitchtip:6.2.0@sha256:a1208e3c696b9d96d20f44026f73b8a15af863a9aa149a603ff3bda8600d259c
           command: ["./manage.py", "migrate", "--noinput"]
           env:
             - name: SECRET_KEY
@@ -97,7 +97,7 @@ spec:
                   key: DATABASE_URL
       containers:
         - name: glitchtip
-          image: glitchtip/glitchtip:6.2.0  # nosemgrep: yaml.kubernetes.security.run-as-non-root.run-as-non-root
+          image: glitchtip/glitchtip:6.2.0@sha256:a1208e3c696b9d96d20f44026f73b8a15af863a9aa149a603ff3bda8600d259c  # nosemgrep: yaml.kubernetes.security.run-as-non-root.run-as-non-root
           imagePullPolicy: IfNotPresent
           # B47 hardening: drop priv-esc + seccomp (see arch)
           securityContext:
@@ -187,7 +187,7 @@ spec:
     spec:
       containers:
         - name: glitchtip
-          image: glitchtip/glitchtip:6.2.0  # nosemgrep: yaml.kubernetes.security.run-as-non-root.run-as-non-root
+          image: glitchtip/glitchtip:6.2.0@sha256:a1208e3c696b9d96d20f44026f73b8a15af863a9aa149a603ff3bda8600d259c  # nosemgrep: yaml.kubernetes.security.run-as-non-root.run-as-non-root
           imagePullPolicy: IfNotPresent
           # B47 hardening: drop priv-esc + seccomp (see arch)
           securityContext:

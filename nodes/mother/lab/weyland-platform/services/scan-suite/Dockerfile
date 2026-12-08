@@ -14,7 +14,7 @@
 #   reported). v2 reports FEWER: v1 scored an UNPINNED requirement as version 0.0.0 and listed every advisory ever
 #   filed for it (91 phantoms on golden-paths/python/django alone).
 # 2026-10-22: 1.27.2 -> 1.27.3 (GO-2026-6809 / CVE-2026-111943, crypto/x509; every Go tool below is rebuilt with it).
-FROM golang:1.27.3 AS gotools
+FROM golang:1.27.3@sha256:e519d3b0a5b285e5aa53ab9eef02bc6bbb9cb04608389b743a136a9ce75f0d1e AS gotools
 ENV GOTOOLCHAIN=local GOBIN=/out
 # go install where the release's go.mod is clean; a clone + `go get` where a pinned module carried an advisory
 # (2026-10-18, B220 — the re-scan found them): gitleaks x/crypto 0.35 → 0.55 + x/text 0.22 → 0.41; gosec x/net → 0.60,
@@ -39,7 +39,7 @@ WORKDIR /src/kubescape
 # x/net 0.60.0 -> 0.62.0 (GO-2026-6860/6866).
 RUN go get golang.org/x/image@v0.45.0 golang.org/x/net@v0.62.0 github.com/go-jose/go-jose/v4@v4.1.6 && go build -o /out/kubescape .
 
-FROM python:3.12-slim
+FROM python:3.12.16-slim@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016
 ENV DEBIAN_FRONTEND=noninteractive
 # boto3 (for the MinIO archive step in scan.py) is deliberately UNPINNED: checkov pins boto3 to an EXACT version
 # (3.2.257 → boto3==1.34.25), so any pin of our own that differs makes the install unsatisfiable and the image

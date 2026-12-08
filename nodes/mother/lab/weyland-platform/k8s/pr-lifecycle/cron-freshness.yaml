@@ -201,7 +201,7 @@ spec:
               # (used for the Alertmanager POST); curl and jq do not, and the script needs both —
               # curl because it separates the HTTP status from the body, which is the whole reason
               # the fetch fails closed instead of reading a 401 as "no crons".
-              image: alpine:latest
+              image: alpine:3.24.4@sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0f5a48c71bf
               command: ["/bin/sh", "-c"]
               args:
                 - |

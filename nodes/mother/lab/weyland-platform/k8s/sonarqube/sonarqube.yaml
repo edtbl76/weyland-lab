@@ -55,7 +55,7 @@ spec:
         fsGroup: 1000
       containers:
         - name: sonarqube
-          image: sonarqube:26.6.0.123539-community  # nosemgrep: yaml.kubernetes.security.run-as-non-root.run-as-non-root
+          image: sonarqube:26.6.0.123539-community@sha256:4671314254b0892186ebf46350e8a3a99e2505212bb6fa68bc4dc71ef3ac9c66  # nosemgrep: yaml.kubernetes.security.run-as-non-root.run-as-non-root
           imagePullPolicy: IfNotPresent
           # B47 hardening: drop priv-esc + seccomp (see arch)
           securityContext:

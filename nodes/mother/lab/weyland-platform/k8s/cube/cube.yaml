@@ -146,7 +146,7 @@ spec:
     spec:
       containers:
         - name: cube
-          image: cubejs/cube:latest   # TODO pin to a digest once verified (OPA no-latest = dry-run/warn)
+          image: cubejs/cube:v1.8.13@sha256:5a728f42924051b9499016fb1ac9d1695ab544084d57221c0dd173e4c730730a   # TODO pin to a digest once verified (OPA no-latest = dry-run/warn)
           ports:
             - { name: api, containerPort: 4000 }
             - { name: sql, containerPort: 15432 }

@@ -60,7 +60,7 @@ spec:
     spec:
       containers:
         - name: apisix
-          image: apache/apisix:3.9.0-debian
+          image: apache/apisix:3.9.0-debian@sha256:d3de70b3ea6f29fc0d2d812649c0e4be20ba6c00357e839311eae57ba6bc0059
           resources:
             requests: { memory: 128Mi, cpu: 100m }
             limits: { memory: 512Mi }   # actual ~228Mi

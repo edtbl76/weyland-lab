@@ -49,7 +49,7 @@ spec:
           restartPolicy: Never
           containers:
             - name: pgdumpall
-              image: postgres:17-alpine # pg_dumpall >= server version; bump if a mismatch surfaces
+              image: postgres:17.12-alpine@sha256:f9cf3e1f0066f0eb0c48707d864f0ac5941e9ff454a072077d97a4d278d07d73 # pg_dumpall >= server version; bump if a mismatch surfaces
               securityContext:
                 allowPrivilegeEscalation: false
                 seccompProfile:

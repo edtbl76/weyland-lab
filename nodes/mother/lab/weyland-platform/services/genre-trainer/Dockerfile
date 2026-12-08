@@ -3,7 +3,7 @@
 # fetches its own creds (ensure_creds) and reaches the cluster at the LAN NodePorts of mlflow/minio/lakefs
 # (entrypoint.sh; NodePorts only since B218, the lab never port-forwards) — so the run needs no --network host and no
 # secrets on the command line.
-FROM python:3.11-slim
+FROM python:3.11.18-slim@sha256:7032841967d07aa3353905945dc186901c89b6b319c61425f4439f677a4a8a34
 
 # kubectl → reading the creds Secrets (entrypoint.sh); bash → its /dev/tcp NodePort readiness checks.
 RUN apt-get update && apt-get install -y --no-install-recommends curl bash ca-certificates \

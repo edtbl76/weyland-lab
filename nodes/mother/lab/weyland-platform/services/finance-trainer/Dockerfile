@@ -2,7 +2,7 @@
 # pulled + run ephemerally on rogueone (docker run --rm). Self-contained: given only a mounted kubeconfig it fetches
 # its own creds from the k8s Secrets (entrypoint.sh) and reaches MLflow / MinIO / lakeFS over their LAN NodePorts —
 # no --network host and no secrets on the command line.
-FROM python:3.11-slim
+FROM python:3.11.18-slim@sha256:7032841967d07aa3353905945dc186901c89b6b319c61425f4439f677a4a8a34
 
 # kubectl → reads the creds from the k8s Secrets (entrypoint.sh); bash → its /dev/tcp NodePort readiness checks.
 RUN apt-get update && apt-get install -y --no-install-recommends curl bash ca-certificates \

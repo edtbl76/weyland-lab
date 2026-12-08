@@ -27,7 +27,7 @@ spec:
     spec:
       containers:
         - name: connect
-          image: quay.io/debezium/connect:3.0.0.Final    # Debezium 3.x — Java 17; bump if PG18 needs a newer build
+          image: quay.io/debezium/connect:3.0.0.Final@sha256:f996f7cde660c0522b3505e4fb598a98e77b6f83e4bd31e75b6e1edea4ef9ac4    # Debezium 3.x — Java 17; bump if PG18 needs a newer build
           ports:
             - { containerPort: 8083, name: rest }
           env:
@@ -65,7 +65,7 @@ spec:
       # avro-converter + schema-registry-client bundle; copy it into the shared volume so Connect loads it.
       initContainers:
         - name: install-avro-converter
-          image: confluentinc/cp-kafka-connect:7.7.0
+          image: confluentinc/cp-kafka-connect:7.7.0@sha256:84e15195a15d6aa1baee97f3adb134cbb7702171a1faacc60f7cf178e3f251c0
           # cp -r (NOT -a): the emptyDir mount rejects preserve-times ("Operation not permitted") → -a exits non-zero.
           command: ["sh", "-c", "cp -r /usr/share/java/kafka-serde-tools/. /confluent-avro/ && echo 'avro converter staged'"]
           volumeMounts:

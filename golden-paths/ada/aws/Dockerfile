@@ -8,7 +8,7 @@
 # The runtime base is Ubuntu 24.04 (noble, the same dated tag) to match the build base's glibc (2.39) and its OpenSSL 3.0 — a
 # newer/older runtime is the glibc/openssl-skew trap the C golden path documents.
 # Ubuntu 24.04, pinned to a dated tag at least 14 days old (B268)
-FROM ubuntu:noble-20261110 AS build
+FROM ubuntu:noble-20261110@sha256:73b999393d07f2bf65a40373778a44dc9a6d54ad7718d29247d8ff9413c4d6a8 AS build
 ENV DEBIAN_FRONTEND=noninteractive
 WORKDIR /app
 
@@ -49,7 +49,7 @@ RUN mkdir -p /gnatlib \
  && test -f /gnatlib/libgnat-14.so && test -f /gnatlib/libgnarl-14.so
 
 # ---- runtime ----
-FROM ubuntu:noble-20261110
+FROM ubuntu:noble-20261110@sha256:73b999393d07f2bf65a40373778a44dc9a6d54ad7718d29247d8ff9413c4d6a8
 ENV DEBIAN_FRONTEND=noninteractive
 WORKDIR /app
 # curl for the .smoke harness (the long tail's shared POSIX-sh v2 smoke); it also drags in libssl3/libcrypto3 (OpenSSL 3) that AWS needs.

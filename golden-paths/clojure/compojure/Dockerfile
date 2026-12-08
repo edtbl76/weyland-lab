@@ -1,5 +1,5 @@
 # Golden path Clojure / compojure. Multi-stage: lein uberjar -> JRE run. buildkit -> registry.weyland.lab/golden-clojure-compojure.
-FROM clojure:temurin-21-lein AS build
+FROM clojure:temurin-21-lein-2.13.1-bookworm@sha256:a48e3d1c74c1a095871e8ad8c8add021d76122ce413c1da40ca1b81adc3bb7fc AS build
 WORKDIR /app
 COPY project.clj ./
 RUN lein deps
@@ -10,7 +10,7 @@ RUN if [ -n "$(jar tf target/golden-compojure-standalone.jar | grep -E '^(org/po
       echo "integration client packaged into the uberjar (they are :provided)" >&2; exit 1; fi
 # The v2 smoke (shared, JDK-only) compiled on its own, so the JRE image can run it beside the app (.smoke).
 RUN javac -d smoke src/main/java/lab/weyland/golden/shared/V2Smoke.java
-FROM eclipse-temurin:21-jre
+FROM eclipse-temurin:21.0.13_9-jre@sha256:ca73b4d3961703d6d7830a4361f49ef0478f8f28b39defc07bb72f4cc7f834f6
 WORKDIR /app
 RUN useradd --uid 10001 --no-create-home --shell /usr/sbin/nologin appuser
 COPY --from=build /app/target/golden-compojure-standalone.jar app.jar

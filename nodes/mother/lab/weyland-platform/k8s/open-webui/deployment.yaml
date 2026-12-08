@@ -26,7 +26,7 @@ spec:
       # B1.1 — combined CA bundle (system + mkcert root) so the OIDC back-channel verifies Keycloak's cert.
       initContainers:
         - name: ca-bundle
-          image: ghcr.io/open-webui/open-webui@sha256:03443b8de6b617da9d900edd09b4bf1cb0ddbfdcba6afb42c548336a0b821ded   # same pin as the app container
+          image: ghcr.io/open-webui/open-webui:v0.12.5@sha256:03443b8de6b617da9d900edd09b4bf1cb0ddbfdcba6afb42c548336a0b821ded   # same pin as the app container
           command: ["sh", "-c", "cat /etc/ssl/certs/ca-certificates.crt /mkcert/rootCA.pem > /cabundle/ca-bundle.crt"]
           volumeMounts:
             - { name: mkcert-ca, mountPath: /mkcert, readOnly: true }
@@ -39,7 +39,7 @@ spec:
           # v0.12.2 carries a schema migration; 0.12.x fixes tool servers that forward the signed-in user's token after it
           # renews (our agent-memory connection). Earlier: v0.11.4 on 2026-10-04 (from a :main build reporting 0.10.2).
           # Migrations run on start and only go forward — upgrade/rollback: docs/runbooks/open-webui.md § Upgrade.
-          image: ghcr.io/open-webui/open-webui@sha256:03443b8de6b617da9d900edd09b4bf1cb0ddbfdcba6afb42c548336a0b821ded  # nosemgrep: yaml.kubernetes.security.run-as-non-root.run-as-non-root
+          image: ghcr.io/open-webui/open-webui:v0.12.5@sha256:03443b8de6b617da9d900edd09b4bf1cb0ddbfdcba6afb42c548336a0b821ded  # nosemgrep: yaml.kubernetes.security.run-as-non-root.run-as-non-root
           # B47 hardening: drop priv-esc + seccomp (see arch)
           securityContext:
             allowPrivilegeEscalation: false

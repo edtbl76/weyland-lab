@@ -92,7 +92,7 @@ spec:
         fsGroup: 1000
       containers:
         - name: promptfoo
-          image: ghcr.io/promptfoo/promptfoo:latest
+          image: ghcr.io/promptfoo/promptfoo:0.121.19@sha256:50d3a796710e4db7a5ede90bf27dc28146ef022a7ebb83914c5105608396fd96
           imagePullPolicy: IfNotPresent
           # Use the image's DEFAULT command — the self-hosted server (binds 0.0.0.0:3000). `promptfoo view` has no
           # host flag and binds localhost, so it can't back a Service. Evals are pushed via `kubectl exec ...

@@ -3,7 +3,7 @@
 # Build + import on mother (like redeploy.sh):
 #   docker build -f Dockerfile.feast -t feast-server:local .
 #   docker save feast-server:local | sudo ctr -n k8s.io images import -
-FROM python:3.11-slim
+FROM python:3.11.18-slim@sha256:7032841967d07aa3353905945dc186901c89b6b319c61425f4439f677a4a8a34
 WORKDIR /app
 # grpc*: `feast ui` (0.58 REST mode) imports feast.registry_server, which pulls the full gRPC registry-server
 # stack (grpc + grpc_health + grpc_reflection) that feast[redis,postgres] omits (feast serve doesn't need it,

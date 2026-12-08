@@ -149,11 +149,13 @@ steps:
       # code (kubectl port-forward, IntelliJ Forward Ports, the Python client's portforward). Prose that rejects it
       # passes; docs/backlog.md history is not scanned. Fail-closed 0/1/2 (scanning nothing is 2). python3 above.
       - bash scripts/check-no-port-forward.sh
-      # 2026-12-07 — every CI image is immutable: a version tag AND `@sha256:` digest, never a floating word
-      # (`latest`, `stable`, ...). Nightly #803 failed with no commit because `shellcheck-alpine:stable` moved to a
-      # 4-day-old release while local-gates ran the cached one. file:line + reason on failure. Fail-closed 0/1/2
-      # (no workflow file or no image line is 2). Bumps: docs/runbooks/woodpecker.md § CI image pins. python3 above.
-      - bash scripts/check-ci-image-pins.sh
+      # 2026-12-07 — every image the lab builds from or runs is immutable: a version tag AND `@sha256:` digest, never a
+      # floating word (`latest`, `stable`, ...). Covers CI steps, Dockerfile FROM / COPY --from, manifest `image:` and
+      # Helm values repository+tag. Nightly #803 failed with no commit because `shellcheck-alpine:stable` moved to a
+      # 4-day-old release while local-gates ran the cached one. Own registry: git-<sha> or exact version is enough.
+      # Exceptions: image-pin-exemptions.yaml (each with a reason; stale entries fail). Fail-closed 0/1/2.
+      # Bumps: docs/runbooks/woodpecker.md § Image pins. python3 + py3-yaml above.
+      - bash scripts/check-image-pins.sh
       # 2026-10-19 (B223) — no config or code may name an Anthropic model that is retired, or deprecated with its
       # retirement inside 30 days (scripts/anthropic-models.json, from Anthropic's deprecations page; file:line +
       # replacement on failure). Docs, history, tests and notebook outputs are not scanned. The running gateways are

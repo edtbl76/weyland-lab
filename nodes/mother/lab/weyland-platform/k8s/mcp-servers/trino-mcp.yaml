@@ -30,7 +30,7 @@ spec:
       # no CA, or a wrong hostname, refused).
       initContainers:
         - name: wait-for-trino
-          image: alpine:latest
+          image: alpine:3.24.4@sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0f5a48c71bf
           command: ["/bin/sh", "-c"]
           args:
             - |
@@ -53,7 +53,7 @@ spec:
             limits: { memory: 32Mi }
       containers:
         - name: trino-mcp
-          image: ghcr.io/tuannvm/mcp-trino:4.3.1   # pinned (ghcr tag is 4.3.1, no "v")
+          image: ghcr.io/tuannvm/mcp-trino:4.3.1@sha256:5ae7d6f845d3b2aa24dbbde7b783d5ffdb6a58070e54873033d4773e8417cf30   # pinned (ghcr tag is 4.3.1, no "v")
           ports:
             - { name: http, containerPort: 8080 }
           env:

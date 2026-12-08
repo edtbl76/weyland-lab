@@ -1,0 +1,96 @@
+# Images exempt from scripts/check-image-pins.sh (2026-12-07). Every entry needs a reason; an entry that no
+# longer matches an image in its file fails the guard, so this list cannot rot. Runbook: docs/runbooks/woodpecker.md
+# § Image pins.
+#
+# BATCH 2 entries are temporary: the stateful core is pinned to its live digests in a separate push (owner,
+# 2026-12-07: "Two batches"), because pinning restarts each workload once. Remove them in that push.
+exemptions:
+  # --- batch 2 ---
+  - file: nodes/mother/lab/weyland-platform/k8s/apisix-etcd.yaml
+    image: "quay.io/coreos/etcd:v3.5.31"
+    reason: "batch 2 (stateful core): pinned to its live digest in a separate push, at a time the owner picks"
+  - file: nodes/mother/lab/weyland-platform/k8s/data-mesh/cassandra.yaml
+    image: "cassandra:5.0"
+    reason: "batch 2 (stateful core): pinned to its live digest in a separate push, at a time the owner picks"
+  - file: nodes/mother/lab/weyland-platform/k8s/data-mesh/clickhouse.yaml
+    image: "clickhouse/clickhouse-server:24.8"
+    reason: "batch 2 (stateful core): pinned to its live digest in a separate push, at a time the owner picks"
+  - file: nodes/mother/lab/weyland-platform/k8s/data-mesh/cockroachdb.yaml
+    image: "cockroachdb/cockroach:v24.2.4"
+    reason: "batch 2 (stateful core): pinned to its live digest in a separate push, at a time the owner picks"
+  - file: nodes/mother/lab/weyland-platform/k8s/data-mesh/mongodb.yaml
+    image: "mongo:8"
+    reason: "batch 2 (stateful core): pinned to its live digest in a separate push, at a time the owner picks"
+  - file: nodes/mother/lab/weyland-platform/k8s/data-mesh/musicbrainz-postgres.yaml
+    image: "postgres:18"
+    reason: "batch 2 (stateful core): pinned to its live digest in a separate push, at a time the owner picks"
+  - file: nodes/mother/lab/weyland-platform/k8s/data-mesh/mysql.yaml
+    image: "mysql:8.4"
+    reason: "batch 2 (stateful core): pinned to its live digest in a separate push, at a time the owner picks"
+  - file: nodes/mother/lab/weyland-platform/k8s/data-mesh/redpanda.yaml
+    image: "docker.redpanda.com/redpandadata/redpanda:v24.2.7"
+    reason: "batch 2 (stateful core): pinned to its live digest in a separate push, at a time the owner picks"
+  - file: nodes/mother/lab/weyland-platform/k8s/data-mesh/redpanda.yaml
+    image: "docker.redpanda.com/redpandadata/console:v2.7.2"
+    reason: "batch 2 (stateful core): pinned to its live digest in a separate push, at a time the owner picks"
+  - file: nodes/mother/lab/weyland-platform/k8s/data-mesh/timescaledb.yaml
+    image: "timescale/timescaledb-ha:pg16"
+    reason: "batch 2 (stateful core): pinned to its live digest in a separate push, at a time the owner picks"
+  - file: nodes/mother/lab/weyland-platform/k8s/data-mesh/valkey.yaml
+    image: "valkey/valkey:8-alpine"
+    reason: "batch 2 (stateful core): pinned to its live digest in a separate push, at a time the owner picks"
+  - file: nodes/mother/lab/weyland-platform/k8s/glitchtip/glitchtip.yaml
+    image: "valkey/valkey:8-alpine"
+    reason: "batch 2 (stateful core): pinned to its live digest in a separate push, at a time the owner picks"
+  - file: nodes/mother/lab/weyland-platform/k8s/keycloak/keycloak.yaml
+    image: "quay.io/keycloak/keycloak:26.1.0"
+    reason: "batch 2 (stateful core): pinned to its live digest in a separate push, at a time the owner picks"
+  - file: nodes/mother/lab/weyland-platform/k8s/langfuse/langfuse.yaml
+    image: "langfuse/langfuse:3"
+    reason: "batch 2 (stateful core): pinned to its live digest in a separate push, at a time the owner picks"
+  - file: nodes/mother/lab/weyland-platform/k8s/langfuse/langfuse.yaml
+    image: "langfuse/langfuse-worker:3"
+    reason: "batch 2 (stateful core): pinned to its live digest in a separate push, at a time the owner picks"
+  - file: nodes/mother/lab/weyland-platform/k8s/minio/deployment.yaml
+    image: "alpine/minio:RELEASE.2025-10-15T17-29-55Z"
+    reason: "batch 2 (stateful core): pinned to its live digest in a separate push, at a time the owner picks"
+  - file: nodes/mother/lab/weyland-platform/k8s/minio/replica.yaml
+    image: "alpine/minio:RELEASE.2025-10-15T17-29-55Z"
+    reason: "batch 2 (stateful core): pinned to its live digest in a separate push, at a time the owner picks"
+  - file: nodes/mother/lab/weyland-platform/k8s/neo4j.yaml
+    image: "neo4j:5"
+    reason: "batch 2 (stateful core): pinned to its live digest in a separate push, at a time the owner picks"
+  - file: nodes/mother/lab/weyland-platform/k8s/postgres.yaml
+    image: "pgvector/pgvector:pg16"
+    reason: "batch 2 (stateful core): pinned to its live digest in a separate push, at a time the owner picks"
+  - file: nodes/mother/lab/weyland-platform/k8s/qdrant.yaml
+    image: "qdrant/qdrant@sha256:75eab8c4ba42096724fdcfde8b4de0b5713d529dde32f285a1f86fdcb2c9e50c"
+    reason: "batch 2 (stateful core): pinned to its live digest in a separate push, at a time the owner picks"
+  - file: nodes/mother/lab/weyland-platform/k8s/traefik-forward-auth/traefik-forward-auth.yaml
+    image: "thomseddon/traefik-forward-auth:2"
+    reason: "batch 2 (stateful core): pinned to its live digest in a separate push, at a time the owner picks"
+  - file: nodes/mother/lab/weyland-platform/k8s/weaviate.yaml
+    image: "semitechnologies/weaviate@sha256:47ce6a83f3bd1bc39b8baa7e06c42b57f6589a21400a33b482194bd5123c02a5"
+    reason: "batch 2 (stateful core): pinned to its live digest in a separate push, at a time the owner picks"
+  # --- Helm chart sets the tag ---
+  - file: nodes/mother/lab/weyland-platform/k8s/lightdash/lightdash-values.yaml
+    image: "lightdash/lightdash"
+    reason: "Helm chart sets the tag (chart default appVersion); the chart version is pinned in the Argo Application"
+  - file: nodes/mother/lab/weyland-platform/k8s/port-agent/port-agent-values.yaml
+    image: "ghcr.io/port-labs/port-agent"
+    reason: "Helm chart sets the tag (chart default appVersion); the chart version is pinned in the Argo Application"
+  # --- already immutable ---
+  - file: nodes/mother/lab/weyland-platform/k8s/mcp-servers/k8s-mcp.yaml
+    image: "ghcr.io/containers/kubernetes-mcp-server@sha256:71d2cf69429874fc972388284e337fd892eabdbaea632ca6dcab3b3bdeb2fec4"
+    reason: "already immutable (bare digest) but no tag carries this digest any more (an old `latest` build): version unknown. Replace with a released version@digest on the next deliberate bump"
+  # --- already immutable ---
+  - file: nodes/mother/lab/weyland-platform/k8s/minio/filestash.yaml
+    image: "machines/filestash@sha256:03990d17041624000acb31e89ae21b86318c3ab28b5928c9e7e1b30a647310fb"
+    reason: "already immutable (bare digest); the image publishes no version and no tag carries this digest any more. Replace on the next deliberate bump"
+  # --- built on the node and loaded locally ---
+  - file: nodes/mother/lab/weyland-platform/k8s/data-mesh/musicbrainz-restore-job.yaml
+    image: "musicbrainz-mb-import:local"
+    reason: "built on the node and loaded locally (`:local`); never pushed to a registry, so it has no digest"
+  - file: nodes/rogueone/services/gpu-inference/docker-compose.yml
+    image: "weyland-clef-flash:local"
+    reason: "built on the node and loaded locally (`:local`); never pushed to a registry, so it has no digest"

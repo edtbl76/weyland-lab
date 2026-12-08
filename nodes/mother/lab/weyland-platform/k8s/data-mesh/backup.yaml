@@ -46,7 +46,7 @@ spec:
           restartPolicy: Never
           containers:
             - name: pgdump
-              image: postgres:17-alpine # pg_dump >= server version; bump if a version mismatch surfaces
+              image: postgres:17.12-alpine@sha256:f9cf3e1f0066f0eb0c48707d864f0ac5941e9ff454a072077d97a4d278d07d73 # pg_dump >= server version; bump if a version mismatch surfaces
               resources:
                 requests: { memory: 128Mi, cpu: 100m }
                 limits: { memory: 512Mi }

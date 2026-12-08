@@ -41,14 +41,14 @@ spec:
           restartPolicy: Never
           initContainers:
             - name: clone
-              image: alpine/git:latest
+              image: alpine/git:v2.56.1@sha256:e4b3f90659bd0bb4f68a3ebbefe976ec5d7b65e9299ec7f11448ecb876b719ec
               args: ["clone", "--depth", "1", "https://github.com/edtbl76/weyland-lab.git", "/usr/src"]
               volumeMounts:
                 - { name: src, mountPath: /usr/src }
             - name: build-java
               # JDK 21 (as CI's test-java): the golden paths need it. B263: also compiles golden-paths/java/spring-boot,
               # whose classes bind the shared JVM module (golden-paths-shared/java/) for the analyzer.
-              image: maven:3.9-eclipse-temurin-21
+              image: maven:3.9.16-eclipse-temurin-21@sha256:99e61abcff91a9b1333463bd8451fb18495d6eba9250ac66a338b518f8278320
               workingDir: /usr/src
               command: ["sh", "-c", "mvn -q -B -f nodes/mother/lab/weyland-platform/k8s/flink/health-job/pom.xml compile && mvn -q -B -f nodes/mother/lab/weyland-platform/k8s/flink/sql-runner/pom.xml compile && mvn -q -B -f golden-paths/java/spring-boot/pom.xml test-compile"]
               volumeMounts:
@@ -57,7 +57,7 @@ spec:
               # Produce Cobertura coverage.xml for the real Python services, exactly as CI does. Best-effort:
               # the scan must never fail on a test/ratchet non-zero — CI is the enforcing gate, this only needs
               # the coverage.xml side-effect. An empty result yields an honest 0%, never a false green.
-              image: python:3.12-slim
+              image: python:3.12.16-slim@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016
               workingDir: /usr/src
               command:
                 - sh
@@ -72,7 +72,7 @@ spec:
                 - { name: src, mountPath: /usr/src }
           containers:
             - name: scanner
-              image: sonarsource/sonar-scanner-cli:latest
+              image: sonarsource/sonar-scanner-cli:12.5.0.4351_8.5.0@sha256:8bb84373f00346f9a579adb7ccb2999f8cd050ab7167fa9ae08a16069de03c84
               env:
                 - name: SONAR_HOST_URL
                   value: http://sonarqube.weyland.svc.cluster.local:9000

@@ -20,7 +20,7 @@ spec:
     spec:
       containers:
         - name: lakefs
-          image: treeverse/lakefs:1.67.0
+          image: treeverse/lakefs:1.67.0@sha256:dfc4623dcd4359e16910b38a1a15c9356b5fe2fd3d3b38d99a24845abebf91eb
           args: ["run"]
           ports:
             - { name: http, containerPort: 8000 }

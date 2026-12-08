@@ -112,7 +112,7 @@ spec:
           effect: NoSchedule
       containers:
         - name: trino
-          image: trinodb/trino:468  # nosemgrep: yaml.kubernetes.security.run-as-non-root.run-as-non-root
+          image: trinodb/trino:468@sha256:a2b6d3d46c2776c9c1ec3dcdac170d19f98dc538f2c9f2c454f2a364e7f37b87  # nosemgrep: yaml.kubernetes.security.run-as-non-root.run-as-non-root
           # B47 hardening: drop priv-esc + seccomp (see arch)
           securityContext:
             allowPrivilegeEscalation: false

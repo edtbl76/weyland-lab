@@ -74,7 +74,7 @@ spec:
           restartPolicy: Never
           containers:
             - name: kubectl
-              image: rancher/kubectl:v1.35.6      # multi-arch; matches the cluster's 1.35 control plane
+              image: rancher/kubectl:v1.35.6@sha256:4f097593e791b1b5e4a67f74cef838034975384789ac87defa3aff50c1c8061f      # multi-arch; matches the cluster's 1.35 control plane
               command: ["kubectl", "-n", "weyland", "rollout", "restart", "deployment/docs-site"]
               securityContext:
                 allowPrivilegeEscalation: false

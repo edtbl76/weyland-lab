@@ -146,7 +146,7 @@ datahub-frontend:
   # image instead. The PKCS12/JKS cacerts format is portable — the frontend JVM just reads it via JAVA_TOOL_OPTIONS.
   extraInitContainers:
     - name: build-truststore
-      image: eclipse-temurin:21-jdk
+      image: eclipse-temurin:21.0.11_10-jdk@sha256:762d16be48b976c97801d198e5085b1f6facb13718a1e8fb67cb25d0b25337e1
       command: ["sh", "-c"]
       args:
         - cp "$JAVA_HOME/lib/security/cacerts" /trust/cacerts && keytool -importcert -noprompt -alias mkcert -file /ca/rootCA.pem -keystore /trust/cacerts -storepass changeit && echo "truststore built"
@@ -212,7 +212,7 @@ acryl-datahub-actions:
   # the chart's actions image (v1.6.0).
   extraInitContainers:
     - name: build-ca-bundle
-      image: docker.io/acryldata/datahub-actions:v1.6.0
+      image: docker.io/acryldata/datahub-actions:v1.6.0@sha256:b5beaeab6d17598227623f73df4f0262a1537b5ffd9b5d75bb29bdf038a352de
       command: ["sh", "-c", "cat /etc/ssl/certs/ca-certificates.crt /etc/weyland-ca/rootCA.pem > /etc/weyland-bundle/ca-bundle.pem && grep -c 'BEGIN CERTIFICATE' /etc/weyland-bundle/ca-bundle.pem"]
       volumeMounts:
         - { name: weyland-ca, mountPath: /etc/weyland-ca, readOnly: true }

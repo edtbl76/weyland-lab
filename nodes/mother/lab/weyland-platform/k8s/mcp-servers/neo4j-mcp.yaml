@@ -22,7 +22,7 @@ spec:
     spec:
       containers:
         - name: neo4j-mcp
-          image: mcp/neo4j-cypher:latest   # only 'latest' published; pin by digest for reproducibility
+          image: mcp/neo4j-cypher:0.6.0@sha256:b252997d16d37633a5a1b30e21ac0bf368b1c64e5895e4005313c84d77a05310   # only 'latest' published; pin by digest for reproducibility
           env:
             - { name: NEO4J_URI, value: bolt://neo4j.weyland.svc.cluster.local:7687 }
             - { name: NEO4J_USERNAME, value: neo4j }

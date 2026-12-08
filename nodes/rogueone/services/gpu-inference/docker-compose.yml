@@ -16,7 +16,7 @@
 services:
   # P1 — throughput / continuous-batching bench (use case b). OpenAI-compat on :8001 → Bifrost `vllm` provider.
   vllm:
-    image: vllm/vllm-openai:latest
+    image: vllm/vllm-openai:v0.34.0@sha256:20fdb089454afbb324efa4110a2c025ff7b27cc1a086e07aa580b18df8ad1ce1
     container_name: vllm
     ipc: host                       # vLLM recommends host IPC (shared-mem for the engine); avoids shm errors
     ports:
@@ -43,7 +43,7 @@ services:
   # on :8002. PD-disaggregation (prefill+decode+LB) is the P2b follow-on — single-GPU = learning artifact, not throughput.
   # RUN ONE BENCH AT A TIME: stop vllm first (`scripts/vllm-bench.sh stop`) to free the ~8.8GB before starting sglang.
   sglang:
-    image: lmsysorg/sglang:latest
+    image: lmsysorg/sglang:v0.5.23@sha256:f832b5c39559c9caa900b22ad37c76fcce66470676855c42052102c537812f1f
     container_name: sglang
     ipc: host
     ports:
@@ -79,7 +79,7 @@ services:
   # Called DIRECTLY by the re-classify script / (optionally) weyland-guard's LLAMA_GUARD_URL — NOT wired into Bifrost
   # (it's a classifier, not an LLM lane). Q5_K_M ~5.7GB fits the 16GB card; keep Ollama idle if VRAM is tight.
   llama-guard-8b:
-    image: ghcr.io/ggml-org/llama.cpp:server-cuda
+    image: ghcr.io/ggml-org/llama.cpp:server-cuda-b12648@sha256:f8e7c336e3660804f6bc35a4147dbfdf1ddae9b7c3c50d412fab49b323e28fea
     container_name: llama-guard-8b
     ports:
       - "8003:8080"

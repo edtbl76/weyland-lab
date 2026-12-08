@@ -44,7 +44,7 @@ spec:
           # still resolves correctly on any node arch).
           # To bump: `docker buildx imagetools inspect ghcr.io/berriai/litellm:main-stable` → copy the Digest,
           # update the line below, push. Deliberate upgrades only.
-          image: ghcr.io/berriai/litellm@sha256:a1745e629abfb17d434426ff48b115f54f4f4c4a0f5af241de569e93c63c411e  # main-stable @ 2026-07-20  # nosemgrep: yaml.kubernetes.security.run-as-non-root.run-as-non-root
+          image: ghcr.io/berriai/litellm:v1.93.0@sha256:a1745e629abfb17d434426ff48b115f54f4f4c4a0f5af241de569e93c63c411e  # main-stable @ 2026-07-20  # nosemgrep: yaml.kubernetes.security.run-as-non-root.run-as-non-root
           # B47 hardening: drop priv-esc + seccomp (see arch)
           securityContext:
             allowPrivilegeEscalation: false

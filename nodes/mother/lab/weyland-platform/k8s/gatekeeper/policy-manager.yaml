@@ -60,7 +60,7 @@ spec:
         seccompProfile: { type: RuntimeDefault }
       containers:
         - name: gpm
-          image: quay.io/sighup/gatekeeper-policy-manager:v1.1.1
+          image: quay.io/sighup/gatekeeper-policy-manager:v1.1.1@sha256:e578f2210422c4485ec1966576dbcb92fcabe2eef110aca92bd0e157cea7a1a6
           securityContext:
             allowPrivilegeEscalation: false
             capabilities: { drop: ["ALL"] }

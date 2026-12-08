@@ -1,7 +1,7 @@
 # datahub-mcp — the OFFICIAL acryldata/mcp-server-datahub packaged for in-cluster HTTP transport. Acryl publishes the
 # server only as a PyPI package (uvx, stdio); there's no official HTTP container image, so we build a thin one. FastMCP-
 # based (like neo4j-mcp). Read-only by default — mutation tools are opt-in via TOOLS_IS_MUTATION_ENABLED (left unset).
-FROM python:3.12-slim
+FROM python:3.12.16-slim@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016
 # PINNED (was unpinned — froze at 0.6.0 / mcp 1.29.0). mcp 1.29 let a client-disconnect ClosedResourceError
 # propagate to the serving TaskGroup and crash the whole server (found 2026-09-22 -> 946 restarts). mcp 1.30.0
 # isolates session failures (shielded cancel scope + session-level except), verified by source-diff of

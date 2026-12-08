@@ -15,7 +15,7 @@ spec:
     spec:
       containers:
         - name: apisix-dashboard
-          image: apache/apisix-dashboard:3.0.1-alpine
+          image: apache/apisix-dashboard:3.0.1-alpine@sha256:b5fafc11b76f998269375192ac33efc992d72aa69bfd7f3eb2ca377906cdbb6d
           resources:
             requests: { memory: 32Mi, cpu: 20m }
             limits: { memory: 128Mi }

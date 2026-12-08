@@ -3,7 +3,7 @@
 # registry.weyland.lab/golden-lua-openresty. Runs non-root: the whole process is `appuser`, port 8080 binds
 # unprivileged, every writable path (pid, temp) is /tmp, logs go to stdout/stderr. The integration tier's client
 # (pgmoon) is never installed here: a configured GOLDEN_DATABASE_URL stops nginx at startup instead.
-FROM openresty/openresty:1.27.1.2-13-alpine
+FROM openresty/openresty:1.27.1.2-13-alpine@sha256:950d6b5cf5aef91da31745d5693e53dd292c33d6784ff7f52a08261712ce4b07
 
 RUN apk add --no-cache curl \
     && adduser -D -u 10001 appuser

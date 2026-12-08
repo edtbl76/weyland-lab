@@ -3,7 +3,7 @@
 # (Debian 13), so the AOT exe's glibc lines up. buildkit -> registry.weyland.lab/golden-dart-shelf. The integration
 # tier (integration/: the Postgres store) is a package of its own and is never built here: a configured
 # GOLDEN_DATABASE_URL stops startup instead.
-FROM dart:3.14.0 AS build
+FROM dart:3.14.0@sha256:c78970229c8944bd6076caf4e5977ef569ba66750d301a2149f63b41a6725cec AS build
 WORKDIR /app
 COPY pubspec.yaml pubspec.lock ./
 RUN dart pub get --enforce-lockfile
@@ -14,7 +14,7 @@ RUN dart pub get --offline --enforce-lockfile \
   && dart compile exe bin/server.dart -o /app/server
 
 # Minimal non-root runtime: the self-contained AOT exe + curl/sh for the smoke.
-FROM debian:trixie-20261104-slim
+FROM debian:trixie-20261104-slim@sha256:a72b4433de1cf7d6bae0c4cee74d0547f58601a643b3375f070c51600d63b6b2
 WORKDIR /app
 RUN apt-get update \
   && apt-get install -y --no-install-recommends curl ca-certificates \
