@@ -1,0 +1,110 @@
+# promtool unit tests for Dify's alerts (B161, 2026-12-08). Dify has no metrics endpoint, and its ingress sits behind
+# forward-auth (a probe of https://dify.weyland.lab follows the redirect to Keycloak and passes with Dify down), so its
+# health signal is kube-state-metrics: a Deployment's available replicas count only pods whose readiness probe passed.
+# api (/health), web (/apps) and proxy (/ through nginx to web) have real HTTP readiness probes, so 0 available there
+# means Dify is down for its users. Worker and beat have no usable health check (Celery remote control does not
+# answer), so DifyComponentUnavailable only sees them crash. Run by scripts/tests/alert-rules.bats (CI).
+rule_files:
+- rules.yaml
+evaluation_interval: 1m
+tests:
+- name: 'DifyDown: the api with no available replica for more than 5m pages'
+  interval: 1m
+  input_series:
+  - series: kube_deployment_status_replicas_available{namespace="dify",deployment="dify-api"}
+    values: "1x2 0x10"
+  - series: kube_deployment_status_replicas_available{namespace="dify",deployment="dify-web"}
+    values: "1x12"
+  - series: kube_deployment_status_replicas_available{namespace="dify",deployment="dify-proxy"}
+    values: "1x12"
+  alert_rule_test:
+  - eval_time: 10m
+    alertname: DifyDown
+    exp_alerts:
+    - exp_labels:
+        severity: warning
+        deployment: dify-api
+      exp_annotations:
+        summary: 'Dify is down: dify-api has no ready replica'
+        description: "dify-api has had no pod passing its readiness probe for >5m, so https://dify.weyland.lab cannot serve. Check: kubectl -n dify get pods; kubectl -n dify describe deploy/dify-api. Runbook: docs/runbooks/dify.md."
+- name: 'DifyDown: a 3-minute blip (a rollout) stays silent'
+  interval: 1m
+  input_series:
+  - series: kube_deployment_status_replicas_available{namespace="dify",deployment="dify-api"}
+    values: "1x2 0x3 1x7"
+  alert_rule_test:
+  - eval_time: 10m
+    alertname: DifyDown
+    exp_alerts: []
+- name: 'DifyDown: the proxy down pages too (users reach Dify only through it)'
+  interval: 1m
+  input_series:
+  - series: kube_deployment_status_replicas_available{namespace="dify",deployment="dify-api"}
+    values: "1x12"
+  - series: kube_deployment_status_replicas_available{namespace="dify",deployment="dify-proxy"}
+    values: "0x12"
+  alert_rule_test:
+  - eval_time: 10m
+    alertname: DifyDown
+    exp_alerts:
+    - exp_labels:
+        severity: warning
+        deployment: dify-proxy
+      exp_annotations:
+        summary: 'Dify is down: dify-proxy has no ready replica'
+        description: "dify-proxy has had no pod passing its readiness probe for >5m, so https://dify.weyland.lab cannot serve. Check: kubectl -n dify get pods; kubectl -n dify describe deploy/dify-proxy. Runbook: docs/runbooks/dify.md."
+- name: 'DifyDown: the api Deployment gone entirely (no series) pages, it is not silence'
+  interval: 1m
+  input_series:
+  - series: kube_deployment_status_replicas_available{namespace="dify",deployment="dify-web"}
+    values: "1x12"
+  alert_rule_test:
+  - eval_time: 10m
+    alertname: DifyDown
+    exp_alerts:
+    - exp_labels:
+        severity: warning
+        namespace: dify
+        deployment: dify-api
+      exp_annotations:
+        summary: 'Dify is down: dify-api has no ready replica'
+        description: "dify-api has had no pod passing its readiness probe for >5m, so https://dify.weyland.lab cannot serve. Check: kubectl -n dify get pods; kubectl -n dify describe deploy/dify-api. Runbook: docs/runbooks/dify.md."
+- name: 'DifyDown: a worker down does not page as Dify down'
+  interval: 1m
+  input_series:
+  - series: kube_deployment_status_replicas_available{namespace="dify",deployment="dify-api"}
+    values: "1x20"
+  - series: kube_deployment_status_replicas_available{namespace="dify",deployment="dify-worker"}
+    values: "0x20"
+  alert_rule_test:
+  - eval_time: 18m
+    alertname: DifyDown
+    exp_alerts: []
+- name: 'DifyComponentUnavailable: a worker short of its replicas for more than 15m pages'
+  interval: 1m
+  input_series:
+  - series: kube_deployment_status_replicas_unavailable{namespace="dify",deployment="dify-worker"}
+    values: "0x2 1x20"
+  alert_rule_test:
+  - eval_time: 12m
+    alertname: DifyComponentUnavailable
+    exp_alerts: []
+  - eval_time: 20m
+    alertname: DifyComponentUnavailable
+    exp_alerts:
+    - exp_labels:
+        severity: warning
+        namespace: dify
+        deployment: dify-worker
+      exp_annotations:
+        summary: 'Dify component dify-worker has had an unavailable replica for 15m'
+        description: "A Dify Deployment is short of ready replicas (crash loop, OOM, image pull, or no node). For worker and beat this is the only health signal (they have no readiness probe). Check: kubectl -n dify get pods; kubectl -n dify logs deploy/dify-worker --tail=100. Runbook: docs/runbooks/dify.md."
+- name: 'DifyComponentUnavailable: another namespace is never counted'
+  interval: 1m
+  input_series:
+  - series: kube_deployment_status_replicas_unavailable{namespace="weyland",deployment="dify-worker"}
+    values: "1x30"
+  alert_rule_test:
+  - eval_time: 25m
+    alertname: DifyComponentUnavailable
+    exp_alerts: []

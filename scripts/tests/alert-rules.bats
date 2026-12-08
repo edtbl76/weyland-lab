@@ -89,6 +89,10 @@ PY
   promtool_test ingress-not-probed.test.yaml monitoring/blackbox-exporter.yaml
 }
 
+@test "DifyDown pages on the api, web or proxy unready for 5m or gone; components page after 15m (promtool test rules)" {
+  promtool_test dify.test.yaml dify/manifests/alerts.yaml
+}
+
 @test "the LiteLLM database alert fires on a sustained 503, not on a blip or a down gateway (promtool test rules)" {
   promtool_test litellm-db.test.yaml litellm/prometheusrule.yaml monitoring/blackbox-exporter.yaml
 }

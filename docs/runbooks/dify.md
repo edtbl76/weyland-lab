@@ -107,6 +107,28 @@ which Argo CD does not sync.
   - **Test apps** (safe to delete after the 1.20 re-proof): `B161 trace check` (Chat) and `B161 chatflow trace check`
     (Chatflow), both on `wl-local`, with tracing on and content capture on.
 
+## Monitoring and alerts (B161, 2026-12-08)
+
+Dify exports no metrics, and its ingress sits behind forward-auth, so a probe of `https://dify.weyland.lab` follows the
+redirect to Keycloak and passes even with Dify down. Two layers, each covering what the other cannot:
+
+- **Is Dify serving? `DifyDown`** (`k8s/dify/manifests/alerts.yaml`): api, web or proxy has had no ready replica for
+  5 minutes, or the api Deployment is gone. It reads kube-state-metrics' available replicas, which count only pods
+  whose readiness probe passed, so it is only as good as the probes: api `GET /health`, web `GET /apps`, and proxy
+  `GET /` on its `dify` port (8080; through nginx to web, added 2026-12-08 because the chart gives the proxy none).
+- **Is a component broken? `DifyComponentUnavailable`**: any Dify Deployment short of ready replicas for 15 minutes.
+  The plugin daemon gained a readiness probe (`GET /health/check` on 5002) on 2026-12-08. **Worker and beat have no
+  health check at all**: Celery remote control does not answer (`celery -A celery_entrypoint.celery inspect ping`
+  gets "No nodes replied"), so this alert sees them only crash, not hang.
+- **Can people reach it? `WeylandEndpointDown`**: `https://dify.weyland.lab` is in the `weyland-blackbox` Probe list
+  (`k8s/monitoring/blackbox-exporter.yaml`), which proves TLS, Traefik and the sign-in redirect, not Dify itself.
+  Before 2026-12-08 it was missing, and `IngressNotProbed` had fired since the first deploy (2026-12-06).
+
+Tests: `scripts/tests/fixtures/alert-rules/dify.test.yaml`, run by `scripts/tests/alert-rules.bats` (promtool).
+Why no in-cluster probe of `/health`: the blackbox exporter resolves names on the LAN DNS on purpose (so forward-auth
+URLs resolve as a browser sees them), so it cannot reach `dify-api.dify.svc`; a LAN NodePort for the api would expose
+Dify's API around Keycloak.
+
 ## Known limits
 
 - **Agent working files are ephemeral.** The agent local sandbox's home and workspace volumes are off (a volume would

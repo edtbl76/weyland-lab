@@ -1,0 +1,34 @@
+# B161 (2026-12-08): Dify's down alerts. Dify exports no metrics, and its ingress sits behind forward-auth, so a
+# blackbox probe of https://dify.weyland.lab follows the redirect to Keycloak and passes even with Dify down (it is in
+# the weyland-blackbox list for the TLS / Traefik / sign-in path only). The real health signal is kube-state-metrics:
+# a Deployment's available replicas count only pods whose readiness probe passed. api (/health), web (/apps) and
+# proxy (/ through nginx to web) have real HTTP readiness probes, so 0 available there means Dify is down for its
+# users. Worker and beat have no usable health check (Celery remote control does not answer), so
+# DifyComponentUnavailable only sees them crash or fail to schedule. Tests: scripts/tests/fixtures/alert-rules/dify.test.yaml.
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: dify
+  namespace: dify
+  labels: { release: monitoring }
+spec:
+  groups:
+    - name: dify
+      rules:
+        # absent(): if the api Deployment is gone entirely, its series vanishes and `< 1` alone would never fire.
+        - alert: DifyDown
+          expr: |
+            max by (deployment) (kube_deployment_status_replicas_available{namespace="dify",deployment=~"dify-(api|web|proxy)"}) < 1
+            or absent(kube_deployment_status_replicas_available{namespace="dify",deployment="dify-api"})
+          for: 5m
+          labels: { severity: warning }
+          annotations:
+            summary: "Dify is down: {{ $labels.deployment }} has no ready replica"
+            description: "{{ $labels.deployment }} has had no pod passing its readiness probe for >5m, so https://dify.weyland.lab cannot serve. Check: kubectl -n dify get pods; kubectl -n dify describe deploy/{{ $labels.deployment }}. Runbook: docs/runbooks/dify.md."
+        - alert: DifyComponentUnavailable
+          expr: max by (namespace, deployment) (kube_deployment_status_replicas_unavailable{namespace="dify"}) > 0
+          for: 15m
+          labels: { severity: warning }
+          annotations:
+            summary: "Dify component {{ $labels.deployment }} has had an unavailable replica for 15m"
+            description: "A Dify Deployment is short of ready replicas (crash loop, OOM, image pull, or no node). For worker and beat this is the only health signal (they have no readiness probe). Check: kubectl -n dify get pods; kubectl -n dify logs deploy/{{ $labels.deployment }} --tail=100. Runbook: docs/runbooks/dify.md."

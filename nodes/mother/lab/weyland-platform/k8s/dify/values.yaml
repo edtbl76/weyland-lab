@@ -96,6 +96,13 @@ proxy:
   resources:
     requests: {cpu: 20m, memory: 32Mi}
     limits: {memory: 128Mi}
+  # B161 (2026-12-08): the chart gives the proxy no readiness probe, so "Ready" meant only "nginx is alive". `/` goes
+  # through nginx to web, which is the question users ask; DifyDown (manifests/alerts.yaml) relies on it.
+  customReadinessProbe:
+    httpGet: {path: /, port: dify}   # the named container port (nginx listens on 8080; the Service maps 80 to it)
+    periodSeconds: 10
+    timeoutSeconds: 5
+    failureThreshold: 3
 
 web:
   enabled: true
@@ -121,6 +128,13 @@ pluginDaemon:
   resources:
     requests: {cpu: 100m, memory: 512Mi}
     limits: {memory: 2Gi}
+  # B161 (2026-12-08): the chart gives the plugin daemon no readiness probe; its own /health/check answers 200 (checked
+  # live). Model providers and tools all run through it, so DifyComponentUnavailable sees it fail.
+  customReadinessProbe:
+    httpGet: {path: /health/check, port: 5002}
+    periodSeconds: 15
+    timeoutSeconds: 5
+    failureThreshold: 3
   extraEnv:
     - name: SERVER_KEY
       valueFrom: {secretKeyRef: {name: dify-secrets, key: INTERNAL_API_KEY}}

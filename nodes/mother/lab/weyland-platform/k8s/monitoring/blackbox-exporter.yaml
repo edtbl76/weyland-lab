@@ -129,6 +129,7 @@ spec:
         - https://dagster.weyland.lab
         - https://datahub.weyland.lab
         - https://dbt-docs.weyland.lab
+        - https://dify.weyland.lab            # B161: TLS / Traefik / sign-in path only (forward-auth redirects to Keycloak); Dify's own health is DifyDown (k8s/dify/manifests/alerts.yaml)
         - https://docs.weyland.lab
         - https://feast-ui.weyland.lab
         - https://feast.weyland.lab/health   # feature-server API — 404 at root
