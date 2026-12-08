@@ -36,7 +36,7 @@ spec:
       enableServiceLinks: false
       containers:
         - name: neo4j
-          image: neo4j:5  # nosemgrep: yaml.kubernetes.security.run-as-non-root.run-as-non-root
+          image: neo4j:5.26.28-community@sha256:362542416de6c09a971484d1893878016cc3b5cdec166e54b1c824a220ecd6b9  # nosemgrep: yaml.kubernetes.security.run-as-non-root.run-as-non-root
           imagePullPolicy: IfNotPresent
           # B47 hardening: drop priv-esc + seccomp (see arch)
           securityContext:

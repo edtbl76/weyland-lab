@@ -34,7 +34,7 @@ spec:
     spec:
       containers:
         - name: postgres
-          image: postgres:18    # MB's current server requires PostgreSQL 18+ (InitDb enforces it); the official
+          image: postgres:18.4@sha256:4aabea78cf39b90e834caf3af7d602a18565f6fe2508705c8d01aa63245c2e20    # MB's current server requires PostgreSQL 18+ (InitDb enforces it); the official
                                 # image bundles the contrib extensions (cube, earthdistance) the MB schema needs
           # CDC (B1.5 Debezium): wal_level=logical enables logical replication (the Debezium source). The
           # SEATBELT is max_slot_wal_keep_size=4GB — if a stalled Debezium slot exceeds it, Postgres INVALIDATES

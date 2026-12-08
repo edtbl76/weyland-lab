@@ -473,10 +473,15 @@ cached 0.11.0 and passed. The cluster had the same problem: two nodes ran two di
 **Rolling out the cluster pins (owner, 2026-12-07: "Two batches"):** pushing a pin restarts each changed workload once
 (the pod spec changes even when the image is identical), because every Argo app auto-syncs.
 - **Batch 1** (pushed first): Dockerfiles, CronJobs and Jobs, and stateless services.
-- **Batch 2**: the stateful core, at a time the owner picks: Postgres (core and MusicBrainz), Valkey, Neo4j, Mongo,
-  Timescale, Cassandra, MySQL, ClickHouse, CockroachDB, Qdrant, Weaviate, MinIO, etcd, Redpanda, Keycloak, Langfuse and
-  traefik-forward-auth. Its lines are batch-2 entries in the exemption file until that push removes them; watch each
-  come back Ready and probe it.
+- **Batch 2** (owner, 2026-12-08: "Do it."): the stateful core: Postgres (core and MusicBrainz), Valkey, Neo4j,
+  Mongo, Timescale, Cassandra, MySQL, ClickHouse, CockroachDB, Qdrant, Weaviate, MinIO, etcd, Redpanda, Keycloak,
+  Langfuse and traefik-forward-auth, each on the digest it was running (all confirmed fetchable by digest first).
+  Found while pinning, and left as they are because pinning must not change versions:
+  - **Langfuse web and worker run different versions** (web 3.227.1, worker 3.225.1): each floated on `:3` and pulled
+    at a different time. B272 (EMA-378) moves them together.
+  - **Weaviate runs a release candidate**, `1.38.0-rc.1`.
+  - **traefik-forward-auth** is a 2020 build whose exact version can't be established (it is not the image `2.2.0`
+    is now), so it is pinned as `:2@<digest>`.
 
 **Bump an image** (a deliberate change, reviewed like code):
 1. Pick the version and check that it was **released** at least 14 days ago. That is the release date, not the

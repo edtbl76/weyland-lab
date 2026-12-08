@@ -38,7 +38,7 @@ spec:
     spec:
       containers:
         - name: timescaledb
-          image: timescale/timescaledb-ha:pg16  # nosemgrep: yaml.kubernetes.security.run-as-non-root.run-as-non-root
+          image: timescale/timescaledb-ha:pg16.14-ts2.28.3@sha256:b8891426a9a877bcc29f85572134ec66d258aebd6bdcf84ddb853d73a6ccf29a  # nosemgrep: yaml.kubernetes.security.run-as-non-root.run-as-non-root
           # B47 hardening: drop priv-esc + seccomp (see arch)
           securityContext:
             allowPrivilegeEscalation: false

@@ -87,7 +87,7 @@ spec:
       containers:
         - name: langfuse
           # nosemgrep: yaml.kubernetes.security.run-as-non-root.run-as-non-root
-          image: langfuse/langfuse:3   # major-floating; pin to the resolved tag after the first green deploy
+          image: langfuse/langfuse:3.227.1@sha256:314f4d79d6761299e4299dc646943f01bfabbc1daff286ab818245549aa5e9d6   # major-floating; pin to the resolved tag after the first green deploy
           imagePullPolicy: IfNotPresent
           securityContext:
             allowPrivilegeEscalation: false
@@ -135,7 +135,7 @@ spec:
       containers:
         - name: langfuse-worker
           # nosemgrep: yaml.kubernetes.security.run-as-non-root.run-as-non-root
-          image: langfuse/langfuse-worker:3
+          image: langfuse/langfuse-worker:3.225.1@sha256:77da511ae0a29dee83e728049b5015ac73efac2315155910a282f20f1309c5a9
           imagePullPolicy: IfNotPresent
           securityContext:
             allowPrivilegeEscalation: false

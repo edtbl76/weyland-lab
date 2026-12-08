@@ -26,7 +26,7 @@ spec:
     spec:
       containers:
         - name: mongodb
-          image: mongo:8
+          image: mongo:8.3.17@sha256:0f64db83d5926400d1cbcbaf35fbf2b0dfa6a4eaa71e04a26481a38cd803b27b
           envFrom:
             - secretRef:
                 name: mongodb-secret   # MONGO_INITDB_ROOT_USERNAME / _PASSWORD — imperative, not in git

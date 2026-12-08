@@ -48,7 +48,7 @@ spec:
       terminationGracePeriodSeconds: 60
       containers:
         - name: redpanda
-          image: docker.redpanda.com/redpandadata/redpanda:v24.2.7  # nosemgrep: yaml.kubernetes.security.run-as-non-root.run-as-non-root
+          image: docker.redpanda.com/redpandadata/redpanda:v24.2.7@sha256:82a69763bef8d8b55ea5a520fa1b38f993908ef68946819ca1aed43541824c48  # nosemgrep: yaml.kubernetes.security.run-as-non-root.run-as-non-root
           # B47 hardening: drop priv-esc + seccomp (see arch)
           securityContext:
             allowPrivilegeEscalation: false
@@ -140,7 +140,7 @@ spec:
     spec:
       containers:
         - name: console
-          image: docker.redpanda.com/redpandadata/console:v2.7.2  # nosemgrep: yaml.kubernetes.security.run-as-non-root.run-as-non-root
+          image: docker.redpanda.com/redpandadata/console:v2.7.2@sha256:4e3c580f8172a2de5a680ec7924bf70537a886774d6d956beeb0fb7a0b73802e  # nosemgrep: yaml.kubernetes.security.run-as-non-root.run-as-non-root
           # B47 hardening: drop priv-esc + seccomp (see arch)
           securityContext:
             allowPrivilegeEscalation: false

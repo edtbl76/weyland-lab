@@ -16,7 +16,7 @@ spec:
     spec:
       containers:
         - name: etcd
-          image: quay.io/coreos/etcd:v3.5.31
+          image: quay.io/coreos/etcd:v3.5.31@sha256:ef9a84311a68b89c47aaa2606c81723bcc494b8b2bb8b123b16114f6aa4ac2ab
           resources:
             requests: { memory: 64Mi, cpu: 50m }
             limits: { memory: 256Mi }
