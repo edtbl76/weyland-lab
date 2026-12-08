@@ -29,7 +29,7 @@ spec:
     spec:
       containers:
         - name: feast-server
-          image: registry.weyland.lab/feast-server:git-141bfdaf
+          image: registry.weyland.lab/feast-server:git-7fb01097
           imagePullPolicy: IfNotPresent
           ports:
             - { containerPort: 6566, name: http }
