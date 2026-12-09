@@ -108,3 +108,29 @@ tests:
   - eval_time: 25m
     alertname: DifyComponentUnavailable
     exp_alerts: []
+- name: 'DifyRestarting: the api killed 4 times in an hour pages (the 2026-12-08 liveness loop: 30s outages DifyDown never saw)'
+  interval: 1m
+  input_series:
+  - series: kube_pod_container_status_restarts_total{namespace="dify",pod="dify-api-x",container="api"}
+    values: "8x5 9x10 10x10 11x10 12x10 12x15"
+  alert_rule_test:
+  - eval_time: 50m
+    alertname: DifyRestarting
+    exp_alerts:
+    - exp_labels:
+        severity: warning
+        namespace: dify
+        pod: dify-api-x
+        container: api
+      exp_annotations:
+        summary: 'Dify container api in dify-api-x restarted more than 3 times in an hour'
+        description: "dify-api-x/api keeps restarting (each restart is a short outage DifyDown does not see). Check why: kubectl -n dify describe pod dify-api-x (Last State, liveness events); kubectl -n dify logs dify-api-x -c api --previous --tail=100. Runbook: docs/runbooks/dify.md."
+- name: 'DifyRestarting: one or two restarts in an hour stay silent'
+  interval: 1m
+  input_series:
+  - series: kube_pod_container_status_restarts_total{namespace="dify",pod="dify-api-x",container="api"}
+    values: "8x20 9x20 10x30"
+  alert_rule_test:
+  - eval_time: 60m
+    alertname: DifyRestarting
+    exp_alerts: []

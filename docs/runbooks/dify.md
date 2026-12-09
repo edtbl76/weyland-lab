@@ -120,6 +120,8 @@ redirect to Keycloak and passes even with Dify down. Two layers, each covering w
   The plugin daemon gained a readiness probe (`GET /health/check` on 5002) on 2026-12-08. **Worker and beat have no
   health check at all**: Celery remote control does not answer (`celery -A celery_entrypoint.celery inspect ping`
   gets "No nodes replied"), so this alert sees them only crash, not hang.
+- **Is it flapping? `DifyRestarting`**: any Dify container restarted more than 3 times in an hour. The other two alerts
+  wait 5 and 15 minutes, so a container that dies and comes back in 30 seconds never trips them (see the api below).
 - **Can people reach it? `WeylandEndpointDown`**: `https://dify.weyland.lab` is in the `weyland-blackbox` Probe list
   (`k8s/monitoring/blackbox-exporter.yaml`), which proves TLS, Traefik and the sign-in redirect, not Dify itself.
   Before 2026-12-08 it was missing, and `IngressNotProbed` had fired since the first deploy (2026-12-06).
@@ -128,6 +130,21 @@ Tests: `scripts/tests/fixtures/alert-rules/dify.test.yaml`, run by `scripts/test
 Why no in-cluster probe of `/health`: the blackbox exporter resolves names on the LAN DNS on purpose (so forward-auth
 URLs resolve as a browser sees them), so it cannot reach `dify-api.dify.svc`; a LAN NodePort for the api would expose
 Dify's API around Keycloak.
+
+### The api's liveness-kill loop (found and fixed 2026-12-08)
+
+The api was killed by its liveness probe 14 times in its first 2.5 days, about 30 seconds down each time, with nothing
+in its own log. Cause: gunicorn runs one gevent worker with `--worker-connections 10` (Dify's default). Behind the
+Istio sidecar, Envoy keeps a pool of open connections to the api (all from `127.0.0.6`) and grows it whenever
+requests overlap; each pooled connection holds a slot for good. At 10, the health check (a NEW connection) gets no
+slot: `/health` times out while ordinary requests still flow on the pooled connections, and the kubelet kills a
+working api. The sidecar's log shows it (`Request to probe app failed ... /health: context deadline exceeded` while
+the api is still logging requests). Fix: `SERVER_WORKER_CONNECTIONS=100` in `values.yaml` (api env). To check the
+headroom, count the api's established connections on 5001:
+
+```
+kubectl -n dify exec deploy/dify-api -c api -- sh -c 'awk "NR>1 && \$2 ~ /:1389\$/ && \$4==\"01\"" /proc/net/tcp /proc/net/tcp6 | wc -l'
+```
 
 ## Known limits
 

@@ -25,6 +25,15 @@ spec:
           annotations:
             summary: "Dify is down: {{ $labels.deployment }} has no ready replica"
             description: "{{ $labels.deployment }} has had no pod passing its readiness probe for >5m, so https://dify.weyland.lab cannot serve. Check: kubectl -n dify get pods; kubectl -n dify describe deploy/{{ $labels.deployment }}. Runbook: docs/runbooks/dify.md."
+        # Short, repeated outages that the two alerts above never see: on 2026-12-08 the api was killed by its liveness
+        # probe 14 times in 2.5 days (~30s down each; worker-connections exhaustion behind the Istio sidecar) and
+        # nothing paged. A container restarting more than 3 times in an hour is broken even if it is up right now.
+        - alert: DifyRestarting
+          expr: increase(kube_pod_container_status_restarts_total{namespace="dify"}[1h]) > 3
+          labels: { severity: warning }
+          annotations:
+            summary: "Dify container {{ $labels.container }} in {{ $labels.pod }} restarted more than 3 times in an hour"
+            description: "{{ $labels.pod }}/{{ $labels.container }} keeps restarting (each restart is a short outage DifyDown does not see). Check why: kubectl -n dify describe pod {{ $labels.pod }} (Last State, liveness events); kubectl -n dify logs {{ $labels.pod }} -c {{ $labels.container }} --previous --tail=100. Runbook: docs/runbooks/dify.md."
         - alert: DifyComponentUnavailable
           expr: max by (namespace, deployment) (kube_deployment_status_replicas_unavailable{namespace="dify"}) > 0
           for: 15m

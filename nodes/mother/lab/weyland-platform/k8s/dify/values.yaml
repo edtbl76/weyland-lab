@@ -57,6 +57,14 @@ api:
     requests: {cpu: 200m, memory: 1Gi}
     limits: {memory: 2Gi}
   extraEnv: &apiWorkerEnv
+    # B161 (2026-12-08): gunicorn runs ONE gevent worker capped at 10 concurrent connections (Dify's default). Behind
+    # the Istio sidecar, Envoy keeps a pool of open connections to the api (all from 127.0.0.6) and grows it whenever
+    # requests overlap; each pooled connection holds a slot for good. At 10, the kubelet's health check gets no slot,
+    # /health times out while normal traffic still flows on the pooled connections, and the liveness probe kills a
+    # working api: 14 restarts in 2.5 days. gevent holds idle connections cheaply, so 100 is headroom, not load.
+    # (Worker and beat share this list and ignore it; they do not run gunicorn.)
+    - name: SERVER_WORKER_CONNECTIONS
+      value: "100"
     - name: SECRET_KEY
       valueFrom: {secretKeyRef: {name: dify-secrets, key: SECRET_KEY}}
     - name: DB_PASSWORD

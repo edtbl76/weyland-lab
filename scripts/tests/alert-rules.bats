@@ -89,7 +89,7 @@ PY
   promtool_test ingress-not-probed.test.yaml monitoring/blackbox-exporter.yaml
 }
 
-@test "DifyDown pages on the api, web or proxy unready for 5m or gone; components page after 15m (promtool test rules)" {
+@test "DifyDown pages on the api, web or proxy unready for 5m or gone; components after 15m; restart loops after 3 in 1h (promtool test rules)" {
   promtool_test dify.test.yaml dify/manifests/alerts.yaml
 }
 
