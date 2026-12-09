@@ -23,7 +23,7 @@ spec:
     spec:
       containers:
         - name: history
-          image: registry.weyland.lab/weyland-flink:git-2da3e020
+          image: registry.weyland.lab/weyland-flink:git-ef82dfa4
           imagePullPolicy: IfNotPresent
           args: ["history-server"]
           env:
