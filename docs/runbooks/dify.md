@@ -105,7 +105,49 @@ which Argo CD does not sync.
     container, wrap `langfuse_client.ingestion.batch`, and print `response.errors`. Look a trace up by id
     (`GET /api/public/traces/<message id>`), never through a time window: a wrong window looks just like a dropped trace.
   - **Test apps** (safe to delete after the 1.20 re-proof): `B161 trace check` (Chat) and `B161 chatflow trace check`
-    (Chatflow), both on `wl-local`, with tracing on and content capture on.
+    (Chatflow), both on `wl-local`, with tracing on and content capture on. Not `weyland-smoke`: the smoke test needs
+    it (§ Smoke test).
+
+## Smoke test (B161, 2026-12-09)
+
+The one command that answers "does Dify work end to end?":
+
+[rogueone]
+```
+bash /home/edwardmangini/IdeaProjects/weyland/scripts/dify-smoke.sh
+```
+
+It must print `dify-smoke: OK app=... chat=...s tokens=N file=round-trip (...) conversation=deleted` and exit 0. Each
+step is checked in order. The first failure prints `dify-smoke: FAIL <step>: <reason>` and exits 1:
+
+| Step | Proves |
+|---|---|
+| `login` | console login with the admin account (`DIFY_ADMIN_EMAIL` / `DIFY_ADMIN_PASSWORD` in `scripts/.env`): api, Postgres `dify`, Valkey |
+| `app` | the app `weyland-smoke` exists and has an API key |
+| `chat` | one blocking message through the Service API, needing a real answer and more than 0 tokens: workflow engine, plugin daemon, the provider credential decrypting (the tenant key in the `dify` bucket), LiteLLM `wl-local`, Ollama |
+| `files` | a file uploaded and read back byte for byte: MinIO bucket `dify` |
+| `cleanup` | the conversation it made is deleted |
+
+**Why it runs inside the api pod:** every external path to Dify sits behind forward-auth, and there is no NodePort
+(api.md § Dify). The wrapper pipes `scripts/dify_smoke.py` into `deploy/dify-api` (container `api`, which has httpx),
+which calls the in-cluster Service `http://dify.dify.svc`, the same nginx proxy a browser reaches. The credentials
+travel on stdin only: never in argv, never printed. A first call after the model has idled loads it into Ollama
+(40 s seen); the chat timeout is 180 s.
+
+**The app `weyland-smoke`** (a Chatflow: Start, then LLM on `wl-local` at temperature 0, then Answer) is defined in git
+at `scripts/dify-apps/weyland-smoke.yml`, in Dify's own YAML app format. A plain run never creates it: after a restore,
+a missing app means lost data, so the run fails. On a rebuilt Dify, or to re-publish after editing the YAML, import
+and publish it and make its API key (idempotent):
+
+[rogueone]
+```
+bash /home/edwardmangini/IdeaProjects/weyland/scripts/dify-smoke.sh --install
+```
+
+Do not edit the app in Dify's UI; change the YAML and re-run `--install`. `--install` re-publishes, but it does not
+re-import an app that already exists, so delete the app in the UI first. Each run leaves one small uploaded file
+(Dify's Service API cannot delete uploads). Tests: `scripts/tests/test_dify_smoke.py` (the verdicts, on response
+shapes observed live on 2026-12-09) and `scripts/tests/dify-smoke.bats` (the wrapper).
 
 ## Monitoring and alerts (B161, 2026-12-08)
 
@@ -186,8 +228,9 @@ bash /home/edwardmangini/IdeaProjects/weyland/scripts/minio-restore-drill.sh dif
 
 A real restore (documented, not yet exercised): restore both databases from the same night's dump (`psql -f` the
 database's section, as the drill extracts it), mirror both buckets back from the backup PVC (storage-minio.md, "A real
-restore"), then restart `dify-api`, `dify-worker` and `dify-plugin-daemon`. Prove it: open Settings → Model Provider
-(the `wl-local` provider lists its models only if its key decrypted) and send one message in a test app.
+restore"), then restart `dify-api`, `dify-worker` and `dify-plugin-daemon`. Prove it with the smoke test (§ Smoke test,
+without `--install`): its `chat` step answers only if the provider key decrypted, and its `app` step fails if the
+restore lost the apps.
 
 ## Known limits
 
