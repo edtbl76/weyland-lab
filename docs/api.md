@@ -304,6 +304,7 @@ mkcert wildcard cert; resolve from rogueone (`/etc/hosts`) or via CoreDNS. **Mos
 | Grafana (metrics + logs (Loki) + traces (Tempo) + alerts (Alertmanager, incl. **Loki-ruler log alerts**) — Explore/Drilldown) — **Keycloak SSO** (OIDC, CA-verified back-channel) | `https://grafana.weyland.lab` |
 | **GlitchTip** (error tracking — Sentry-SDK-compatible) — **Keycloak SSO** (OIDC; via a DB-precreated social link — see [[glitchtip-allauth-sso-link]]) | `https://glitchtip.weyland.lab` |
 | **Langfuse** (LLM observability — traces / scores / prompts / online evals) — **Keycloak forward-auth** (UI only; SDK ingestion uses the in-cluster svc + pk/sk keys, not the ingress) | `https://langfuse.weyland.lab` |
+| **Dify** (B161 — low-code LLM apps: visual workflow + agent canvas; Dify 1.18.0) — **Keycloak forward-auth**, then Dify's own login. Details: *Dify* below | `https://dify.weyland.lab` |
 | **OpenCost** (k8s cost allocation — custom on-prem pricing; LAN-only) | `https://opencost.weyland.lab` |
 | **Woodpecker CI** (CI/CD — GitHub OAuth login; **mixed fleet**: `kubernetes` backend for weyland jobs + `local`-backend agents on rogueone for STUD.io CI, B57b; manual/cron triggers) — **Keycloak forward-auth** on the UI + **two LAN NodePorts** (`192.168.1.243:30980` HTTP = `woodpecker-cli`/REST, bypasses forward-auth which 302s Bearer calls to login; `192.168.1.243:30900` gRPC `woodpecker-grpc-lan` = off-cluster local agents register). CLI: `woodpecker-cli pipeline create edtbl76/stud.io --branch main`. | `https://woodpecker.weyland.lab` · `http://192.168.1.243:30980` (CLI/REST) · `192.168.1.243:30900` (agent gRPC) |
 | **Argo CD** (GitOps CD — local admin; app-of-apps, **87 apps** as of 2026-09-28) — **Keycloak forward-auth** on the UI + a **LAN NodePort** (`mother:30880` HTTP = the `argocd` CLI, bypasses forward-auth, which answers a CLI's `POST /session.SessionService/Create` with **400** because it cannot browser-SSO; `k8s/argocd/argocd-lan.yaml`, hand-applied — Argo does not manage itself). Login: `argocd login mother:30880 --insecure --grpc-web`. Consumed by `scripts/ship-images.sh` for targeted `argocd app sync`, never `--all` (B134), and by `scripts/store-park.sh up|down` (B232) for one `argocd app sync <app> --async` after its push — with the CLI session, or the scoped `store-park` account's API token (get + sync on `data-mesh` / `superset` only, `ARGOCD_STORE_PARK_TOKEN` in `scripts/.env`; never the admin password, since this port is plain HTTP; best effort). Accounts and RBAC: `argocd-values.yaml`, `argocd.md` § The `store-park` account. | `https://argocd.weyland.lab` · `http://mother:30880` (CLI) |
@@ -343,6 +344,28 @@ mkcert wildcard cert; resolve from rogueone (`/etc/hosts`) or via CoreDNS. **Mos
 > ```
 > Paste the decoded JWT into Headlamp's token login. (Persistent = doesn't expire like
 > `kubectl create token`; same command always returns it until the SA/Secret is rotated.)
+
+## Dify — low-code LLM apps (B161, 2026-12-08)
+
+Runs on timberback (namespace `dify`); its state is on mother's shared servers. Runbook: [runbooks/dify.md](runbooks/dify.md).
+One ingress host, `dify.weyland.lab`, behind Keycloak forward-auth for **every** path, so a script on rogueone cannot
+call it without a browser session. There is no NodePort: callers in the cluster use the Service.
+
+| Surface | Address | Auth |
+|---|---|---|
+| Web UI (studio, app runner) | `https://dify.weyland.lab` | forward-auth, then Dify's login (admin: `DIFY_ADMIN_EMAIL` / `DIFY_ADMIN_PASSWORD` in `scripts/.env`) |
+| Console API (what the UI calls: apps, workflows, model providers, tracing config) | `https://dify.weyland.lab/console/api/...` | `POST /console/api/login` (`{email, password: base64, remember_me}`) sets `access_token` + `csrf_token` cookies; send `Authorization: Bearer <access_token>` and `X-CSRF-Token` |
+| Service API (run a published app) | in-cluster `http://dify.dify.svc/v1/...` (meshed); `https://dify.weyland.lab/v1/...` behind forward-auth | per-app API key, `Authorization: Bearer app-...` (made in the app's *API Access* page) |
+| Internal only (ClusterIP) | `dify-api:5001`, `dify-web:3000`, `dify-plugin-daemon:5002`, `dify-agent-backend:5050`, `dify-sandbox:8194`, `dify-local-sandbox:5004` | the chart's internal keys (`dify-secrets`); the sandboxes are fenced by NetworkPolicy |
+
+What Dify calls (each with its own credential, none of them a vendor key):
+
+| Dependency | Address | Credential |
+|---|---|---|
+| Models | LiteLLM, `wl-local`, `wl-private-*`, `wl-judge` | LiteLLM virtual key `dify` (`DIFY_LITELLM_KEY`) |
+| Tools for the canvas | Bifrost `/mcp` | read-only virtual key `dify` (`DIFY_BIFROST_VK`): fleet reads, Context7, GitHub reads |
+| Traces | Langfuse project `dify` | `LANGFUSE_DIFY_PUBLIC_KEY` / `LANGFUSE_DIFY_SECRET_KEY`; Chatflow and Workflow apps only until Dify 1.20 (runbook § Known limits) |
+| State | core Postgres (`dify`, `dify_plugin`), MinIO (`dify`, `dify-plugins`), Valkey db 4-6, Qdrant | `dify-secrets` |
 
 ## Object storage (MinIO)
 
