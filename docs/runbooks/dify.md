@@ -146,6 +146,49 @@ headroom, count the api's established connections on 5001:
 kubectl -n dify exec deploy/dify-api -c api -- sh -c 'awk "NR>1 && \$2 ~ /:1389\$/ && \$4==\"01\"" /proc/net/tcp /proc/net/tcp6 | wc -l'
 ```
 
+## Backup and restore (B161, 2026-12-08)
+
+Dify keeps no state of its own; it lives on shared servers that are already backed up ([dr.md](../dr.md) row "Dify"):
+
+| State | Where | Copy |
+|---|---|---|
+| databases `dify`, `dify_plugin` | core Postgres | nightly `pg_dumpall` (23:30 NY) |
+| buckets `dify` (workspace private keys, uploads), `dify-plugins` | MinIO | `minio-backup` mirror (22:30 NY) + the timberback replica |
+| knowledge vectors | Qdrant | none: re-index the knowledge base from its documents |
+| cache, Celery queue | Valkey db 4-6 | none: transient |
+
+**Restore the database and the `dify` bucket as a pair.** Dify encrypts each stored credential (model providers, the
+MCP tool provider, Langfuse keys) with the workspace's public key in `tenants.encrypt_public_key`, and decrypts with the
+private key at `privkeys/<tenant>/private.pem` in the `dify` bucket. A database restored without that bucket, or the
+reverse, loads but every stored credential fails to decrypt (`PrivkeyNotFoundError`, or a decrypt error), and each would
+have to be re-entered by hand. `SECRET_KEY` (in `dify-secrets`, sealed in git) signs login tokens and file links but does not encrypt stored
+credentials: losing it logs everyone out and breaks old file links, nothing more.
+
+Drill (non-destructive; both databases, from the newest dump into a scratch Postgres):
+
+[rogueone]
+```
+bash /home/edwardmangini/IdeaProjects/weyland/scripts/pg-restore-drill.sh dify accounts tenants apps workflows provider_models provider_model_credentials tool_mcp_providers trace_app_config messages conversations workflow_runs
+```
+
+[rogueone]
+```
+bash /home/edwardmangini/IdeaProjects/weyland/scripts/pg-restore-drill.sh dify_plugin plugins plugin_installations plugin_declarations ai_model_installations
+```
+
+Then each bucket ([storage-minio.md](storage-minio.md) § Backup mirror — restore drill, steps 1-3), once with `dify`
+and once with `dify-plugins`:
+
+[rogueone]
+```
+bash /home/edwardmangini/IdeaProjects/weyland/scripts/minio-restore-drill.sh dify | ssh emangini@mother 'KUBECONFIG=$HOME/.kube/config kubectl create -f -'
+```
+
+A real restore (documented, not yet exercised): restore both databases from the same night's dump (`psql -f` the
+database's section, as the drill extracts it), mirror both buckets back from the backup PVC (storage-minio.md, "A real
+restore"), then restart `dify-api`, `dify-worker` and `dify-plugin-daemon`. Prove it: open Settings → Model Provider
+(the `wl-local` provider lists its models only if its key decrypted) and send one message in a test app.
+
 ## Known limits
 
 - **Agent working files are ephemeral.** The agent local sandbox's home and workspace volumes are off (a volume would

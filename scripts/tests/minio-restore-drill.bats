@@ -57,6 +57,14 @@ assert spec["containers"][0]["volumeMounts"][0]["readOnly"] is True
   [[ "$output" == *"not mirrored by minio-backup"*"ai-sessions"* ]]
 }
 
+@test "Dify's buckets are mirrored: dify holds each workspace's private key, which its database cannot decrypt without (B161)" {
+  for b in dify dify-plugins; do
+    run bash "$SCRIPT" "$b"
+    [ "$status" -eq 0 ]
+    [[ "$output" == *"B=\"$b\""* ]]
+  done
+}
+
 @test "no bucket, or a malformed name, is exit 2 with usage" {
   run bash "$SCRIPT"
   [ "$status" -eq 2 ]
