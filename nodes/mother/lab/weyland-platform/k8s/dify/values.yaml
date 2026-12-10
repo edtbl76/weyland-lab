@@ -91,9 +91,11 @@ worker:
 
 beat:
   enabled: true
+  # Beat loads the whole api app (about 495Mi on 1.18). On 1.20 it outgrew 512Mi and was OOMKilled at start-up
+  # (2026-12-10), so its limit doubles to 1Gi.
   resources:
-    requests: {cpu: 50m, memory: 256Mi}
-    limits: {memory: 512Mi}
+    requests: {cpu: 50m, memory: 512Mi}
+    limits: {memory: 1Gi}
   extraEnv: *apiWorkerEnv
 
 apiWebsocket:

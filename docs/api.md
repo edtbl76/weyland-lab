@@ -364,7 +364,7 @@ What Dify calls (each with its own credential, none of them a vendor key):
 |---|---|---|
 | Models | LiteLLM, `wl-local`, `wl-private-*`, `wl-judge` | LiteLLM virtual key `dify` (`DIFY_LITELLM_KEY`) |
 | Tools for the canvas | Bifrost `/mcp` | read-only virtual key `dify` (`DIFY_BIFROST_VK`): fleet reads, Context7, GitHub reads |
-| Traces | Langfuse project `dify` | `LANGFUSE_DIFY_PUBLIC_KEY` / `LANGFUSE_DIFY_SECRET_KEY`; Chatflow and Workflow apps only until Dify 1.20 (runbook § Known limits) |
+| Traces | Langfuse project `dify` | `LANGFUSE_DIFY_PUBLIC_KEY` / `LANGFUSE_DIFY_SECRET_KEY`; every app type, over OpenTelemetry since Dify 1.20 (runbook § Wire it to the estate) |
 | State | core Postgres (`dify`, `dify_plugin`), MinIO (`dify`, `dify-plugins`), Valkey db 4-6, Qdrant | `dify-secrets` |
 
 ## Object storage (MinIO)

@@ -89,24 +89,18 @@ which Argo CD does not sync.
     the keys; in Dify, open the app → Monitoring → Tracing → Langfuse, and enter the public key, the secret key and the
     host `http://langfuse.weyland.svc.cluster.local:3000` (the in-cluster Service; the fence admits `langfuse-web:3000`
     only). Switch it on for each app that should be traced; an app without it still gets its model calls traced.
-  - **Known limit on Dify 1.18 (found 2026-12-07): only Chatflow and Workflow apps get their steps.** Dify 1.18's
-    Langfuse plugin posts to the legacy `/api/public/ingestion` endpoint and sends every observation outside a
-    workflow (a Chat app's generation, tool, knowledge-retrieval, moderation and conversation-naming spans) with no
-    `id`. Langfuse rejects each one (`400 body.id: expected string, received null`) inside an HTTP 207, and Dify never
-    reads the per-event errors: its worker logs `Processing trace tasks success`, while `langfuse-web` logs only a
-    bare `Error processing events`. A Chat, Agent or Completion app therefore records only its top-level trace.
-    Chatflow and Workflow apps give every span an id and trace fully. Proven live: the Chatflow `B161 chatflow trace
-    check`, trace `b5f5a738-…`, holds `workflow` with `Start`, `LLM` (a `wl-local` generation) and `Answer` under it.
-    **Fix: Dify 1.20.0** (upstream PR #45606) sends Langfuse traces over OpenTelemetry. B161 upgrades to it on
-    2026-12-14 (chart 0.41.0 clears the 14-day rule) and re-proves a Chat app. **Langfuse v4 (B272) must wait for
-    that**, because v4 rejects every event on the legacy endpoint (EMA-378 is blocked by EMA-218).
-  - **Diagnosing a silent drop:** the per-event verdicts are visible only by replaying the plugin's
-    `ingestion.batch` call with its reply printed. Rebuild the trace with Dify's own `TraceTask` in the worker
-    container, wrap `langfuse_client.ingestion.batch`, and print `response.errors`. Look a trace up by id
-    (`GET /api/public/traces/<message id>`), never through a time window: a wrong window looks just like a dropped trace.
-  - **Test apps** (safe to delete after the 1.20 re-proof): `B161 trace check` (Chat) and `B161 chatflow trace check`
-    (Chatflow), both on `wl-local`, with tracing on and content capture on. Not `weyland-smoke`: the smoke test needs
-    it (§ Smoke test).
+  - **Every app type traces fully since Dify 1.20 (2026-12-10).** Dify 1.20 sends Langfuse traces over OpenTelemetry
+    (`POST /api/public/otel/v1/traces`, upstream PR #45606), which Langfuse v4 also accepts. Proven live on a Chat app:
+    message `d1336f2f-…` became trace `d1336f2f2cb3…` (the message id without dashes) holding the `message` chain
+    with the `llm` generation (`wl-local`) under it, and the worker logged `200 OK` for the export.
+    **History, Dify 1.18 (2026-12-07 to 12-10):** its Langfuse plugin posted to the legacy `/api/public/ingestion`
+    endpoint and sent every observation outside a workflow with no `id`; Langfuse rejected each one inside an HTTP
+    207 that Dify never read, so a Chat, Agent or Completion app recorded only its top-level trace. Chatflow and
+    Workflow apps were unaffected. This is why Langfuse v4 (B272, EMA-378) waited for the upgrade.
+  - **Finding a trace:** look it up by id, `GET /api/public/traces/<message id without dashes>`, with the `dify`
+    project's keys, from inside the cluster (`langfuse.weyland.svc.cluster.local:3000`; the LAN URL is behind
+    forward-auth). Never through a time window alone: a wrong window looks just like a dropped trace. A missing trace
+    shows in the worker log: `tasks.trace_delivery_task.deliver_trace_event`, then the export's HTTP status.
 
 ## Smoke test (B161, 2026-12-09)
 
