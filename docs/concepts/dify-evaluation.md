@@ -5,6 +5,12 @@
 > Dify's real capabilities (current open-source self-hosted edition, verified against the official docs,
 > 2026-09) onto what the estate already runs, and find the actual delta.
 
+> **Status (2026-12-09): Phase 2 is built.** The capacity gate below was cleared by new hardware, not by B134:
+> Dify runs always on, on **timberback** ([ADR-0012](../adr/0012-timberback-bare-metal-ubuntu-on-btrfs.md)), from
+> the community Helm chart, using about 2.8 GiB. The decision is
+> [ADR-0022](../adr/0022-adopt-dify-as-the-low-code-llm-app-front-door.md); how it runs is
+> [runbooks/dify.md](../runbooks/dify.md). The risks and open decisions below are the Phase 1 record, kept as written.
+
 ## Verdict
 
 **Adopt as a COMPLEMENT — the low-code LLM-app front door — deployed thin.** Dify's one genuinely new
