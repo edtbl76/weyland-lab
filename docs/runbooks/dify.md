@@ -167,6 +167,9 @@ redirect to Keycloak and passes even with Dify down. Two layers, each covering w
 - **Can people reach it? `WeylandEndpointDown`**: `https://dify.weyland.lab` is in the `weyland-blackbox` Probe list
   (`k8s/monitoring/blackbox-exporter.yaml`), which proves TLS, Traefik and the sign-in redirect, not Dify itself.
   Before 2026-12-08 it was missing, and `IngressNotProbed` had fired since the first deploy (2026-12-06).
+- **Status page: the Kuma monitor `Dify`** (added 2026-12-09, HTTP(s) on `https://dify.weyland.lab`, 60 s, Telegram).
+  Like every gated UI, it follows the redirect to Keycloak, so it proves the same edge as the blackbox probe, not Dify
+  itself. It puts Dify on the Kuma status board, beside the other services.
 
 Tests: `scripts/tests/fixtures/alert-rules/dify.test.yaml`, run by `scripts/tests/alert-rules.bats` (promtool).
 Why no in-cluster probe of `/health`: the blackbox exporter resolves names on the LAN DNS on purpose (so forward-auth

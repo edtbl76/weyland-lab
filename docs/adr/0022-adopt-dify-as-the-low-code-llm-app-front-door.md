@@ -2,9 +2,9 @@
 
 ## Status
 
-proposed
+accepted
 
-Date: 2026-12-09
+Date: 2026-12-09 (owner: "Yes")
 
 ## Context and Problem Statement
 
