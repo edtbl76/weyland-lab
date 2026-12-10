@@ -6,7 +6,7 @@ service instead (positioning: [concepts/dify-evaluation.md](../concepts/dify-eva
 
 | Piece | Where |
 |---|---|
-| Chart | community `BorisPolonsky/dify-helm` **0.40.0** (Dify **1.18.0**); Dify ships no official chart |
+| Chart | community `BorisPolonsky/dify-helm` **0.41.0** (Dify **1.20.0**, since 2026-12-10); Dify ships no official chart |
 | Argo app | `dify` in `k8s/argocd/applications/helm-apps.yaml` (chart + `k8s/dify/values.yaml` + `k8s/dify/manifests/`) |
 | Runtime | 9 Deployments in their own namespace **`dify`**, all pinned to **timberback**, always on (owner, 2026-12-05); meshed by the namespace's `istio-injection=enabled` |
 | Images | mirrored to `registry.weyland.lab` (`dify-api`, `dify-web`, `dify-sandbox`, `dify-plugin-daemon`, `dify-agent-backend`, `dify-agent-local-sandbox`, `nginx`) |
@@ -22,9 +22,9 @@ service instead (positioning: [concepts/dify-evaluation.md](../concepts/dify-eva
 out). The first deploy, in `weyland`, came up unmeshed and the plugin daemon could not reach STRICT-mTLS Postgres.
 `dify` carries `istio-injection=enabled`, which meshes every pod.
 
-Owner decisions (EMA-218, 2026-12-05): always-on on timberback; chart 0.40.0 / Dify 1.18.0 (0.41.0 / 1.20.0 becomes
-eligible under the 14-day rule on 2026-12-14); no squid SSRF proxy (no eligible tag), a NetworkPolicy fences the code
-sandboxes instead.
+Owner decisions (EMA-218, 2026-12-05): always-on on timberback; chart 0.40.0 / Dify 1.18.0, upgraded to 0.41.0 / Dify 1.20.0
+on 2026-12-10 (owner: "Just do it now", ahead of the chart clearing the 14-day rule on 2026-12-14; Dify 1.20.0
+itself was 22 days old); no squid SSRF proxy (no eligible tag), a NetworkPolicy fences the code sandboxes instead.
 
 ## Credentials: placeholders in values, the real ones from dify-secrets
 
@@ -39,7 +39,7 @@ placeholder; for `SECRET_KEY`, a string anyone can read in git):
 
 [rogueone]
 ```
-helm template dify dify --repo https://borispolonsky.github.io/dify-helm --version 0.40.0 -n dify -f /home/edwardmangini/IdeaProjects/weyland/nodes/mother/lab/weyland-platform/k8s/dify/values.yaml | python3 /home/edwardmangini/IdeaProjects/weyland/scripts/check-dify-values.py
+helm template dify dify --repo https://borispolonsky.github.io/dify-helm --version 0.41.0 -n dify -f /home/edwardmangini/IdeaProjects/weyland/nodes/mother/lab/weyland-platform/k8s/dify/values.yaml | python3 /home/edwardmangini/IdeaProjects/weyland/scripts/check-dify-values.py
 ```
 
 It must print `check-dify-values: OK, every placeholder credential is overridden from dify-secrets`. Exempt by name: the

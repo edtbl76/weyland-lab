@@ -669,7 +669,7 @@ spec:
       - CreateNamespace=true
 ---
 # B161 (2026-12-05): Dify, the low-code LLM-app front door. The community chart BorisPolonsky/dify-helm (Dify ships no
-# official chart), owner-approved at 0.40.0 / Dify 1.18.0 (0.41.0 is under 14 days old until 2026-12-14). Values and the
+# official chart), owner-approved at 0.40.0 / Dify 1.18.0, upgraded to 0.41.0 / Dify 1.20.0 on 2026-12-10 (owner: "do it now"). Values and the
 # chart-external objects (ingress, the sandbox NetworkPolicy) come from k8s/dify/; dify-secrets is a SealedSecret in
 # k8s/sealed-secrets/sealed/. Its own namespace (dify), so every pod is meshed. Runbook: docs/runbooks/dify.md.
 apiVersion: argoproj.io/v1alpha1
@@ -682,7 +682,7 @@ spec:
   sources:
     - repoURL: https://borispolonsky.github.io/dify-helm
       chart: dify
-      targetRevision: 0.40.0
+      targetRevision: 0.41.0
       helm:
         releaseName: dify
         valueFiles:

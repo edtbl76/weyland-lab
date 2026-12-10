@@ -1,5 +1,5 @@
 # B161 Phase 2: Dify, the low-code LLM-app front door (docs/concepts/dify-evaluation.md), deployed thin.
-# Chart: BorisPolonsky/dify-helm 0.40.0 (Dify 1.18.0), owner-approved 2026-12-05 (EMA-218); Argo app in
+# Chart: BorisPolonsky/dify-helm 0.41.0 (Dify 1.20.0; owner-approved 2026-12-05 at 0.40.0, upgraded 2026-12-10); Argo app in
 # k8s/argocd/applications/helm-apps.yaml. Runbook: docs/runbooks/dify.md.
 #
 # Shape (owner decisions, 2026-12-05):
@@ -35,13 +35,13 @@ global:
     apiProxyEnabled: false
 
 image:
-  api: {repository: registry.weyland.lab/dify-api, tag: "1.18.0", pullPolicy: IfNotPresent}
-  web: {repository: registry.weyland.lab/dify-web, tag: "1.18.0", pullPolicy: IfNotPresent}
+  api: {repository: registry.weyland.lab/dify-api, tag: "1.20.0", pullPolicy: IfNotPresent}
+  web: {repository: registry.weyland.lab/dify-web, tag: "1.20.0", pullPolicy: IfNotPresent}
   sandbox: {repository: registry.weyland.lab/dify-sandbox, tag: "0.2.15", pullPolicy: IfNotPresent}
   proxy: {repository: registry.weyland.lab/nginx, tag: "1.27-alpine", pullPolicy: IfNotPresent}
-  pluginDaemon: {repository: registry.weyland.lab/dify-plugin-daemon, tag: "0.6.10-local", pullPolicy: IfNotPresent}
-  agentBackend: {repository: registry.weyland.lab/dify-agent-backend, tag: "1.18.0", pullPolicy: IfNotPresent}
-  localSandbox: {repository: registry.weyland.lab/dify-agent-local-sandbox, tag: "1.18.0", pullPolicy: IfNotPresent}
+  pluginDaemon: {repository: registry.weyland.lab/dify-plugin-daemon, tag: "0.6.15-local", pullPolicy: IfNotPresent}
+  agentBackend: {repository: registry.weyland.lab/dify-agent-backend, tag: "1.20.0", pullPolicy: IfNotPresent}
+  localSandbox: {repository: registry.weyland.lab/dify-agent-local-sandbox, tag: "1.20.0", pullPolicy: IfNotPresent}
 
 # Every Dify pod on timberback. Meshed by its namespace (manifests/namespace.yaml: istio-injection=enabled); the chart
 # cannot label pods, and only a pod label injects a sidecar in the weyland namespace.

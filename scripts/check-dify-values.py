@@ -22,7 +22,7 @@ SECRETS = "dify-secrets"
 PLACEHOLDERS = ("OVERRIDDEN-BY-dify-secrets", "YOUR-INTERNAL-API-KEY", "difyai123456", "ak-difyai", "sk-difyai")
 # Chart defaults kept only as SHA-256: the chart's default global.appSecretKey is shaped like an OpenAI key, and GitHub
 # push protection rejects it as a literal (2026-12-05). A decoded value whose hash is listed is a placeholder.
-PLACEHOLDER_SHA256 = {"0f44b34c6311bcb547867d393c1c56e6564e03d905fdd023637f549358bf3670"}   # chart 0.40.0 appSecretKey
+PLACEHOLDER_SHA256 = {"0f44b34c6311bcb547867d393c1c56e6564e03d905fdd023637f549358bf3670"}   # chart 0.40.0 and 0.41.0 appSecretKey
 
 
 def _is_placeholder(text: str) -> bool:
@@ -30,7 +30,7 @@ def _is_placeholder(text: str) -> bool:
 
 
 # Containers that inherit a component's Secret but read none of it: the worker's init container only runs
-# `until curl http://dify-api:5001/health` (chart 0.40.0, worker-deployment.yaml).
+# `until curl http://dify-api:5001/health` (chart 0.40.0 and 0.41.0, worker-deployment.yaml).
 READS_NO_CREDENTIALS = {("dify-worker", "check-api")}
 
 
