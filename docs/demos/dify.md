@@ -4,7 +4,7 @@ Build and run an LLM app on Dify's canvas, then prove the whole stack end to end
 canvas: its models come from LiteLLM's local lanes, its tools from Bifrost's read-only MCP endpoint, its knowledge from
 Qdrant, and its traces go to Langfuse ([ADR-0022](../adr/0022-adopt-dify-as-the-low-code-llm-app-front-door.md)).
 Runbook: [dify.md](../runbooks/dify.md). The CLI walkthrough was run live on 2026-12-09; its output below is from that
-run.
+run. The UI walkthrough was clicked through on Dify 1.20 on 2026-12-11: `wl-local` answered in the preview.
 
 ## Sequence diagram
 
@@ -48,7 +48,8 @@ sequenceDiagram
 
 ## UI walkthrough
 
-1. Open `https://dify.weyland.lab`, and sign in to Keycloak and then to Dify. **Studio** lists the apps.
+1. Open `https://dify.weyland.lab`, and sign in to Keycloak and then to Dify. Dify 1.20 opens on **Home** (recent
+   apps and templates); click **Studio** in the left sidebar for the app list and the create button.
 2. Open **weyland-smoke**, the app the smoke test uses. The canvas shows its three nodes: **Start**, then **LLM**
    (model `wl-local`, temperature 0), then **Answer**. Look, but do not edit it here: its source is
    `scripts/dify-apps/weyland-smoke.yml`, and `--install` re-publishes from that file.
