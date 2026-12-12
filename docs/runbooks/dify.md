@@ -223,6 +223,24 @@ and once with `dify-plugins`:
 bash /home/edwardmangini/IdeaProjects/weyland/scripts/minio-restore-drill.sh dify | ssh emangini@mother 'KUBECONFIG=$HOME/.kube/config kubectl create -f -'
 ```
 
+**Application-level rehearsal (B273, first run 2026-12-12).** The drills above show each half restores; this shows
+the restored PAIR works. It runs the live `dify-api` image (pinned by digest) on the newest dump plus the `dify`
+bucket's `privkeys/` from the backup mirror, in one throwaway pod on mother (namespace `minio`, all traffic denied, a
+scratch Postgres and Valkey on localhost), and decrypts every stored credential through Dify's own `decrypt_token`.
+It passes only on 0 restore errors and every credential decrypted, with as many found as live holds; it prints counts,
+never a value, and deletes the pod, ConfigMap and NetworkPolicy on exit:
+
+[rogueone]
+```
+bash /home/edwardmangini/IdeaProjects/weyland/scripts/dify-restore-rehearsal.sh
+```
+
+Expect `REHEARSAL OK tokens=<n> tenants=<n> dump=… bucket-mirror-run=… image=sha256:…` and exit 0; `REHEARSAL FAIL
+<step>: <reason>` is exit 1, and exit 2 means it could not run (it prints the check container's last lines). The
+credentials are found by their encoding (base64 of `HYBRID:`), not by a list of tables (`scripts/lib/dify-restore-rehearsal/scan.sql`), so a credential
+table added in a later Dify is covered with no edit. `--no-key` leaves the key out and must print `REHEARSAL FAIL
+decrypt: PrivkeyNotFoundError:<n>`: that is the failure this rehearsal exists to catch.
+
 A real restore (documented, not yet exercised): restore both databases from the same night's dump (`psql -f` the
 database's section, as the drill extracts it), mirror both buckets back from the backup PVC (storage-minio.md, "A real
 restore"), then restart `dify-api`, `dify-worker` and `dify-plugin-daemon`. Prove it with the smoke test (§ Smoke test,
