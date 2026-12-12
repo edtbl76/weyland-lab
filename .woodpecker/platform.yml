@@ -101,6 +101,9 @@ steps:
       # nightly (false DagsterJobStale every 30m), and feast/registrations ran unwatched. Pure AST + YAML, no cluster.
       - bash scripts/check-dagster-watchdog-budgets.sh
       - bash scripts/check-adr.sh   # B248: the ADR log (sections, status, numbering, index)
+      # B273 (2026-12-11) — every docs/dr.md catalog row records whether its APPLICATION runs on restored state (a
+      # dated rehearsal, `N/A — <reason>`, or `GAP (EMA-###)`), not only whether the data restored. Fail-closed 0/1/2.
+      - python3 scripts/check-dr-catalog.py
       # B198 — placement inventory (placement.yaml): schema, known hosts, and every LikeC4 node / host-native component
       # has a row. The live half (running workloads vs rows) is the nightly placement-coverage CronJob. Pure file analysis.
       - bash scripts/check-placement.sh

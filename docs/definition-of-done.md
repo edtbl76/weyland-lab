@@ -376,6 +376,12 @@ this pillar gates on it. Pillar 6 asks that a backup *runs*; this pillar asks th
   cadence / RPO, retention, the alert when it stops, the restore command, and the **date of the last restore test**.
 - **A restore test that actually ran** — restore into scratch and compare, the way the rogueone restic demo diffs
   byte-identical. "The job is green" is not a restore test. A new backup is not done until its first drill.
+- **The application runs on the restored state (B273, 2026-12-11)** — matching row counts prove the data came back,
+  not that the system works on it. Start the application (or its documented rebuild) on the restored copy in a scratch
+  target, never over live, and assert through its own API: credentials decrypt, logins work, the objects it owns are
+  listed. State split across stores restores as a pair from the same night. The row's **App-level restore** cell
+  records the date and evidence, or `N/A — <reason>`; `scripts/check-dr-catalog.py` (CI) fails a row with neither,
+  and a `GAP` must name the issue that closes it.
 - **Blast radius stated** — say which physical medium the copy lives on. A copy on the same disk as the original
   protects against deletion, not disk loss; write that down rather than letting the row imply more.
 - **Restore command in a runbook** — verbatim, per the operational just-dos. A restore improvised under pressure is
