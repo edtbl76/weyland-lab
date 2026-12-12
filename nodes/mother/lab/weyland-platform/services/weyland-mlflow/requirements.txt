@@ -1,6 +1,6 @@
 # weyland-mlflow (B227) — mlflow 3.17.2 (B227 follow-on, 2026-10-24: CVE-2026-115886 SSRF on unauthenticated servers,
 # fixed 3.17.0; CVE-2026-53995 fixed 3.17.2). The full `pip freeze` of ghcr.io/mlflow/mlflow:v3.17.2@sha256:2cc40b32…
-# after `pip install psycopg2-binary==2.9.13 boto3==1.43.114 'mlflow[gateway]==3.17.2' litellm==1.105.1` (the 3.16.1
+# after `pip install psycopg2-binary==2.9.13 boto3==1.43.114 'mlflow[gateway]==3.18.0' litellm==1.105.1` (the 3.16.1
 # pod's driver and litellm versions held; everything else as the 3.17.2 base ships it). `pip check` clean.
 # Frozen, not resolved. mlflow, mlflow-skinny and mlflow-tracing move together with the base tag (forward-only
 # migrations: prove a bump with scripts/mlflow-upgrade-drill.sh first). filelock stays 3.x: litellm caps it <4.0
@@ -69,7 +69,7 @@ litellm==1.105.1
 Mako==1.4.3
 MarkupSafe==3.0.4
 matplotlib==3.11.2
-mlflow==3.17.2
+mlflow==3.18.0
 mlflow-skinny==3.17.2
 mlflow-tracing==3.17.2
 multidict==7.1.0
