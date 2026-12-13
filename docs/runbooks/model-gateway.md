@@ -272,6 +272,25 @@ Confirm the scrape works (metrics target up):
 kubectl exec -n monitoring "$(kubectl get pod -n monitoring -l app.kubernetes.io/name=prometheus -o name | head -1)" -c prometheus -- promtool query instant http://localhost:9090 'up{job="litellm"}'
 ```
 
+## 2b. Backup and restore — application-level rehearsal (B273, first run 2026-12-13)
+
+LiteLLM's virtual keys and spend logs are the `litellm` database in core Postgres, in the nightly `pg_dumpall`
+([dr.md](../dr.md) row "Postgres — weyland core"); `config.yaml` is the ConfigMap in git. This proves the gateway runs
+on the newest dump and still accepts its keys:
+
+[rogueone]
+```
+bash /home/edwardmangini/IdeaProjects/weyland/scripts/pg-app-restore-rehearsal.sh litellm
+```
+
+It restores the `litellm` database into a throwaway pod on mother, starts the live image (by digest) with the live
+ConfigMap and the master key from Secret `litellm-secrets`, no provider keys and all traffic denied, then lists every
+key with the master key (`LITELLM_API_KEY` in `scripts/.env`) and calls `/key/info` with each per-app virtual key
+(`OJAY_FLOYD_LITELLM_KEY`, `SDD_SELECTOR_LITELLM_KEY`, `DIFY_LITELLM_KEY`); key count, aliases, and each key's alias
+and models must equal live. Expect `REHEARSAL OK app=litellm dump=<file> keys=3 … accepted=3 …` and exit 0.
+`--break` empties `LiteLLM_VerificationToken` and must print `REHEARSAL FAIL facts: keys restored=0 live=3`. A new
+per-app key belongs in that list (the script names them). About 3 minutes.
+
 ## 3. Cut-off valve (human-only; agent cannot reach it)
 
 The valve lives on mother (k3s control plane) — no agent has kubectl, and `/mcp-act` doesn't expose it.

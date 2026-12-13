@@ -169,6 +169,27 @@ Expected: `HTTP/1.0 200 OK` and `"status": "UP"` (checked 2026-11-08, Keycloak 2
 Restarting Keycloak (`kubectl -n weyland rollout restart deploy/keycloak`) blocks every login until it is ready
 again; existing forward-auth cookies keep working until they expire.
 
+## Backup and restore — application-level rehearsal (B273, first run 2026-12-13)
+
+Keycloak's state is the `keycloak` database in core Postgres; it rides in the nightly `pg_dumpall`
+([dr.md](../dr.md) rows "Keycloak" and "Postgres — weyland core"). `scripts/pg-restore-drill.sh` proves the rows come
+back; this proves Keycloak runs on them and still signs its own admin in:
+
+[rogueone]
+```
+bash /home/edwardmangini/IdeaProjects/weyland/scripts/pg-app-restore-rehearsal.sh keycloak
+```
+
+It restores the `keycloak` database from the newest dump into a throwaway pod on mother (a Postgres sidecar on
+127.0.0.1, the dump mounted read-only), starts the live image (by digest) on it with all traffic denied and **no
+bootstrap admin**, then signs in to the `master` realm as the admin with the credentials in Secret `keycloak-secret`.
+Only the restored rows can accept that sign-in. It compares realms, users, clients and every confidential client's
+secret with live, and checks the restored `grafana` and `open-webui` client secrets against the Secrets sealed in git
+(`monitoring/grafana-oauth`, `weyland/open-webui-oauth`), the mismatch a restore would otherwise show only as a failed
+SSO login. Expect `REHEARSAL OK app=keycloak dump=<file> …` and exit 0; `REHEARSAL FAIL <step>: …` is exit 1, and
+exit 2 means it could not run. `--break` empties the `credential` table and must print `REHEARSAL FAIL auth (401)`.
+No credential or client secret is printed (secrets only as a 12-hex fingerprint). About 4 minutes.
+
 ## Gotchas
 
 - **Meshed, or Postgres resets the JDBC connection.** The `sidecar.istio.io/inject` label is load-bearing

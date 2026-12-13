@@ -68,7 +68,7 @@ else
 fi
 
 kubectl -n "$NS" create configmap "$NAME" \
-  --from-file=postgres.sh="$LIB/postgres.sh" --from-file=check.py="$LIB/check.py" \
+  --from-file=postgres.sh="$REPO_ROOT/scripts/lib/pg-restore-sidecar/postgres.sh" --from-file=check.py="$LIB/check.py" \
   --from-file=scan.sql="$LIB/scan.sql" >/dev/null
 
 kubectl -n "$NS" apply -f - >/dev/null <<YAML
@@ -109,7 +109,8 @@ spec:
       image: ${PG_IMAGE}
       restartPolicy: Always
       securityContext: { runAsUser: 70, runAsGroup: 70, allowPrivilegeEscalation: false }
-      command: [sh, /rehearsal/postgres.sh]
+      command: [sh, /rehearsal/postgres.sh]   # shared: scripts/lib/pg-restore-sidecar/postgres.sh
+      env: [ { name: DB, value: dify } ]
       startupProbe: { exec: { command: [test, -f, /pgdata/ready] }, periodSeconds: 10, failureThreshold: 240 }
       resources: { requests: { memory: 256Mi, cpu: 250m }, limits: { memory: 2Gi } }
       volumeMounts:

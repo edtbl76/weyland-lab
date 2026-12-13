@@ -72,6 +72,33 @@ a trace pins the prompt version that produced each answer. Registered prompts (`
   serve the new prompt within `PROMPT_TTL`, no rebuild. Confirm with
   `kubectl -n weyland exec deploy/<svc> -- sh -c "cd /app && python -c \"import prompts; prompts.load_prompt('<name>','fb'); print(prompts.loaded_version('<name>'))\""`.
 
+## Backup and restore — application-level rehearsal (B273, first run 2026-12-13)
+
+The `mlflow` database (experiments, models, the AI Gateway's endpoints and its KEK-encrypted secrets) is in core
+Postgres and the nightly `pg_dumpall` ([dr.md](../dr.md) rows "Postgres — weyland core" and "MLflow KEK"). This proves
+the server runs on the newest dump and the restored gateway still works:
+
+[rogueone]
+```
+bash /home/edwardmangini/IdeaProjects/weyland/scripts/pg-app-restore-rehearsal.sh mlflow
+```
+
+It restores the `mlflow` database into a throwaway pod on mother and starts the live image (by digest) with the KEK
+from Secret `mlflow-kek` and live's server flags; artifacts stay in the pod. All traffic is denied except one rule:
+egress to rogueone's Ollama front door (`192.168.1.230:11434`). It compares experiments and registered models with the
+restored rows (they change during the day), gateway endpoints and secret names with live, and makes one real chat
+through the restored `ollama-qwen25-7b` endpoint: that call decrypts the stored front-door token with the KEK, the
+check the 2026-10-25 incident showed lists alone miss. Expect `REHEARSAL OK app=mlflow dump=<file> … chat=ok` and
+exit 0. `--break` starts it with a wrong KEK and must print `REHEARSAL FAIL facts: chat restored=fail:400 live=ok`.
+About 5 minutes (the dump restore is most of it).
+
+Two things it found (2026-12-13), both true of any restore of this image without internet:
+- **Offline, MLflow never starts unless `LITELLM_LOCAL_MODEL_COST_MAP=True`.** MLflow imports LiteLLM, which fetches
+  its model price list from GitHub at import; when that fails, the warning it logs deadlocks the import (seen in a
+  faulthandler stack dump) and the server never listens. The rehearsal sets it; a restore on an isolated network must too.
+- **Below live's 8 GiB limit, the first gateway chat kills the server** (live idles at about 3.5 GiB; a 3 GiB cap
+  dropped the connection mid-request). Give a restored server live's limit.
+
 ## Gotchas
 - **The image: `weyland-mlflow` (B227, 2026-10-24), no install on start.** Until B227 the container ran
   `pip install psycopg2-binary boto3 'mlflow[gateway]==3.16.1' litellm` before the server on every start: three

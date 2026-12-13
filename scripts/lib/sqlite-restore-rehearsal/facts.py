@@ -1,11 +1,13 @@
 """Ask an app's OWN API what state it serves, as one line (B273 / EMA-380, 2026-12-12). Standard library only.
 
     facts.py <app> <base-url> [--wait SECONDS] [--token-env VAR]
-The credential is read from stdin (one per line; Uptime Kuma takes several push URLs), or from env VAR where it already lives (live Bifrost is read from
-inside weyland-guard, which holds BIFROST_SETUP_TOKEN), never from argv.
+The credential is read from stdin, one per line (Uptime Kuma: several push URLs; LiteLLM: the master key, then each
+virtual key; Keycloak: the admin username, then its password), or from env VAR where it already lives (live Bifrost is
+read from inside weyland-guard, which holds BIFROST_SETUP_TOKEN), never from argv. MLflow takes none (no auth).
 
-scripts/sqlite-restore-rehearsal.sh runs this twice, against live and against the app restored from its backup in a
-throwaway pod, and compares the two lines. It prints exactly one of:
+scripts/sqlite-restore-rehearsal.sh (the SQLite apps) and scripts/pg-app-restore-rehearsal.sh (LiteLLM, MLflow and
+Keycloak, restored from the core Postgres dump) run this twice, against live and against the app restored in a
+throwaway pod, and compare the two lines. It prints exactly one of:
 
     facts: auth=ok <key>=<value> ...     the credential was accepted; the facts follow
     facts: auth=fail:<status>            the app refused the credential (a restored DB that does not know the user)
@@ -22,13 +24,28 @@ import os
 import sys
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 
 PER_PAGE = 50
 MAX_PAGES = 100
 TIMEOUT = 10
+CHAT_TIMEOUT = 170  # a cold Ollama model loads before it answers (the MLflow upgrade drill's figure)
 BEARER = "Bearer "
+HEALTH = "/health"
 BIFROST_PROVIDERS = "/api/providers"
+LITELLM_KEYS = "/key/list?return_full_object=true&size=100"
+MLFLOW_CHAT_ENDPOINT = "ollama-qwen25-7b"  # served by rogueone's Ollama through the front-door token in the mlflow DB
+KC_TOKEN_PATH = "/realms/master/protocol/openid-connect/token"
+KC_FINGERPRINTED = ("grafana", "open-webui")  # their secrets are also sealed in git; the rehearsal compares the two
+
+
+class AuthRefused(Exception):
+    """A collector that signs in itself (Keycloak) raises this when the app refuses the credential."""
+
+    def __init__(self, status: int):
+        super().__init__(status)
+        self.status = status
 
 
 class _Api:
@@ -40,10 +57,19 @@ class _Api:
         self.last = ""  # the path being fetched, so a failure names its endpoint
         self.lines: list[str] = []  # every credential line (Uptime Kuma: one push URL or token per line)
 
-    def get(self, path: str):
+    def get(self, path: str, token: str | None = None):
         self.last = path
-        req = urllib.request.Request(self.base + path, headers={self.header: f"{self.scheme}{self.token}"})
+        tok = self.token if token is None else token
+        req = urllib.request.Request(self.base + path, headers={self.header: f"{self.scheme}{tok}"})
         with urllib.request.urlopen(req, timeout=TIMEOUT) as resp:  # noqa: S310 - the URL is the rehearsal's own
+            body = resp.read()
+        return json.loads(body) if body else None
+
+    def post(self, path: str, data: bytes, content_type: str, timeout: float = TIMEOUT, headers=None):
+        self.last = path
+        req = urllib.request.Request(self.base + path, data=data, method="POST",
+                                     headers={"Content-Type": content_type, **(headers or {})})
+        with urllib.request.urlopen(req, timeout=timeout) as resp:  # noqa: S310 - the URL is the rehearsal's own
             body = resp.read()
         return json.loads(body) if body else None
 
@@ -70,6 +96,11 @@ class _Api:
 
 def _digest(names) -> str:
     return hashlib.sha256("\n".join(sorted(names)).encode()).hexdigest()[:12]
+
+
+def _fingerprint(value: str) -> str:
+    """12 hex of a secret's SHA-256: enough to tell two values apart, never the value."""
+    return hashlib.sha256(value.encode()).hexdigest()[:12]
 
 
 def woodpecker(api: _Api) -> dict:
@@ -132,13 +163,110 @@ def open_webui(api: _Api) -> dict:
             "files": len(files), "files_readable": readable}
 
 
+def litellm(api: _Api) -> dict:
+    """lines: the master key (lists every key), then each virtual key. A virtual key the restored database does not
+    hold is refused (401) and lowers `accepted`; what each accepted key may call goes into `vk_access`."""
+    body = api.get(LITELLM_KEYS)
+    keys = _whole(body, "keys", "/key/list")
+    accepted, access = 0, []
+    for vk in api.lines[1:]:
+        try:
+            info = (api.get("/key/info", token=vk) or {}).get("info") or {}
+        except urllib.error.HTTPError as exc:
+            if exc.code in (401, 403):
+                continue
+            raise
+        accepted += 1
+        access.append(f"{info.get('key_alias')}:{','.join(sorted(info.get('models') or []))}")
+    return {"keys": len(keys), "key_aliases": _digest(str(k.get("key_alias")) for k in keys),
+            "vks": len(api.lines) - 1, "accepted": accepted, "vk_access": _digest(access)}
+
+
+def _mlflow_chat(api: _Api) -> str:
+    """A REAL request through the gateway: it decrypts the endpoint's stored secret with the KEK and calls Ollama, the
+    call that failed in production on 2026-10-25 while every list passed. Any failure is the fact, never a crash."""
+    req = {"model": MLFLOW_CHAT_ENDPOINT, "max_tokens": 5,
+           "messages": [{"role": "user", "content": "Reply with the word OK."}]}
+    try:
+        body = api.post("/gateway/mlflow/v1/chat/completions", json.dumps(req).encode(), "application/json",
+                        timeout=CHAT_TIMEOUT) or {}
+    except urllib.error.HTTPError as exc:
+        return f"fail:{exc.code}"
+    except OSError as exc:  # timeouts and refused connections
+        return f"fail:{type(exc).__name__}"
+    text = (((body.get("choices") or [{}])[0].get("message") or {}).get("content") or "").strip()
+    return "ok" if text else "fail:empty"
+
+
+def mlflow(api: _Api) -> dict:
+    exps = api.post("/api/2.0/mlflow/experiments/search", json.dumps({"max_results": 1000}).encode(),
+                    "application/json") or {}
+    if exps.get("next_page_token"):
+        raise RuntimeError("experiments_more_than_one_page")
+    models = api.get("/api/2.0/mlflow/registered-models/search?max_results=1000") or {}
+    if models.get("next_page_token"):
+        raise RuntimeError("registered_models_more_than_one_page")
+    endpoints = (api.get("/api/3.0/mlflow/gateway/endpoints/list") or {}).get("endpoints") or []
+    secrets = (api.get("/api/3.0/mlflow/gateway/secrets/list") or {}).get("secrets") or []
+    return {"experiments": len(exps.get("experiments") or []),
+            "registered_models": len(models.get("registered_models") or []),
+            "endpoints": len(endpoints), "endpoint_names": _digest(e["name"] for e in endpoints),
+            "secrets": len(secrets), "secret_names": _digest(x["secret_name"] for x in secrets),
+            "chat": _mlflow_chat(api)}
+
+
+def _keycloak_clients(api: _Api, realm: str, secrets: list, found: dict) -> list:
+    """The realm's client ids; each confidential client's secret is added to `secrets` (and fingerprinted into
+    `found` for the clients whose secret is also sealed in git)."""
+    ids = []
+    for c in api.get(f"/admin/realms/{realm}/clients?max=1000"):
+        ids.append(f"{realm}/{c['clientId']}")
+        if c.get("publicClient") or c.get("bearerOnly") or c.get("clientAuthenticatorType") != "client-secret":
+            continue
+        value = (api.get(f"/admin/realms/{realm}/clients/{c['id']}/client-secret") or {}).get("value") or ""
+        secrets.append(f"{realm}/{c['clientId']}:{value}")
+        if realm != "master" and c["clientId"] in KC_FINGERPRINTED:
+            found[c["clientId"]] = _fingerprint(value)
+    return ids
+
+
+def keycloak(api: _Api) -> dict:
+    """lines: the admin username, then its password. Sign in to the master realm as the admin; a restored database
+    without that user's credential refuses it. Client secrets are compared as one digest (and, for the clients whose
+    secret is also sealed in git, a fingerprint each); no secret is printed."""
+    if len(api.lines) < 2:
+        raise RuntimeError("keycloak_needs_a_username_line_and_a_password_line")
+    form = urllib.parse.urlencode({"grant_type": "password", "client_id": "admin-cli",
+                                   "username": api.lines[0], "password": api.lines[1]}).encode()
+    try:
+        token = api.post(KC_TOKEN_PATH, form, "application/x-www-form-urlencoded")["access_token"]
+    except urllib.error.HTTPError as exc:
+        if exc.code in (400, 401, 403):
+            raise AuthRefused(exc.code) from None
+        raise
+    api.token = token
+    realms = [r["realm"] for r in api.get("/admin/realms")]
+    users, client_ids, secrets, found = 0, [], [], {}
+    for realm in realms:
+        users += int(api.get(f"/admin/realms/{realm}/users/count"))
+        client_ids += _keycloak_clients(api, realm, secrets, found)
+    facts = {"realms": len(realms), "realm_names": _digest(realms), "users": users, "clients": len(client_ids),
+             "client_ids": _digest(client_ids), "confidential": len(secrets), "client_secrets": _digest(secrets)}
+    facts.update({f"secret_{name}": found.get(name, "none") for name in KC_FINGERPRINTED})
+    return facts
+
+
 APPS = {
     # app: (health path, the call that proves the credential, collector, auth header, header value prefix)
     "woodpecker": ("/healthz", "/api/user", woodpecker, "Authorization", BEARER),
-    "bifrost": ("/health", BIFROST_PROVIDERS, bifrost, "X-Bifrost-Setup-Token", ""),
+    "bifrost": (HEALTH, BIFROST_PROVIDERS, bifrost, "X-Bifrost-Setup-Token", ""),
     "uptime-kuma": ("/", None, uptime_kuma, "X-Unused", ""),
-    "open-webui": ("/health", "/api/v1/users/all", open_webui, "Authorization", BEARER),  # push tokens are their own credential, per URL
+    "open-webui": (HEALTH, "/api/v1/users/all", open_webui, "Authorization", BEARER),  # push tokens are their own credential, per URL
+    "litellm": ("/health/liveliness", LITELLM_KEYS, litellm, "Authorization", BEARER),
+    "mlflow": (HEALTH, None, mlflow, "X-Unused", ""),
+    "keycloak": ("/realms/master", None, keycloak, "Authorization", BEARER),  # signs in itself (a password grant)
 }
+NO_CREDENTIAL = {"mlflow"}  # MLflow runs without auth (its NodePort admits rogueone only)
 
 
 def _healthy(base: str, path: str, wait: float) -> bool:
@@ -170,6 +298,8 @@ def _facts(app: str, base: str, lines: list[str], wait: float) -> str:
         return f"facts: error=HTTPError:{exc.code}"
     try:
         found = collect(api)
+    except AuthRefused as exc:
+        return f"facts: auth=fail:{exc.status}"
     except urllib.error.HTTPError as exc:
         return f"facts: error=HTTPError:{exc.code}"
     except Exception as exc:  # broad on purpose: any failure is reported by class, never read as facts
@@ -188,7 +318,9 @@ def main(argv=None, stdin=sys.stdin, stdout=sys.stdout) -> int:
     if args.app not in APPS:
         print(f"facts.py: unknown app {args.app!r} (known: {', '.join(sorted(APPS))})", file=sys.stderr)
         return 2
-    if args.token_env:
+    if args.app in NO_CREDENTIAL:
+        lines = ["none"]
+    elif args.token_env:
         lines = [os.environ.get(args.token_env, "").strip()]
     else:
         lines = [ln.strip() for ln in stdin.read().splitlines()]
