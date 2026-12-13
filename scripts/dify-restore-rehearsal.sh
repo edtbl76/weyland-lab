@@ -58,6 +58,8 @@ cleanup() {
 }
 trap cleanup EXIT
 cleanup
+# a same-named pod from an earlier run may still be terminating: wait it out, or the new run attaches to a dying pod
+kubectl -n "$NS" wait --for=delete pod/"$NAME" --timeout=120s >/dev/null 2>&1 || true
 
 if [ "$WITH_KEY" = 1 ]; then
   keys_cmd='mkdir -p /restored/dify && cp -a /backup/minio/dify/privkeys /restored/dify/ && chown -R 1001:1001 /restored/dify && k=$(find /restored/dify/privkeys -name private.pem | wc -l) && echo "key-copy: $(stat -c %y "$(find /backup/minio/dify/privkeys -name private.pem | head -1)" | cut -c1-16) UTC keys=$k"'

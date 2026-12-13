@@ -55,6 +55,22 @@ Argo selfHeal reverts a scale-down within ~3 min, so pause auto-sync first:
 A restore must use a backup taken by the SAME or an OLDER version than the image that will run it (migrations only go
 forward). The backup's version is the image that was running at its timestamp (`git log -- k8s/open-webui/deployment.yaml`).
 
+
+**Application-level rehearsal (B273, first run 2026-12-12).** The drill above proves the FILE; this proves the APP runs on
+it ([dr.md](../dr.md) App-level restore):
+
+[rogueone]
+```
+bash /home/edwardmangini/IdeaProjects/weyland/scripts/sqlite-restore-rehearsal.sh open-webui
+```
+
+It restores the newest backup (with `uploads/` and `vector_db/`) into a throwaway pod on mother, starts the live image
+(by digest) offline with all traffic denied, and asks its API, with `OPEN_WEBUI_API_KEY`, for users, chats, models,
+the Ollama and tool-server config and every uploaded file's content. Chats are checked against the backup's manifest
+(they change during the day), the rest against live. `--break` empties the `api_key` table and must print
+`REHEARSAL FAIL auth`. Expect `REHEARSAL OK app=open-webui backup=<ts> …` and exit 0; `REHEARSAL FAIL <step>: …` is exit 1, and exit 2
+means it could not run. The pod, ConfigMap and NetworkPolicy are deleted on exit.
+
 ## Upgrade
 
 1. Run a backup now (above) and the restore drill — never upgrade without a verified copy from today.

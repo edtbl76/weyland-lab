@@ -388,6 +388,22 @@ chosen `woodpecker.sqlite` over `/data/woodpecker.sqlite` and DELETES `woodpecke
 → `argocd app set woodpecker --sync-policy automated --self-heal --auto-prune --grpc-web`. Verify with
 `woodpecker-cli repo ls` (both repos) and `woodpecker-cli repo cron ls edtbl76/weyland-lab` (`nightly-images`).
 
+
+**Application-level rehearsal (B273, first run 2026-12-12).** The drill above proves the FILE; this proves the APP runs on
+it ([dr.md](../dr.md) App-level restore):
+
+[rogueone]
+```
+bash /home/edwardmangini/IdeaProjects/weyland/scripts/sqlite-restore-rehearsal.sh woodpecker
+```
+
+It restores the newest backup into a throwaway pod on mother and starts the live server image (by digest) with no
+agents and all traffic denied (forge calls are refused at once), then asks its API, with `WOODPECKER_TOKEN`, for the
+repos, every repo's secret names and the crons, and compares them with live. The token is signed with the user's hash
+stored in the database, so only the right database accepts it; `--break` empties `users` and must print
+`REHEARSAL FAIL auth`. Expect `REHEARSAL OK app=woodpecker backup=<ts> …` and exit 0; `REHEARSAL FAIL <step>: …` is exit 1, and exit 2
+means it could not run. The pod, ConfigMap and NetworkPolicy are deleted on exit.
+
 ## Agent pools — which node a workflow runs on (B200, 2026-11-18)
 
 Two kubernetes-backend agent pools, chosen by label. An agent takes a workflow only if it carries **every** label the

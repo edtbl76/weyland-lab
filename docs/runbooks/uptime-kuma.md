@@ -99,6 +99,22 @@ a one-off pod (root, no sidecar) mounting `uptime-kuma-pvc` (rw) and `uptime-kum
 uptime-kuma --sync-policy automated --self-heal --auto-prune --grpc-web`. Verify the monitor count in the UI and that a
 test notification reaches Telegram.
 
+
+**Application-level rehearsal (B273, first run 2026-12-12).** The drill above proves the FILE; this proves the APP runs on
+it ([dr.md](../dr.md) App-level restore):
+
+[rogueone]
+```
+bash /home/edwardmangini/IdeaProjects/weyland/scripts/sqlite-restore-rehearsal.sh uptime-kuma
+```
+
+It restores the newest `kuma.db` into a throwaway pod on mother and starts the live image (by digest) with all traffic
+denied (no monitor reaches its target, no notification leaves), then pushes every `KUMA_*_PUSH_URL` token in
+`scripts/.env` to the RESTORED Kuma and counts the ones it accepts. Only the token is taken from each URL: live Kuma is
+never pushed, because a false "up" would hide a job that really missed its push. `--break` empties `monitor` and must
+print `REHEARSAL FAIL facts: accepted restored=0`. Expect `REHEARSAL OK app=uptime-kuma backup=<ts> …` and exit 0; `REHEARSAL FAIL <step>: …` is exit 1, and exit 2
+means it could not run. The pod, ConfigMap and NetworkPolicy are deleted on exit.
+
 ## Gotchas (all hit during bring-up — don't repeat)
 1. **DNS — `*.weyland.lab` is `ENOTFOUND` from the pod by default.** The pod must point at the LAN CoreDNS,
    not cluster DNS. The deployment sets `dnsPolicy: None` + `dnsConfig.nameservers: [192.168.1.243]` +

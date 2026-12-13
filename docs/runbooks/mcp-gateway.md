@@ -483,6 +483,22 @@ over `/data/config.db` and DELETES `config.db-wal` / `config.db-shm` → scale b
 --sync-policy automated --self-heal --auto-prune --grpc-web`. Verify the Prompt and Skills counts in the UI and run one
 `wl-default` call through LiteLLM.
 
+
+**Application-level rehearsal (B273, first run 2026-12-12).** The drill above proves the FILE; this proves the APP runs on
+it ([dr.md](../dr.md) App-level restore):
+
+[rogueone]
+```
+bash /home/edwardmangini/IdeaProjects/weyland/scripts/sqlite-restore-rehearsal.sh bifrost
+```
+
+It restores the newest `config.db` into a throwaway pod on mother and starts the live image (by digest) with all traffic
+denied, so it can call no provider and reach no MCP server, then lists its providers, virtual keys and MCP clients with
+the setup token (from the `bifrost-setup-token` Secret; live is read inside `weyland-guard`) and compares every name with
+live. `--break` empties `config_providers` and must print `REHEARSAL FAIL facts`. An EMPTY `config.db` does not start at
+all offline: Bifrost's pricing data lives in the database, so a restore must bring `config.db` back, never start fresh. Expect `REHEARSAL OK app=bifrost backup=<ts> …` and exit 0; `REHEARSAL FAIL <step>: …` is exit 1, and exit 2
+means it could not run. The pod, ConfigMap and NetworkPolicy are deleted on exit.
+
 ## MCP watchdog — `bifrost-mcp-watchdog` (B203, 2026-10-09)
 
 A Bifrost MCP client that drops keeps its tools advertised on `/mcp`; the failure only shows when an agent calls one
