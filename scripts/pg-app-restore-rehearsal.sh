@@ -21,9 +21,24 @@
 #   keycloak  the admin signs in with the credentials in Secret keycloak-secret (the restored Keycloak gets NO bootstrap
 #             admin, so only the restored rows can sign it in); realms, users, clients and every confidential client's
 #             secret match live, and the grafana and open-webui secrets match the Secrets sealed in git
-# Counts that change during the day (MLflow experiments) are compared with the restored rows, not with live.
+# Counts that change during the day (MLflow experiments) are compared with the restored rows, not with live. So is
+# everything for the four apps whose live API rogueone cannot ask (Keycloak forward-auth, or no credential an agent
+# holds); what proves them is the restored app accepting a real credential and serving its rows:
+#   unleash    the admin token from Secret unleash-secret (NOT seeded into the restored app) lists projects and flags;
+#              the deploy gate weyland-ship-enabled has the dump's state
+#   glitchtip  an event sent with each in-cluster app's real DSN (Secrets tool-server-sentry, dagster-sentry) is accepted
+#   langfuse   both project key pairs in scripts/.env are accepted (live SALT); projects, prompts and LLM connections
+#              match the rows. ClickHouse (traces, not in this dump) and Valkey run empty beside it.
+#   superset   (namespace data-mesh) a rehearsal-only admin, made in the restored copy with a password for this run,
+#              signs in; the object counts match the rows and every saved connection reads back with live's secret key
+#   lightdash  (namespace data-mesh) a token made for this run, added to the restored copy only, lists projects, spaces,
+#              charts and dashboards; every project reads back with its warehouse connection (live LIGHTDASH_SECRET)
+#   weyland    the tool server: a fixed pgvector search returns its full hits from the restored chunks, and the latest
+#              eval run and its leaderboard match the rows (sidecar: live's pgvector image; an empty Weaviate beside it)
 # --break is the fail-closed proof; the restored app still starts, and the rehearsal must FAIL:
 #   litellm: LiteLLM_VerificationToken emptied · mlflow: a wrong KEK passphrase · keycloak: credential emptied
+#   unleash: api_tokens emptied · glitchtip: projects_projectkey emptied · langfuse: api_keys emptied ·
+#   superset: a wrong SUPERSET_SECRET_KEY · lightdash: a wrong LIGHTDASH_SECRET · weyland: rag_chunks emptied
 #   run:   bash scripts/pg-app-restore-rehearsal.sh litellm      (runbook: each app's backup section)
 # EXIT: 0 REHEARSAL OK · 1 REHEARSAL FAIL (the restored app cannot serve its state) · 2 could not run / no verdict
 set -euo pipefail
@@ -31,13 +46,21 @@ set -euo pipefail
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 FACTS="$REPO_ROOT/scripts/lib/sqlite-restore-rehearsal/facts.py"
 SIDECAR="$REPO_ROOT/scripts/lib/pg-restore-sidecar/postgres.sh"
+SUPERSET_CONFIG="$REPO_ROOT/scripts/lib/pg-restore-sidecar/superset_config.py"
 PY_IMAGE='python:3.12.16-alpine3.24@sha256:c5ba3deef00c7758561a0f03c26f44f10589263d40e732b8748e0d1f38f6dd89'
 PG_IMAGE='postgres:17-alpine'   # = scripts/pg-restore-drill.sh's
+PG_UID=70
+# = the live weyland-postgres image: the weyland database needs its `vector` extension (Debian: postgres is uid 999)
+PGVECTOR_IMAGE='pgvector/pgvector:0.8.2-pg16@sha256:00ba258a66dac104fd5171074a0084462a64a1369d8513f3d0a634e2f24d15bc'
+# empty, throwaway companions some apps will not start without (= the live glitchtip-valkey and data-mesh clickhouse)
+VALKEY_IMAGE='valkey/valkey:8.1.8-alpine@sha256:77643d152547b446fc15cbafaff22004545663fcd40c6b28038ad283837baa75'
+WEAVIATE_IMAGE='semitechnologies/weaviate:1.38.0-rc.1@sha256:47ce6a83f3bd1bc39b8baa7e06c42b57f6589a21400a33b482194bd5123c02a5'
+CLICKHOUSE_IMAGE='clickhouse/clickhouse-server:24.8.14.39@sha256:1ffa82edee000a42c09313bd9f1293d94c570aee74babc1b3ca9983a35fa597b'
 NS=weyland
 NAME=pg-app-restore-rehearsal
 OLLAMA_FRONT_DOOR=192.168.1.230
 
-usage() { echo "usage: $0 <litellm|mlflow|keycloak> [--break]" >&2; exit 2; }
+usage() { echo "usage: $0 <litellm|mlflow|keycloak|unleash|glitchtip|langfuse|superset|lightdash|weyland> [--break]" >&2; exit 2; }
 die() { echo "NOT A PASS: $*" >&2; exit 2; }
 fail() { echo "REHEARSAL FAIL $*"; exit 1; }
 
@@ -54,8 +77,29 @@ NO_EGRESS_PROXY="
 # DB, PORT, APP_MEMORY (the app's limit), the live pod (LIVE_SELECTOR, LIVE_CONTAINER) for the image digest, LIVE_URL (reached from rogueone),
 # APP_ARGS / APP_COMMAND, APP_ENV, APP_VOLUMES / APP_MOUNTS, BREAK_SQL, COUNT_SQL with FROM_DUMP (facts compared with the
 # restored rows), SEALED ("fact=ns/secret/key ...": a fingerprint fact that must equal that Secret's), EGRESS.
+# An empty LIVE_URL means no live comparison: the facts are checked against the restored rows (FROM_DUMP) and EQUAL
+# ("a=b": fact a must equal fact b, and not be 0). SIDECARS: extra native sidecars; APP_ENVFROM: the live ConfigMaps and
+# Secrets; RUN_SECRET: a password made for this run only, kept in a Secret named like the pod (Superset's admin).
 # The app connects as `postgres` with trust auth: the sidecar's Postgres listens on 127.0.0.1 inside the pod only.
 APP_MEMORY=3Gi; APP_COMMAND=""; APP_VOLUMES=""; APP_MOUNTS=""; BREAK_SQL=""; COUNT_SQL=""; FROM_DUMP=""; SEALED=""; EGRESS=""
+SIDECARS=""; APP_ENVFROM=""; EQUAL=""; RUN_SECRET=0; PREP_SQL=""
+VALKEY="
+    - name: valkey
+      image: ${VALKEY_IMAGE}
+      restartPolicy: Always
+      command: [valkey-server, --bind, 127.0.0.1, --save, '', --appendonly, 'no']
+      startupProbe: { exec: { command: [valkey-cli, ping] }, periodSeconds: 2, failureThreshold: 60 }
+      resources: { requests: { memory: 32Mi }, limits: { memory: 256Mi } }"
+CLICKHOUSE="
+    - name: clickhouse
+      image: ${CLICKHOUSE_IMAGE}
+      restartPolicy: Always
+      env:
+        - { name: CLICKHOUSE_DB, value: langfuse }
+        - { name: CLICKHOUSE_USER, value: default }
+        - { name: CLICKHOUSE_PASSWORD, value: rehearsal-clickhouse }
+      startupProbe: { exec: { command: [clickhouse-client, --password, rehearsal-clickhouse, -q, 'SELECT 1'] }, periodSeconds: 3, failureThreshold: 100 }
+      resources: { requests: { memory: 512Mi }, limits: { memory: 3Gi } }"
 case "$APP" in
   litellm)
     DB=litellm; PORT=4000; LIVE_SELECTOR='app=litellm'; LIVE_CONTAINER=litellm
@@ -123,11 +167,188 @@ case "$APP" in
     [ "$BREAK" = 1 ] && BREAK_SQL='TRUNCATE credential CASCADE'
     SEALED='secret_grafana=monitoring/grafana-oauth/GF_AUTH_GENERIC_OAUTH_CLIENT_SECRET secret_open-webui=weyland/open-webui-oauth/OAUTH_CLIENT_SECRET'
     ;;
+  unleash)
+    # Live's API is behind Keycloak forward-auth (a 307 from rogueone): compared with the restored rows. The restored
+    # Unleash gets NO INIT_*_API_TOKENS, so only the restored api_tokens rows can accept the admin token.
+    DB=unleash; PORT=4242; APP_MEMORY=768Mi; LIVE_SELECTOR='app=unleash'; LIVE_CONTAINER=unleash; LIVE_URL=""
+    APP_ARGS='[]'
+    APP_ENV="
+        - { name: DATABASE_URL, value: 'postgres://postgres:trust@127.0.0.1:5432/unleash' }
+        - { name: DATABASE_SSL, value: 'false' }
+        - { name: CHECK_VERSION, value: 'false' }
+        - { name: SEND_TELEMETRY, value: 'false' }${NO_EGRESS_PROXY}"
+    COUNT_SQL="SELECT 'projects=' || (SELECT count(*) FROM projects WHERE archived_at IS NULL)
+      || ' features=' || (SELECT count(*) FROM features WHERE archived_at IS NULL)
+      || ' ship_flag=' || COALESCE((SELECT CASE WHEN enabled THEN 'on' ELSE 'off' END FROM feature_environments
+      WHERE feature_name = 'weyland-ship-enabled' AND environment = 'development'), 'absent')"
+    FROM_DUMP='projects features ship_flag'
+    [ "$BREAK" = 1 ] && BREAK_SQL='TRUNCATE api_tokens CASCADE'
+    ;;
+  glitchtip)
+    # The proof is GlitchTip's job: accept an event sent with each app's real DSN (the two in-cluster senders).
+    DB=glitchtip; PORT=8000; APP_MEMORY=768Mi; LIVE_SELECTOR='app=glitchtip-web'; LIVE_CONTAINER=glitchtip; LIVE_URL=""
+    APP_ARGS='[]'
+    APP_ENV="
+        - { name: PORT, value: '8000' }
+        - { name: SECRET_KEY, valueFrom: { secretKeyRef: { name: glitchtip-secret, key: SECRET_KEY } } }
+        - { name: DATABASE_URL, value: 'postgres://postgres:trust@127.0.0.1:5432/glitchtip' }
+        - { name: DATABASE_POOL_MIN_SIZE, value: '0' }
+        - { name: REDIS_URL, value: 'redis://127.0.0.1:6379/0' }
+        - { name: VALKEY_URL, value: 'valkey://127.0.0.1:6379/0' }
+        - { name: GLITCHTIP_DOMAIN, value: 'http://127.0.0.1:8000' }
+        - { name: ALLOWED_HOSTS, value: '*' }
+        - { name: EMAIL_URL, value: 'consolemail://' }
+        - { name: ENABLE_USER_REGISTRATION, value: 'false' }${NO_EGRESS_PROXY}"
+    SIDECARS="$VALKEY"
+    EQUAL='accepted=dsns'
+    [ "$BREAK" = 1 ] && BREAK_SQL='TRUNCATE projects_projectkey CASCADE'
+    ;;
+  langfuse)
+    # Live's API is behind Keycloak forward-auth: compared with the restored rows. The live ConfigMap and Secret, with
+    # every connection pointed inside the pod: SALT (API secret keys are stored hashed with it) and ENCRYPTION_KEY are
+    # live's. ClickHouse (traces) and Valkey start empty: traces are not in this dump, and Langfuse will not start
+    # without either, nor without a ClickHouse password (a throwaway literal: the empty ClickHouse holds nothing and
+    # nothing outside the pod reaches it). The event-upload endpoint is a closed local port: no S3 call can leave.
+    DB=langfuse; PORT=3000; APP_MEMORY=1536Mi; LIVE_SELECTOR='app=langfuse-web'; LIVE_CONTAINER=langfuse; LIVE_URL=""
+    APP_ARGS='[]'
+    APP_ENVFROM="
+        - { configMapRef: { name: langfuse-config } }
+        - { secretRef: { name: langfuse-secret } }"
+    APP_ENV="
+        - { name: DATABASE_URL, value: 'postgresql://postgres:trust@127.0.0.1:5432/langfuse' }
+        - { name: CLICKHOUSE_URL, value: 'http://127.0.0.1:8123' }
+        - { name: CLICKHOUSE_MIGRATION_URL, value: 'clickhouse://127.0.0.1:9000' }
+        - { name: CLICKHOUSE_USER, value: default }
+        - { name: CLICKHOUSE_PASSWORD, value: rehearsal-clickhouse }
+        - { name: REDIS_CONNECTION_STRING, value: 'redis://127.0.0.1:6379' }
+        - { name: LANGFUSE_S3_EVENT_UPLOAD_ENDPOINT, value: 'http://127.0.0.1:9' }
+        - { name: NEXTAUTH_URL, value: 'http://127.0.0.1:3000' }${NO_EGRESS_PROXY}"
+    SIDECARS="${CLICKHOUSE}${VALKEY}"
+    COUNT_SQL="SELECT 'projects=' || (SELECT count(*) FROM projects WHERE deleted_at IS NULL)
+      || ' prompt_names=' || (SELECT count(DISTINCT (project_id, name)) FROM prompts)
+      || ' prompt_versions=' || (SELECT count(*) FROM prompts)
+      || ' llm_connections=' || (SELECT count(*) FROM llm_api_keys)"
+    FROM_DUMP='projects prompt_names prompt_versions llm_connections'
+    EQUAL='accepted=keypairs'
+    [ "$BREAK" = 1 ] && BREAK_SQL='TRUNCATE api_keys CASCADE'
+    ;;
+  superset)
+    # Its Secrets live in data-mesh. No agent holds a Superset password, so the restored copy gets a rehearsal-only
+    # admin (its password made for this run, in a Secret deleted on exit); the saved connections it reads back are
+    # still decrypted with live's SUPERSET_SECRET_KEY. Compared with the restored rows.
+    NS=data-mesh; DB=superset; PORT=8088; APP_MEMORY=1Gi; LIVE_SELECTOR='app=superset,release=superset'
+    LIVE_CONTAINER=superset; LIVE_URL=""; RUN_SECRET=1
+    APP_COMMAND='[/bin/sh, -c]'
+    APP_ARGS='[". /app/pythonpath/superset_bootstrap.sh; superset fab create-admin --username rehearsal-admin --firstname Restore --lastname Rehearsal --email rehearsal@weyland.lab --password \"$REHEARSAL_ADMIN_PASSWORD\" && exec /usr/bin/run-server.sh"]'
+    APP_ENVFROM="
+        - { secretRef: { name: superset-env } }"
+    skey=""
+    [ "$BREAK" = 1 ] && skey="
+        - { name: SUPERSET_SECRET_KEY, value: rehearsal-wrong-key }"
+    APP_ENV="
+        - { name: SUPERSET_PORT, value: '8088' }
+        - { name: SUPERSET_CONFIG_PATH, value: /rehearsal/superset_config.py }
+        - { name: REHEARSAL_ADMIN_PASSWORD, valueFrom: { secretKeyRef: { name: ${NAME}, key: password } } }
+        - { name: DB_HOST, value: 127.0.0.1 }
+        - { name: DB_USER, value: postgres }
+        - { name: DB_PORT, value: '5432' }
+        - { name: REDIS_HOST, value: 127.0.0.1 }
+        - { name: REDIS_PORT, value: '6379' }
+        - { name: REDIS_PROTO, value: redis }
+        - { name: REDIS_USER, value: '' }${skey}${NO_EGRESS_PROXY}"
+    APP_VOLUMES="
+    - { name: superset-config, secret: { secretName: superset-config } }
+    - { name: weyland-ca, secret: { secretName: weyland-mkcert-ca } }"
+    APP_MOUNTS="
+        - { name: superset-config, mountPath: /app/pythonpath, readOnly: true }
+        - { name: weyland-ca, mountPath: /etc/ssl/weyland-ca, readOnly: true }
+        - { name: rehearsal, mountPath: /rehearsal, readOnly: true }"
+    SIDECARS="$VALKEY"
+    COUNT_SQL="SELECT 'dashboards=' || (SELECT count(*) FROM dashboards) || ' charts=' || (SELECT count(*) FROM slices)
+      || ' datasets=' || (SELECT count(*) FROM tables) || ' databases=' || (SELECT count(*) FROM dbs)"
+    FROM_DUMP='dashboards charts datasets databases'
+    EQUAL='databases_readable=databases'
+    ;;
+  lightdash)
+    # Its Secrets live in data-mesh. No agent holds a Lightdash token, so the sidecar adds one made for this run to the
+    # restored copy (for the org admin; SHA-256, the form Lightdash still accepts for older tokens; 1 hour). Reading a
+    # project back decrypts its warehouse connection with live's LIGHTDASH_SECRET. Compared with the restored rows.
+    NS=data-mesh; DB=lightdash; PORT=8080; APP_MEMORY=1536Mi; LIVE_CONTAINER=lightdash; LIVE_URL=""; RUN_SECRET=1
+    LIVE_SELECTOR='app.kubernetes.io/name=lightdash,app.kubernetes.io/component=backend'
+    APP_ARGS='[]'
+    APP_ENVFROM="
+        - { configMapRef: { name: lightdash } }
+        - { secretRef: { name: lightdash-secret } }"
+    lsecret=""
+    [ "$BREAK" = 1 ] && lsecret="
+        - { name: LIGHTDASH_SECRET, value: rehearsal-wrong-secret }"
+    APP_ENV="
+        - { name: PGHOST, value: 127.0.0.1 }
+        - { name: PGPORT, value: '5432' }
+        - { name: PGUSER, value: postgres }
+        - { name: PGPASSWORD, value: trust }
+        - { name: PGDATABASE, value: lightdash }
+        - { name: S3_ENDPOINT, value: 'http://127.0.0.1:9' }
+        - { name: SCHEDULER_ENABLED, value: 'false' }${lsecret}${NO_EGRESS_PROXY}"
+    PREP_SQL="INSERT INTO personal_access_tokens (created_by_user_id, description, token_hash, expires_at)
+      SELECT u.user_id, 'B273 restore rehearsal', encode(sha256(convert_to(:'token', 'UTF8')), 'hex'),
+      now() + interval '1 hour' FROM users u JOIN organization_memberships m ON m.user_id = u.user_id
+      WHERE m.role = 'admin' ORDER BY u.user_id LIMIT 1"
+    COUNT_SQL="SELECT 'projects=' || (SELECT count(*) FROM projects) || ' spaces=' || (SELECT count(*) FROM spaces)
+      || ' charts=' || (SELECT count(*) FROM saved_queries) || ' dashboards=' || (SELECT count(*) FROM dashboards)"
+    FROM_DUMP='projects spaces charts dashboards'
+    EQUAL='warehouses_readable=projects'
+    ;;
+  weyland)
+    # The tool server is the app that reads the weyland database back: context search over pgvector (the query is
+    # embedded by the model baked into its image) and the eval history. Its content guard fails open, so it answers
+    # with no guard; every other backend is left unreachable. It refuses to start without both database passwords, so
+    # NEO4J_PASSWORD is live's ref (Neo4j is never reached), nor without connecting to Weaviate at start (the one
+    # backend it connects to eagerly), so an empty Weaviate runs beside it on 8081. Compared with the restored rows.
+    SIDECARS="
+    - name: weaviate
+      image: ${WEAVIATE_IMAGE}
+      restartPolicy: Always
+      args: [--host, 127.0.0.1, --port, '8081', --scheme, http]
+      env:
+        - { name: AUTHENTICATION_ANONYMOUS_ACCESS_ENABLED, value: 'true' }
+        - { name: PERSISTENCE_DATA_PATH, value: /tmp/weaviate }
+        - { name: DEFAULT_VECTORIZER_MODULE, value: none }
+        - { name: CLUSTER_HOSTNAME, value: node1 }
+        - { name: GRPC_PORT, value: '50051' }
+      startupProbe: { exec: { command: [wget, -q, -O, /dev/null, http://127.0.0.1:8081/v1/.well-known/ready] }, periodSeconds: 3, failureThreshold: 100 }
+      resources: { requests: { memory: 128Mi }, limits: { memory: 1Gi } }"
+    DB=weyland; PORT=8080; APP_MEMORY=3Gi; LIVE_SELECTOR='app=weyland-tool-server'; LIVE_CONTAINER=weyland-tool-server
+    LIVE_URL=""; PG_IMAGE="$PGVECTOR_IMAGE"; PG_UID=999   # postgres:17-alpine has no `vector`: 13 restore errors
+    APP_ARGS='[]'
+    APP_ENV="
+        - { name: WEYLAND_DB_HOST, value: 127.0.0.1 }
+        - { name: WEYLAND_DB_PORT, value: '5432' }
+        - { name: WEYLAND_DB_NAME, value: weyland }
+        - { name: WEYLAND_DB_USER, value: postgres }
+        - { name: WEYLAND_DB_PASSWORD, value: trust }
+        - { name: NEO4J_PASSWORD, valueFrom: { secretKeyRef: { name: neo4j-secret, key: password } } }
+        - { name: WEAVIATE_HOST, value: 127.0.0.1 }
+        - { name: WEAVIATE_PORT, value: '8081' }
+        - { name: GUARD_BASE_URL, value: 'http://127.0.0.1:9' }
+        - { name: OLLAMA_BASE_URL, value: 'http://127.0.0.1:9/v1' }${NO_EGRESS_PROXY}"
+    COUNT_SQL="SELECT 'latest_run=' || (SELECT max(id) FROM eval_runs)
+      || ' leaderboard_models=' || (SELECT count(DISTINCT r.model) FROM eval_results r JOIN eval_scores s
+      ON s.result_id = r.id WHERE r.run_id = (SELECT max(id) FROM eval_runs WHERE status = 'scored'))"
+    FROM_DUMP='latest_run leaderboard_models'
+    EQUAL='search_hits=search_limit'
+    [ "$BREAK" = 1 ] && BREAK_SQL='TRUNCATE rag_chunks CASCADE'
+    ;;
   *) usage ;;
 esac
 
 # ── the credential (never in a manifest or the output; it reaches facts.py on stdin) ──────────────────────────────────
 creds=""
+run_pw=""
+if [ "$RUN_SECRET" = 1 ]; then   # 48 hex, made for this run (Superset's admin password, Lightdash's token)
+  run_pw="$(head -c 24 /dev/urandom | od -An -tx1 | tr -d ' \n')"
+  [ "${#run_pw}" -eq 48 ] || die "could not make this run's credential"
+fi
 case "$APP" in
   litellm)
     if [ -z "${LITELLM_API_KEY:-}" ] && [ -f "$REPO_ROOT/scripts/.env" ]; then
@@ -142,12 +363,40 @@ case "$APP" in
     creds="$(kubectl -n "$NS" get secret keycloak-secret -o go-template='{{.data.KC_BOOTSTRAP_ADMIN_USERNAME | base64decode}}{{"\n"}}{{.data.KC_BOOTSTRAP_ADMIN_PASSWORD | base64decode}}{{"\n"}}' 2>/dev/null || true)"
     [ "$(grep -c . <<<"$creds")" -eq 2 ] || die "could not read the admin credentials from Secret keycloak-secret"
     ;;
+  unleash)
+    creds="$(kubectl -n "$NS" get secret unleash-secret -o go-template='{{.data.INIT_ADMIN_API_TOKENS | base64decode}}' 2>/dev/null | cut -d, -f1 || true)"
+    [ -n "$creds" ] || die "could not read the admin token from Secret unleash-secret"
+    ;;
+  glitchtip)
+    for s in tool-server-sentry dagster-sentry; do   # the two in-cluster senders (docs/runbooks/glitchtip.md)
+      dsn="$(kubectl -n "$NS" get secret "$s" -o go-template='{{.data.SENTRY_DSN | base64decode}}' 2>/dev/null || true)"
+      [ -n "$dsn" ] || die "could not read SENTRY_DSN from Secret ${s}"
+      creds="${creds:+$creds
+}${dsn}"
+    done
+    ;;
+  langfuse)
+    if [ -z "${LANGFUSE_PUBLIC_KEY:-}" ] && [ -f "$REPO_ROOT/scripts/.env" ]; then
+      set -a; . "$REPO_ROOT/scripts/.env"; set +a
+    fi
+    for v in LANGFUSE_PUBLIC_KEY LANGFUSE_SECRET_KEY LANGFUSE_DIFY_PUBLIC_KEY LANGFUSE_DIFY_SECRET_KEY; do
+      [ -n "${!v:-}" ] || die "$v is not set (scripts/.env)"
+    done
+    creds="$(printf '%s\n' "$LANGFUSE_PUBLIC_KEY" "$LANGFUSE_SECRET_KEY" "$LANGFUSE_DIFY_PUBLIC_KEY" "$LANGFUSE_DIFY_SECRET_KEY")"
+    ;;
+  superset)
+    creds="$(printf 'rehearsal-admin\n%s\n' "$run_pw")"
+    ;;
+  lightdash) creds="$run_pw" ;;
 esac
 
 # ── live facts and the live image ────────────────────────────────────────────────────────────────────────────────────
 feed() { if [ -n "$creds" ]; then printf '%s\n' "$creds"; fi; }   # MLflow takes none: empty stdin
-live="$(feed | python3 "$FACTS" "$APP" "$LIVE_URL" --wait 30 2>/dev/null || true)"
-[[ "$live" == "facts: auth=ok "* ]] || die "could not read the live $APP's facts to compare against (got '${live}')"
+live="facts: auth=ok"   # no live comparison: every fact is checked against the restored rows (FROM_DUMP, EQUAL)
+if [ -n "$LIVE_URL" ]; then
+  live="$(feed | python3 "$FACTS" "$APP" "$LIVE_URL" --wait 30 2>/dev/null || true)"
+  [[ "$live" == "facts: auth=ok "* ]] || die "could not read the live $APP's facts to compare against (got '${live}')"
+fi
 
 image="$(kubectl -n "$NS" get pod -l "$LIVE_SELECTOR" \
   -o jsonpath="{.items[0].status.containerStatuses[?(@.name==\"${LIVE_CONTAINER}\")].imageID}" 2>/dev/null || true)"
@@ -159,19 +408,30 @@ cleanup() {
   kubectl -n "$NS" delete pod "$NAME" --ignore-not-found --wait=false >/dev/null 2>&1 || true
   kubectl -n "$NS" delete configmap "$NAME" --ignore-not-found >/dev/null 2>&1 || true
   kubectl -n "$NS" delete networkpolicy "$NAME" --ignore-not-found >/dev/null 2>&1 || true
+  kubectl -n "$NS" delete secret "$NAME" --ignore-not-found >/dev/null 2>&1 || true
 }
 trap cleanup EXIT
 cleanup
 # a same-named pod from an earlier run may still be terminating: wait it out, or the new run attaches to a dying pod
 kubectl -n "$NS" wait --for=delete pod/"$NAME" --timeout=120s >/dev/null 2>&1 || true
 
-kubectl -n "$NS" create configmap "$NAME" --from-file=facts.py="$FACTS" --from-file=postgres.sh="$SIDECAR" >/dev/null
+kubectl -n "$NS" create configmap "$NAME" --from-file=facts.py="$FACTS" --from-file=postgres.sh="$SIDECAR" \
+  --from-file=superset_config.py="$SUPERSET_CONFIG" >/dev/null
+if [ "$RUN_SECRET" = 1 ]; then   # the password reaches the Secret on stdin: never argv, never the manifest
+  printf '%s' "$run_pw" | kubectl -n "$NS" create secret generic "$NAME" --from-file=password=/dev/stdin >/dev/null
+fi
 
 # the SQL goes into the manifest as a YAML double-quoted string
 yq_str() { local s="${1//\\/\\\\}"; s="${s//\"/\\\"}"; printf '"%s"' "$(printf '%s' "$s" | tr '\n' ' ')"; }
 command_line=""
 [ -n "$APP_COMMAND" ] && command_line="
       command: ${APP_COMMAND}"
+prep_token=""   # the sidecar reads this run's token from the Secret: never the manifest
+[ -n "$PREP_SQL" ] && prep_token="
+        - { name: REHEARSAL_TOKEN, valueFrom: { secretKeyRef: { name: ${NAME}, key: password } } }"
+envfrom_line=""
+[ -n "$APP_ENVFROM" ] && envfrom_line="
+      envFrom:${APP_ENVFROM}"
 
 kubectl -n "$NS" apply -f - >/dev/null <<YAML
 apiVersion: networking.k8s.io/v1
@@ -202,22 +462,23 @@ spec:
     - name: postgres
       image: ${PG_IMAGE}
       restartPolicy: Always
-      securityContext: { runAsUser: 70, runAsGroup: 70, allowPrivilegeEscalation: false }
+      securityContext: { runAsUser: ${PG_UID}, runAsGroup: ${PG_UID}, allowPrivilegeEscalation: false }
       command: [sh, /rehearsal/postgres.sh]
       env:
         - { name: DB, value: ${DB} }
         - { name: BREAK_SQL, value: $(yq_str "$BREAK_SQL") }
+        - { name: PREP_SQL, value: $(yq_str "$PREP_SQL") }${prep_token}
         - { name: COUNT_SQL, value: $(yq_str "$COUNT_SQL") }
       startupProbe: { exec: { command: [test, -f, /pgdata/ready] }, periodSeconds: 10, failureThreshold: 240 }
       resources: { requests: { memory: 256Mi, cpu: 250m }, limits: { memory: 2Gi } }
       volumeMounts:
         - { name: dumps, mountPath: /dumps, readOnly: true }
         - { name: pgdata, mountPath: /pgdata }
-        - { name: rehearsal, mountPath: /rehearsal, readOnly: true }
+        - { name: rehearsal, mountPath: /rehearsal, readOnly: true }${SIDECARS}
   containers:
     - name: app
       image: ${image}${command_line}
-      args: ${APP_ARGS}
+      args: ${APP_ARGS}${envfrom_line}
       env:${APP_ENV}
       resources: { requests: { memory: 512Mi, cpu: 200m }, limits: { memory: ${APP_MEMORY} } }
       volumeMounts:${APP_MOUNTS:- []}
@@ -237,11 +498,14 @@ for _ in $(seq 1 240); do
   case "$phase" in Running|Succeeded|Failed) break ;; esac
   sleep 10
 done
-pglog="$(kubectl -n "$NS" logs "$NAME" -c postgres 2>/dev/null | grep -E '^(dump|restore errors|counts|--break):|^ERROR' || true)"
+pglog="$(kubectl -n "$NS" logs "$NAME" -c postgres 2>/dev/null | grep -E '^(dump|restore errors|prep|counts|--break):|^ERROR|^psql:.*ERROR' || true)"
 printf '%s\n' "$pglog"
 restore="$(sed -n 's/^restore errors: //p' <<<"$pglog" | head -1)"
 [ -n "$restore" ] || die "no restore line from the postgres sidecar (the pod is in phase '${phase:-unknown}')"
 [ "$restore" = 0 ] || fail "restore: ${restore} errors restoring the ${DB} database"
+if [ -n "$PREP_SQL" ]; then
+  grep -q '^prep: ran$' <<<"$pglog" || die "the rehearsal token was not added ($(grep -m1 '^prep:' <<<"$pglog" || echo 'no prep line'))"
+fi
 if [ -n "$BREAK_SQL" ]; then
   grep -q '^--break: ran ' <<<"$pglog" || die "--break did not run ($(grep -m1 '^--break:' <<<"$pglog" || echo 'no --break line'))"
 fi
@@ -249,7 +513,7 @@ fi
 
 restored="$(feed | kubectl -n "$NS" exec -i "$NAME" -c checker -- \
   python /rehearsal/facts.py "$APP" "http://127.0.0.1:${PORT}" --wait 600 2>/dev/null | grep -m1 '^facts: ' || true)"
-echo "live:     ${live#facts: }"
+if [ -n "$LIVE_URL" ]; then echo "live:     ${live#facts: }"; else echo "live:     not asked (compared with the restored rows)"; fi
 echo "restored: ${restored#facts: }"
 
 # ── verdict ──────────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -272,6 +536,7 @@ counts="$(sed -n 's/^counts: /facts: /p' <<<"$pglog" | head -1)"
 for key in $FROM_DUMP; do
   want="$(value "$key" "$counts")"
   [ -n "$want" ] || die "the restored rows have no count for ${key} (the sidecar printed '${counts#facts: }')"
+  [ "$want" != 0 ] || die "the dump holds no ${key}: a match on zero proves nothing"
   got="$(value "$key" "$restored")"
   [ "$got" = "$want" ] || fail "facts: ${key} restored=${got} dump=${want}"
   live="$(sed -E "s/(^| )${key}=[^ ]*//" <<<"$live")"   # checked against the restored rows; not against live
@@ -279,6 +544,12 @@ done
 for kv in ${live#facts: }; do
   key="${kv%%=*}"; want="${kv#*=}"; got="$(value "$key" "$restored")"
   [ "$got" = "$want" ] || fail "facts: ${key} restored=${got} live=${want}"
+done
+for pair in $EQUAL; do   # e.g. accepted=dsns: every credential tried was accepted
+  a="${pair%%=*}"; b="${pair#*=}"; va="$(value "$a" "$restored")"; vb="$(value "$b" "$restored")"
+  [ -n "$va" ] && [ -n "$vb" ] || die "the restored facts have no ${a} or ${b}"
+  [ "$vb" != 0 ] || die "the restored app reports no ${b}: a match on zero proves nothing"
+  [ "$va" = "$vb" ] || fail "facts: ${a}=${va} of ${b}=${vb}"
 done
 for pair in $SEALED; do
   key="${pair%%=*}"; ref="${pair#*=}"; sns="${ref%%/*}"; rest="${ref#*/}"; sname="${rest%%/*}"; skey="${rest#*/}"

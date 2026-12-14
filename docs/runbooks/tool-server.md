@@ -102,6 +102,35 @@ that is `ship-images.sh`, and Argo reverts any hand edit (`selfHeal`).
   (`scripts/tests/fixtures/alert-rules/tool-server-down.test.yaml`: down pages, vanished pages, healthy and a 2-minute
   blip stay silent). Before it, only the generic `TargetDown` and `KubePodNotReady` warnings covered an outage.
 
+## Backup and restore — application-level rehearsal of the weyland database (B273, first run 2026-12-13)
+
+The tool server is the app that reads the `weyland` database back (core Postgres, in the nightly `pg_dumpall`;
+[dr.md](../dr.md) row "Postgres — weyland core"): the RAG chunks behind `/context/search?backend=pgvector` and the eval
+history behind `/evals/runs` and `/evals/leaderboard`. This proves the live image serves a restored copy:
+
+[rogueone]
+```
+bash /home/edwardmangini/IdeaProjects/weyland/scripts/pg-app-restore-rehearsal.sh weyland
+```
+
+A throwaway pod on mother restores `weyland` from the newest dump into **live's own Postgres image**
+(`pgvector/pgvector:0.8.2-pg16`: the tables need the `vector` extension, which `postgres:17-alpine` lacks), and starts
+the live tool-server image (by digest) on it with all traffic denied. A fixed question must return its full 5 hits from
+the restored chunks (embedded by the model baked into the image; the content guard fails open), and the latest eval run
+and its leaderboard must equal the restored rows. Expect `REHEARSAL OK app=weyland dump=<file> search_hits=5 …` and
+exit 0; exit 1 is `REHEARSAL FAIL <step>: …`, exit 2 means it could not run. `--break` empties `rag_chunks` and must
+print `REHEARSAL FAIL facts: search_hits=0 of search_limit=5`. About 6 minutes. Not covered: `guardrail_verdicts` (the
+guard's audit) has no app that reads it back, so it rests on the row-level restore.
+
+Found on the first runs (2026-12-13), each true of a real restore too:
+- **The server will not start unless it can reach Weaviate.** Its startup connects to Weaviate eagerly (Qdrant and
+  Neo4j connect lazily), although `/ready` gates only on the embedding model and pgvector. After a disaster, bring
+  Weaviate up before the tool server. The rehearsal runs an empty Weaviate beside it.
+- **It refuses to start without `NEO4J_PASSWORD`** (and `WEYLAND_DB_PASSWORD`), even when Neo4j is never used.
+- **Restoring the dump into live's Postgres 16 prints `unrecognized configuration parameter "transaction_timeout"`
+  once per database**: the nightly dump is written by a Postgres 17 client. It is harmless (the dump sets it to 0, the
+  default); the rehearsal sidecar drops exactly that line.
+
 ## Related
 
 - Routes: [api.md § Tool server](../api.md). Guard: [guardrails.md](guardrails.md). MCP front door:

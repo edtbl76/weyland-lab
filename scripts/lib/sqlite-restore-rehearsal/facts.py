@@ -2,12 +2,13 @@
 
     facts.py <app> <base-url> [--wait SECONDS] [--token-env VAR]
 The credential is read from stdin, one per line (Uptime Kuma: several push URLs; LiteLLM: the master key, then each
-virtual key; Keycloak: the admin username, then its password), or from env VAR where it already lives (live Bifrost is
-read from inside weyland-guard, which holds BIFROST_SETUP_TOKEN), never from argv. MLflow takes none (no auth).
+virtual key; Keycloak and Superset: the admin username, then its password; GlitchTip: one DSN per app; Langfuse: a
+public key then its secret key, per project; Unleash: the admin token), or from env VAR where it already lives (live
+Bifrost is read from inside weyland-guard, which holds BIFROST_SETUP_TOKEN), never from argv. MLflow takes none.
 
-scripts/sqlite-restore-rehearsal.sh (the SQLite apps) and scripts/pg-app-restore-rehearsal.sh (LiteLLM, MLflow and
-Keycloak, restored from the core Postgres dump) run this twice, against live and against the app restored in a
-throwaway pod, and compare the two lines. It prints exactly one of:
+scripts/sqlite-restore-rehearsal.sh (the SQLite apps) and scripts/pg-app-restore-rehearsal.sh (the apps restored from
+the core Postgres dump) run this against the app restored in a throwaway pod and, where rogueone can reach live's
+API, against live too, and compare the lines. It prints exactly one of:
 
     facts: auth=ok <key>=<value> ...     the credential was accepted; the facts follow
     facts: auth=fail:<status>            the app refused the credential (a restored DB that does not know the user)
@@ -18,6 +19,7 @@ It decides nothing (exit 0 whenever it printed a line; 2 on a bad command line) 
 """
 
 import argparse
+import base64
 import hashlib
 import json
 import os
@@ -26,6 +28,7 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
+import uuid
 
 PER_PAGE = 50
 MAX_PAGES = 100
@@ -33,11 +36,15 @@ TIMEOUT = 10
 CHAT_TIMEOUT = 170  # a cold Ollama model loads before it answers (the MLflow upgrade drill's figure)
 BEARER = "Bearer "
 HEALTH = "/health"
+JSON = "application/json"
 BIFROST_PROVIDERS = "/api/providers"
 LITELLM_KEYS = "/key/list?return_full_object=true&size=100"
 MLFLOW_CHAT_ENDPOINT = "ollama-qwen25-7b"  # served by rogueone's Ollama through the front-door token in the mlflow DB
 KC_TOKEN_PATH = "/realms/master/protocol/openid-connect/token"
 KC_FINGERPRINTED = ("grafana", "open-webui")  # their secrets are also sealed in git; the rehearsal compares the two
+UNLEASH_SHIP_FLAG = "weyland-ship-enabled"  # the deploy gate scripts/ship-images.sh reads
+TOOL_SERVER_QUERY = "How is the core Postgres database backed up and restored?"  # any question the corpus answers
+TOOL_SERVER_LIMIT = 5
 
 
 class AuthRefused(Exception):
@@ -188,7 +195,7 @@ def _mlflow_chat(api: _Api) -> str:
     req = {"model": MLFLOW_CHAT_ENDPOINT, "max_tokens": 5,
            "messages": [{"role": "user", "content": "Reply with the word OK."}]}
     try:
-        body = api.post("/gateway/mlflow/v1/chat/completions", json.dumps(req).encode(), "application/json",
+        body = api.post("/gateway/mlflow/v1/chat/completions", json.dumps(req).encode(), JSON,
                         timeout=CHAT_TIMEOUT) or {}
     except urllib.error.HTTPError as exc:
         return f"fail:{exc.code}"
@@ -200,7 +207,7 @@ def _mlflow_chat(api: _Api) -> str:
 
 def mlflow(api: _Api) -> dict:
     exps = api.post("/api/2.0/mlflow/experiments/search", json.dumps({"max_results": 1000}).encode(),
-                    "application/json") or {}
+                    JSON) or {}
     if exps.get("next_page_token"):
         raise RuntimeError("experiments_more_than_one_page")
     models = api.get("/api/2.0/mlflow/registered-models/search?max_results=1000") or {}
@@ -256,6 +263,153 @@ def keycloak(api: _Api) -> dict:
     return facts
 
 
+def unleash(api: _Api) -> dict:
+    """The admin token (a raw `Authorization` value) lists projects and every flag; `ship_flag` is the deploy gate
+    ship-images.sh reads (weyland-ship-enabled in development: on, off, or absent)."""
+    projects = api.get("/api/admin/projects")["projects"]
+    flags = _whole(api.get("/api/admin/search/features?limit=1000"), "features", "/api/admin/search/features")
+    states, ship = [], "absent"
+    for f in flags:
+        for env in f.get("environments") or []:
+            states.append(f"{f['project']}/{f['name']}/{env['name']}:{env['enabled']}")
+            if f["name"] == UNLEASH_SHIP_FLAG and env["name"] == "development":
+                ship = "on" if env["enabled"] else "off"
+    return {"projects": len(projects), "features": len(flags), "ship_flag": ship, "flag_states": _digest(states)}
+
+
+def glitchtip(api: _Api) -> dict:
+    """lines: each app's DSN. Send one event with each DSN's key to the RESTORED GlitchTip: the host in a DSN names live
+    GlitchTip, so only the key and the project id are taken from it. A key the restored database does not hold is
+    refused (401/403) and lowers `accepted`."""
+    accepted = 0
+    for dsn in api.lines:
+        parts = urllib.parse.urlsplit(dsn)
+        project = parts.path.strip("/").rsplit("/", 1)[-1]
+        if not parts.username or not project.isdigit():
+            raise RuntimeError("glitchtip_line_is_not_a_dsn")
+        event = {"event_id": uuid.uuid4().hex, "message": "B273 restore rehearsal", "level": "info",
+                 "platform": "python"}
+        query = urllib.parse.urlencode({"sentry_key": parts.username, "sentry_version": "7"})
+        try:
+            api.post(f"/api/{project}/store/?{query}", json.dumps(event).encode(), JSON)
+        except urllib.error.HTTPError as exc:
+            if exc.code in (401, 403):
+                continue
+            raise
+        accepted += 1
+    return {"dsns": len(api.lines), "accepted": accepted}
+
+
+def _langfuse_prompts(api: _Api, token: str) -> tuple[int, int]:
+    """(prompt names, prompt versions) of one project, across every page."""
+    names = versions = 0
+    for page in range(1, MAX_PAGES + 1):
+        body = api.get(f"/api/public/v2/prompts?limit=100&page={page}", token=token) or {}
+        rows = body.get("data") or []
+        names += len(rows)
+        versions += sum(len(r.get("versions") or []) for r in rows)
+        if page >= int((body.get("meta") or {}).get("totalPages") or 0):
+            return names, versions
+    raise RuntimeError(f"prompts_more_than_{MAX_PAGES}_pages")
+
+
+def langfuse(api: _Api) -> dict:
+    """lines: a public key then its secret key, per project. Each pair the restored database holds (its secret is
+    checked against the hash salted with SALT) reaches its project's prompts and LLM connections."""
+    if len(api.lines) % 2:
+        raise RuntimeError("langfuse_needs_public_and_secret_key_lines_in_pairs")
+    api.scheme = "Basic "
+    accepted, projects, names, versions, connections = 0, set(), 0, 0, 0
+    for i in range(0, len(api.lines), 2):
+        token = base64.b64encode(f"{api.lines[i]}:{api.lines[i + 1]}".encode()).decode()
+        try:
+            found = (api.get("/api/public/projects", token=token) or {}).get("data") or []
+        except urllib.error.HTTPError as exc:
+            if exc.code in (401, 403):
+                continue
+            raise
+        accepted += 1
+        projects.update(p["id"] for p in found)
+        n, v = _langfuse_prompts(api, token)
+        names, versions = names + n, versions + v
+        meta = (api.get("/api/public/llm-connections?limit=100", token=token) or {}).get("meta") or {}
+        connections += int(meta.get("totalItems") or 0)
+    return {"keypairs": len(api.lines) // 2, "accepted": accepted, "projects": len(projects),
+            "prompt_names": names, "prompt_versions": versions, "llm_connections": connections}
+
+
+def _superset_count(api: _Api, path: str):
+    """A list's count, or `fail:<code>`: with a wrong secret key the dashboard list 500s (--break, 2026-12-13), and an
+    abort there would hide whether the connection reads below decrypt."""
+    try:
+        return int(api.get(path)["count"])
+    except urllib.error.HTTPError as exc:
+        return f"fail:{exc.code}"
+
+
+def superset(api: _Api) -> dict:
+    """lines: the admin username, then its password (the `db` provider). Every saved database connection is read back:
+    each read decrypts the connection's stored password with SUPERSET_SECRET_KEY, so a wrong key lowers
+    `databases_readable` instead of aborting."""
+    if len(api.lines) < 2:
+        raise RuntimeError("superset_needs_a_username_line_and_a_password_line")
+    login = json.dumps({"username": api.lines[0], "password": api.lines[1], "provider": "db", "refresh": False})
+    try:
+        api.token = api.post("/api/v1/security/login", login.encode(), JSON)["access_token"]
+    except urllib.error.HTTPError as exc:
+        if exc.code in (400, 401, 403):
+            raise AuthRefused(exc.code) from None
+        raise
+    page = "?q=(page_size:100)"
+    facts = {name: _superset_count(api, f"/api/v1/{kind}/{page}")
+             for name, kind in (("dashboards", "dashboard"), ("charts", "chart"), ("datasets", "dataset"))}
+    dbs = api.get(f"/api/v1/database/{page}")
+    if len(dbs.get("ids") or []) != int(dbs["count"]):
+        raise RuntimeError(f"databases_listed_{len(dbs.get('ids') or [])}_of_{dbs['count']}")
+    readable = 0
+    for pk in dbs["ids"]:
+        try:
+            api.get(f"/api/v1/database/{pk}/connection")
+        except urllib.error.HTTPError:
+            continue
+        readable += 1
+    facts.update({"databases": int(dbs["count"]), "databases_readable": readable})
+    return facts
+
+
+def lightdash(api: _Api) -> dict:
+    """The token (`Authorization: ApiKey <token>`) lists each project's spaces, charts and dashboards. Reading a
+    project back decrypts its warehouse connection with LIGHTDASH_SECRET, so a wrong secret lowers
+    `warehouses_readable` instead of aborting."""
+    projects = api.get("/api/v1/org/projects")["results"]
+    readable = spaces = charts = dashboards = 0
+    for p in projects:
+        base = f"/api/v1/projects/{p['projectUuid']}"
+        try:
+            if ((api.get(base) or {}).get("results") or {}).get("warehouseConnection", {}).get("type"):
+                readable += 1
+        except urllib.error.HTTPError:
+            pass
+        spaces += len(api.get(f"{base}/spaces")["results"])
+        charts += len(api.get(f"{base}/charts")["results"])
+        dashboards += len(api.get(f"{base}/dashboards")["results"])
+    return {"projects": len(projects), "warehouses_readable": readable, "spaces": spaces, "charts": charts,
+            "dashboards": dashboards}
+
+
+def weyland(api: _Api) -> dict:
+    """The tool server on the weyland database: one context search over the pgvector backend (the query is embedded by
+    the model baked into the image; the content guard fails open, so no call leaves the pod) and the eval history."""
+    found = api.post("/context/search?backend=pgvector", json.dumps({"query": TOOL_SERVER_QUERY,
+                     "limit": TOOL_SERVER_LIMIT}).encode(), JSON) or {}
+    hits = found.get("results") or []
+    runs = (api.get("/evals/runs") or {}).get("runs") or []
+    board = (api.get("/evals/leaderboard") or {}).get("leaderboard") or []
+    return {"search_limit": TOOL_SERVER_LIMIT, "search_hits": len(hits),
+            "search_sources": _digest(f"{h.get('source')}#{h.get('chunk_index')}" for h in hits),
+            "latest_run": runs[0]["id"] if runs else "none", "leaderboard_models": len(board)}
+
+
 APPS = {
     # app: (health path, the call that proves the credential, collector, auth header, header value prefix)
     "woodpecker": ("/healthz", "/api/user", woodpecker, "Authorization", BEARER),
@@ -265,8 +419,14 @@ APPS = {
     "litellm": ("/health/liveliness", LITELLM_KEYS, litellm, "Authorization", BEARER),
     "mlflow": (HEALTH, None, mlflow, "X-Unused", ""),
     "keycloak": ("/realms/master", None, keycloak, "Authorization", BEARER),  # signs in itself (a password grant)
+    "unleash": (HEALTH, "/api/admin/projects", unleash, "Authorization", ""),  # the raw token, no scheme
+    "glitchtip": ("/", None, glitchtip, "X-Unused", ""),  # each DSN carries its own key
+    "langfuse": ("/api/public/health", None, langfuse, "Authorization", "Basic "),  # one key pair per project
+    "superset": (HEALTH, None, superset, "Authorization", BEARER),  # signs in itself (the db provider)
+    "lightdash": ("/api/v1/health", "/api/v1/org/projects", lightdash, "Authorization", "ApiKey "),
+    "weyland": ("/ready", None, weyland, "X-Unused", ""),  # /ready: the embedding model and the pgvector index
 }
-NO_CREDENTIAL = {"mlflow"}  # MLflow runs without auth (its NodePort admits rogueone only)
+NO_CREDENTIAL = {"mlflow", "weyland"}  # no auth on either (their NodePorts admit rogueone only)
 
 
 def _healthy(base: str, path: str, wait: float) -> bool:
@@ -300,8 +460,8 @@ def _facts(app: str, base: str, lines: list[str], wait: float) -> str:
         found = collect(api)
     except AuthRefused as exc:
         return f"facts: auth=fail:{exc.status}"
-    except urllib.error.HTTPError as exc:
-        return f"facts: error=HTTPError:{exc.code}"
+    except urllib.error.HTTPError as exc:  # name the endpoint: a FAIL must be told from an unrelated one
+        return f"facts: error=HTTPError:{exc.code}:{api.last.replace(' ', '_')}"
     except Exception as exc:  # broad on purpose: any failure is reported by class, never read as facts
         detail = f"{api.last}:{str(exc)[:80]}".replace(" ", "_")
         return f"facts: error={type(exc).__name__}:{detail}"

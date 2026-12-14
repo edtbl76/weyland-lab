@@ -172,6 +172,27 @@ cd /home/edwardmangini/IdeaProjects/weyland/nodes/mother/lab/weyland-platform/se
 This writes `dbt/lightdash/{charts,dashboards}/*.yml` (committed) — the reverse is `lightdash upload` (push local
 YAML edits back). So charts are version-controlled + cloneable as files.
 
+## 8. Backup and restore — application-level rehearsal (B273, first run 2026-12-13)
+
+Lightdash's state (projects, spaces, charts, dashboards, users, tokens, the encrypted warehouse connection) is the
+`lightdash` database in core Postgres, in the nightly `pg_dumpall` ([dr.md](../dr.md) row "Postgres — weyland core").
+This proves a restored Lightdash serves its content and can still decrypt its warehouse connection:
+
+[rogueone]
+```
+bash /home/edwardmangini/IdeaProjects/weyland/scripts/pg-app-restore-rehearsal.sh lightdash
+```
+
+It runs in namespace `data-mesh` (its Secrets live there): a throwaway pod on mother restores `lightdash` from the newest
+dump and starts the live image (by digest) with the live ConfigMap and `LIGHTDASH_SECRET`, all traffic denied and the
+scheduler off. **No agent holds a Lightdash token** (`LIGHTDASH_TOKEN`, named in section 7, is in neither `.env`), so
+the sidecar adds one made for this run to the restored copy only: for the org admin, valid 1 hour, stored as SHA-256,
+the form Lightdash still accepts for older tokens. Projects, spaces, charts and dashboards listed through it must equal
+the restored rows, and every project must read back with its warehouse connection (decrypted with `LIGHTDASH_SECRET`).
+Expect `REHEARSAL OK app=lightdash dump=<file> projects=1 warehouses_readable=1 … charts=21 dashboards=5 …` and exit 0;
+exit 1 is `REHEARSAL FAIL <step>: …`, exit 2 means it could not run. `--break` starts it with a wrong
+`LIGHTDASH_SECRET` and must print `REHEARSAL FAIL facts: warehouses_readable=0 of projects=1`. About 4 minutes.
+
 ## Notes
 
 - **Resource watch**: even lean (browserless + NATS off), Lightdash is ~1–1.5Gi. mother is heavily committed

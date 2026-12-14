@@ -127,6 +127,35 @@ chart/dashboard id; ends `Done: N mart datasets, M charts, 3 dashboards`.
 
 ---
 
+## Backup and restore — application-level rehearsal (B273, first run 2026-12-13)
+
+Superset's state (dashboards, charts, datasets, saved database connections with their encrypted passwords) is the
+`superset` database in core Postgres, in the nightly `pg_dumpall` ([dr.md](../dr.md) row "Postgres — weyland core").
+This proves a restored Superset serves it and can read its saved connections with the live secret key:
+
+[rogueone]
+```
+bash /home/edwardmangini/IdeaProjects/weyland/scripts/pg-app-restore-rehearsal.sh superset
+```
+
+It runs in namespace `data-mesh` (its Secrets live there): a throwaway pod on mother restores `superset` from the newest
+dump (a Postgres sidecar and an empty Valkey on 127.0.0.1), and starts the live image (by digest) with the live config
+and `SUPERSET_SECRET_KEY`, all traffic denied. **No agent holds a Superset password**, so the restored copy gets a
+rehearsal-only admin, its password made for this run and kept in a Secret deleted on exit. Dashboards, charts,
+datasets and database connections listed through the API must equal the restored rows, and every saved connection
+must read back. Expect `REHEARSAL OK app=superset dump=<file> dashboards=14 … databases_readable=15 …` and exit 0;
+exit 1 is `REHEARSAL FAIL <step>: …`, exit 2 means it could not run. `--break` starts it with a wrong secret key: the
+database list itself returns 500 and the run must FAIL. About 4 minutes.
+
+- **The live config hard-codes the database URL.** `superset_config.py` (Secret `superset-config`) sets
+  `SQLALCHEMY_DATABASE_URI` to `weyland-postgres` AFTER the line that reads it from the environment, so the environment
+  cannot redirect it. The rehearsal points `SUPERSET_CONFIG_PATH` at `scripts/lib/pg-restore-sidecar/superset_config.py`,
+  which runs the live file and replaces only that setting. A restore into a different Postgres needs the same.
+- **The break-glass admin's password is not held anywhere usable** (found 2026-12-13): the `admin` / `provider=db`
+  login that `superset_seed.py` needs as `SUPERSET_PASSWORD` is in neither `.env`, and the owner does not have it. The
+  value named under **Auth** at the top of this page was not tested. Until the password is reset and stored in
+  `scripts/.env`, treat Superset as reachable only through Keycloak.
+
 ## Monitoring
 
 - `SupersetDown` + `SupersetWorkerDown` PrometheusRules in `k8s/data-mesh/superset-alerts.yaml`

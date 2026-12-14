@@ -42,6 +42,25 @@ tag-bump PR**, and holds the whole rollout when the flag is OFF — the N=1 subs
 - `INIT_ADMIN_API_TOKENS` = `*:*.weyland-unleash-admin` — admin API token (AIDLC/Claude/Hermes can create+flip flags via API)
 - `INIT_BACKEND_API_TOKENS` = `*:development.weyland-flags-backend` — SDK/backend read token (deprecated alias of `INIT_CLIENT_API_TOKENS`)
 
+## Backup and restore — application-level rehearsal (B273, first run 2026-12-13)
+
+Unleash's state is the `unleash` database in core Postgres, in the nightly `pg_dumpall` ([dr.md](../dr.md) row
+"Postgres — weyland core"). This proves Unleash runs on a restored copy and still accepts its admin token:
+
+[rogueone]
+```
+bash /home/edwardmangini/IdeaProjects/weyland/scripts/pg-app-restore-rehearsal.sh unleash
+```
+
+It restores `unleash` from the newest dump into a throwaway pod on mother (a Postgres sidecar on 127.0.0.1, the dump
+mounted read-only) and starts the live image (by digest) with all traffic denied and **no `INIT_*_API_TOKENS`**, so only
+the restored `api_tokens` rows can accept the admin token from Secret `unleash-secret`. It lists projects and flags
+through the admin API and checks them, and the state of the deploy gate `weyland-ship-enabled` in `development`,
+against the restored rows. Live is not asked: its API is behind Keycloak forward-auth. Expect
+`REHEARSAL OK app=unleash dump=<file> projects=1 features=2 ship_flag=on …` and exit 0; `REHEARSAL FAIL <step>: …` is
+exit 1, and exit 2 means it could not run. `--break` empties `api_tokens` and must print `REHEARSAL FAIL auth … (401)`.
+About 3 minutes.
+
 ## Gotchas (hit during bring-up — don't repeat)
 1. **`28P01 password authentication failed` is opaque.** Postgres returns the same error whether the role is
    missing OR the password is wrong. Bisect: test creds *inside* the Postgres pod (localhost bypasses mTLS) —

@@ -1,9 +1,10 @@
 #!/usr/bin/env bats
 # scripts/pg-app-restore-rehearsal.sh (B273 / EMA-380, 2026-12-13) — the application-level restore rehearsal for the
-# apps whose state is one database in the core Postgres dump: LiteLLM, MLflow, Keycloak. These pin its DECISIONS with
-# stubs: kubectl (the restored app's facts, the Postgres sidecar's log, the live image, the cluster Secrets) and python3
-# (the live app's facts). Only a clean restore whose app accepted the credential and reports the same facts as live
-# (volatile counts: as the restored rows) is a pass. The real RUNs are recorded in docs/dr.md.
+# apps whose state is one database in the core Postgres dump: LiteLLM, MLflow, Keycloak, Unleash, GlitchTip, Langfuse,
+# Superset. These pin its DECISIONS with stubs: kubectl (the restored app's facts, the Postgres sidecar's log, the live
+# image, the cluster Secrets) and python3 (the live app's facts). Only a clean restore whose app accepted the credential
+# and reports the same facts as live (volatile counts, and the apps rogueone cannot ask live: as the restored rows) is
+# a pass. The real RUNs are recorded in docs/dr.md.
 
 setup() {
   T="$BATS_TEST_TMPDIR"; mkdir -p "$T/bin"
@@ -13,6 +14,10 @@ setup() {
 case "$*" in
   *" exec "*) cat > "$STUB_DIR/exec-stdin"; printf '%s\n' "${STUB_RESTORED-facts: auth=ok keys=3 key_aliases=a vks=3 accepted=3 vk_access=v}";;
   *"get secret keycloak-secret"*) printf 'kc-admin-not-real\nkc-pass-not-real\n';;
+  *"get secret unleash-secret"*) printf '%s' "${STUB_UNLEASH-*:*.unleash-admin-not-real}";;
+  *"get secret dagster-sentry"*) printf 'http://dsnkey1notreal@glitchtip.weyland.svc.cluster.local:8000/2';;
+  *"get secret tool-server-sentry"*) printf 'http://dsnkey2notreal@glitchtip.weyland.svc.cluster.local:8000/1';;
+  *"create secret"*) cat > "$STUB_DIR/run-secret"; echo "$*" > "$STUB_DIR/run-secret-args";;
   *"get secret"*) printf '%s' "${STUB_SEALED-sealed-not-real}";;
   *imageID*) printf '%s' "${STUB_IMAGE-ghcr.io/berriai/litellm@sha256:aaaa}";;
   *"status.phase"*) printf '%s' "${STUB_PHASE:-Running}";;
@@ -31,7 +36,9 @@ SH
   printf '#!/bin/sh\nexit 0\n' > "$T/bin/sleep"; chmod +x "$T/bin/sleep"
   export PATH="$T/bin:$PATH" STUB_DIR="$T"
   export LITELLM_API_KEY=sk-master-not-real OJAY_FLOYD_LITELLM_KEY=sk-ojay-not-real \
-    SDD_SELECTOR_LITELLM_KEY=sk-sdd-not-real DIFY_LITELLM_KEY=sk-dify-not-real
+    SDD_SELECTOR_LITELLM_KEY=sk-sdd-not-real DIFY_LITELLM_KEY=sk-dify-not-real \
+    LANGFUSE_PUBLIC_KEY=pk-lf-a-not-real LANGFUSE_SECRET_KEY=sk-lf-a-not-real \
+    LANGFUSE_DIFY_PUBLIC_KEY=pk-lf-b-not-real LANGFUSE_DIFY_SECRET_KEY=sk-lf-b-not-real
 }
 
 FP_SEALED="$(printf '%s' sealed-not-real | sha256sum | cut -c1-12)"
@@ -79,6 +86,13 @@ FP_SEALED="$(printf '%s' sealed-not-real | sha256sum | cut -c1-12)"
     run bash "$SCRIPT" litellm
   [ "$status" -eq 1 ]
   [[ "$output" == *"REHEARSAL FAIL restore: 3 errors restoring the litellm database"* ]]
+}
+
+@test "the restore errors the sidecar names are shown (psql prefixes them with the file and line)" {
+  STUB_PGLOG='dump: weyland-all-20261212.sql.gz (x)\nrestore errors: 2\npsql:/pgdata/db.sql:77: ERROR:  role "x" does not exist\n' \
+    run bash "$SCRIPT" litellm
+  [ "$status" -eq 1 ]
+  [[ "$output" == *'psql:/pgdata/db.sql:77: ERROR:  role "x" does not exist'* ]]
 }
 
 @test "no restore line from the sidecar is exit 2" {
@@ -205,6 +219,207 @@ K_OK="facts: auth=ok realms=2 realm_names=r users=2 clients=24 client_ids=c conf
   [ "$status" -eq 1 ]
   grep -q 'TRUNCATE credential CASCADE' "$T/applied.yaml"
   [[ "$output" == *"REHEARSAL FAIL auth"* ]]
+}
+
+# ── apps compared with the dump, not live (their live API sits behind Keycloak sign-in, or no agent holds a credential)
+U_LOG='dump: weyland-all-20261212.sql.gz (x)\nrestore errors: 0\ncounts: projects=1 features=2 ship_flag=on\n'
+U_OK='facts: auth=ok projects=1 features=2 ship_flag=on flag_states=f'
+
+@test "unleash: no live read; the admin token comes from its Secret on stdin; counts and the deploy gate match the dump" {
+  STUB_IMAGE='unleashorg/unleash-server@sha256:dddd' STUB_PGLOG="$U_LOG" STUB_RESTORED="$U_OK" run bash "$SCRIPT" unleash
+  [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+  [[ "$output" == *"REHEARSAL OK app=unleash"*"ship_flag=on"* ]]
+  [ ! -e "$T/live-stdin" ]   # nothing is asked of live, and the output says so
+  [[ "$output" == *"live:     not asked (compared with the restored rows)"* ]]
+  [ "$(head -1 "$T/exec-stdin")" = '*:*.unleash-admin-not-real' ]
+  [[ "$output" != *"not-real"* ]]
+  run grep -c 'not-real\|INIT_ADMIN_API_TOKENS' "$T/applied.yaml"
+  [ "$output" = "0" ]   # the restored Unleash is NOT seeded with the token: only the restored rows can accept it
+}
+
+@test "unleash: a deploy gate that differs from the dump is a FAIL" {
+  STUB_IMAGE='unleashorg/unleash-server@sha256:dddd' STUB_PGLOG="$U_LOG" \
+    STUB_RESTORED='facts: auth=ok projects=1 features=2 ship_flag=absent flag_states=f' run bash "$SCRIPT" unleash
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"REHEARSAL FAIL facts: ship_flag restored=absent dump=on"* ]]
+}
+
+@test "a dump that holds none of a counted thing is exit 2: a match on zero proves nothing" {
+  STUB_IMAGE='unleashorg/unleash-server@sha256:dddd' \
+    STUB_PGLOG='dump: weyland-all-20261212.sql.gz (x)\nrestore errors: 0\ncounts: projects=1 features=0 ship_flag=on\n' \
+    STUB_RESTORED='facts: auth=ok projects=1 features=0 ship_flag=on flag_states=f' run bash "$SCRIPT" unleash
+  [ "$status" -eq 2 ]
+  [[ "$output" == *"the dump holds no features"* ]]
+}
+
+@test "unleash --break empties the token table: the admin token is refused" {
+  STUB_IMAGE='unleashorg/unleash-server@sha256:dddd' STUB_RESTORED='facts: auth=fail:401' \
+    STUB_PGLOG='dump: weyland-all-20261212.sql.gz (x)\nrestore errors: 0\ncounts: projects=1 features=2 ship_flag=on\n--break: ran TRUNCATE api_tokens CASCADE\n' \
+    run bash "$SCRIPT" unleash --break
+  [ "$status" -eq 1 ]
+  grep -q 'TRUNCATE api_tokens CASCADE' "$T/applied.yaml"
+  [[ "$output" == *"REHEARSAL FAIL auth"* ]]
+}
+
+G_LOG='dump: weyland-all-20261212.sql.gz (x)\nrestore errors: 0\n'
+
+@test "glitchtip: both apps' real DSNs come from their Secrets on stdin and both are accepted; Valkey rides along" {
+  STUB_IMAGE='glitchtip/glitchtip@sha256:eeee' STUB_PGLOG="$G_LOG" STUB_RESTORED='facts: auth=ok dsns=2 accepted=2' \
+    run bash "$SCRIPT" glitchtip
+  [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+  [[ "$output" == *"REHEARSAL OK app=glitchtip"*"accepted=2"* ]]
+  grep -qx 'http://dsnkey1notreal@glitchtip.weyland.svc.cluster.local:8000/2' "$T/exec-stdin"
+  grep -qx 'http://dsnkey2notreal@glitchtip.weyland.svc.cluster.local:8000/1' "$T/exec-stdin"
+  [[ "$output" != *"notreal"* ]]
+  grep -q 'name: valkey' "$T/applied.yaml"
+  grep -q 'secretKeyRef: { name: glitchtip-secret, key: SECRET_KEY }' "$T/applied.yaml"
+}
+
+@test "glitchtip: a DSN the restored app refuses is a FAIL naming both counts" {
+  STUB_IMAGE='glitchtip/glitchtip@sha256:eeee' STUB_PGLOG="$G_LOG" STUB_RESTORED='facts: auth=ok dsns=2 accepted=1' \
+    run bash "$SCRIPT" glitchtip
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"REHEARSAL FAIL facts: accepted=1 of dsns=2"* ]]
+}
+
+@test "glitchtip --break empties the DSN key table" {
+  STUB_IMAGE='glitchtip/glitchtip@sha256:eeee' STUB_RESTORED='facts: auth=ok dsns=2 accepted=0' \
+    STUB_PGLOG="${G_LOG}--break: ran TRUNCATE projects_projectkey CASCADE\n" run bash "$SCRIPT" glitchtip --break
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"REHEARSAL FAIL facts: accepted=0 of dsns=2"* ]]
+}
+
+L_LOG='dump: weyland-all-20261212.sql.gz (x)\nrestore errors: 0\ncounts: projects=2 prompt_names=280 prompt_versions=288 llm_connections=1\n'
+L_OK='facts: auth=ok keypairs=2 accepted=2 projects=2 prompt_names=280 prompt_versions=288 llm_connections=1'
+
+@test "langfuse: both key pairs from scripts/.env on stdin; empty ClickHouse and Valkey; the live salt and key" {
+  STUB_IMAGE='langfuse/langfuse@sha256:ffff' STUB_PGLOG="$L_LOG" STUB_RESTORED="$L_OK" run bash "$SCRIPT" langfuse
+  [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+  [[ "$output" == *"REHEARSAL OK app=langfuse"*"prompt_versions=288"* ]]
+  [ "$(sed -n 1p "$T/exec-stdin")" = pk-lf-a-not-real ]
+  [ "$(sed -n 4p "$T/exec-stdin")" = sk-lf-b-not-real ]
+  [[ "$output" != *"not-real"* ]]
+  grep -q 'name: clickhouse' "$T/applied.yaml"
+  # Langfuse will not start without a ClickHouse password (first run, 2026-12-13): the same literal on both sides
+  run grep -c "{ name: CLICKHOUSE_PASSWORD, value: rehearsal-clickhouse }" "$T/applied.yaml"
+  [ "$output" = "2" ]
+  grep -q 'name: valkey' "$T/applied.yaml"
+  grep -q 'secretRef: { name: langfuse-secret }' "$T/applied.yaml"   # SALT hashes the API keys; ENCRYPTION_KEY
+  grep -q "{ name: DATABASE_URL, value: 'postgresql://postgres:trust@127.0.0.1:5432/langfuse' }" "$T/applied.yaml"
+}
+
+@test "langfuse: prompts served that differ from the restored rows are a FAIL" {
+  STUB_IMAGE='langfuse/langfuse@sha256:ffff' STUB_PGLOG="$L_LOG" \
+    STUB_RESTORED='facts: auth=ok keypairs=2 accepted=2 projects=2 prompt_names=280 prompt_versions=200 llm_connections=1' \
+    run bash "$SCRIPT" langfuse
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"REHEARSAL FAIL facts: prompt_versions restored=200 dump=288"* ]]
+}
+
+@test "langfuse --break empties the API key table: no key pair is accepted" {
+  STUB_IMAGE='langfuse/langfuse@sha256:ffff' STUB_PGLOG="${L_LOG}--break: ran TRUNCATE api_keys CASCADE\n" \
+    STUB_RESTORED='facts: auth=ok keypairs=2 accepted=0 projects=0 prompt_names=0 prompt_versions=0 llm_connections=0' \
+    run bash "$SCRIPT" langfuse --break
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"REHEARSAL FAIL facts:"* ]]
+}
+
+S_LOG='dump: weyland-all-20261212.sql.gz (x)\nrestore errors: 0\ncounts: dashboards=14 charts=61 datasets=132 databases=15\n'
+S_OK='facts: auth=ok dashboards=14 charts=61 datasets=132 databases=15 databases_readable=15'
+
+@test "superset: runs in data-mesh as a rehearsal-only admin whose password is a per-run Secret, never in the manifest" {
+  STUB_IMAGE='registry.weyland.lab/weyland-superset@sha256:9999' STUB_PGLOG="$S_LOG" STUB_RESTORED="$S_OK" \
+    run bash "$SCRIPT" superset
+  [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+  [[ "$output" == *"REHEARSAL OK app=superset"*"databases_readable=15"* ]]
+  grep -q 'namespace: data-mesh' "$T/applied.yaml"
+  [ "$(head -1 "$T/exec-stdin")" = rehearsal-admin ]
+  pw="$(sed -n 2p "$T/exec-stdin")"
+  [ "${#pw}" -ge 24 ]
+  [ "$(cat "$T/run-secret")" = "$pw" ]          # the Secret got it on stdin
+  run grep -c -- "$pw" "$T/applied.yaml"
+  [ "$output" = "0" ]
+  run grep -c -- "$pw" "$T/run-secret-args"
+  [ "$output" = "0" ]                           # nor on the kubectl command line
+  grep -q 'SUPERSET_CONFIG_PATH' "$T/applied.yaml"
+  grep -q '{ name: DB_HOST, value: 127.0.0.1 }' "$T/applied.yaml"   # the rehearsal config builds its URL from DB_*
+  grep -q '{ name: DB_USER, value: postgres }' "$T/applied.yaml"
+}
+
+@test "superset --break swaps in a wrong secret key: saved connections cannot be read back, so it FAILs" {
+  STUB_IMAGE='registry.weyland.lab/weyland-superset@sha256:9999' STUB_PGLOG="$S_LOG" \
+    STUB_RESTORED='facts: auth=ok dashboards=14 charts=61 datasets=132 databases=15 databases_readable=1' \
+    run bash "$SCRIPT" superset --break
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"REHEARSAL FAIL facts: databases_readable=1 of databases=15"* ]]
+  grep -q "{ name: SUPERSET_SECRET_KEY, value: rehearsal-wrong-key }" "$T/applied.yaml"
+}
+
+LD_LOG='dump: weyland-all-20261212.sql.gz (x)\nrestore errors: 0\nprep: ran\ncounts: projects=1 spaces=1 charts=21 dashboards=5\n'
+LD_OK='facts: auth=ok projects=1 warehouses_readable=1 spaces=1 charts=21 dashboards=5'
+
+@test "lightdash: a token made for this run is added to the restored copy only; content matches the dump" {
+  STUB_IMAGE='lightdash/lightdash@sha256:7777' STUB_PGLOG="$LD_LOG" STUB_RESTORED="$LD_OK" run bash "$SCRIPT" lightdash
+  [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+  [[ "$output" == *"REHEARSAL OK app=lightdash"*"charts=21"* ]]
+  grep -q 'namespace: data-mesh' "$T/applied.yaml"
+  tok="$(head -1 "$T/exec-stdin")"
+  [ "${#tok}" -ge 24 ]
+  [ "$(cat "$T/run-secret")" = "$tok" ]
+  run grep -c -- "$tok" "$T/applied.yaml"
+  [ "$output" = "0" ]
+  grep -q 'REHEARSAL_TOKEN, valueFrom: { secretKeyRef: { name: pg-app-restore-rehearsal, key: password } }' "$T/applied.yaml"
+  grep -q 'personal_access_tokens' "$T/applied.yaml"
+  grep -q "{ name: SCHEDULER_ENABLED, value: 'false' }" "$T/applied.yaml"
+}
+
+@test "lightdash: a token statement that did not run is exit 2, never a pass" {
+  STUB_IMAGE='lightdash/lightdash@sha256:7777' STUB_RESTORED="$LD_OK" \
+    STUB_PGLOG='dump: weyland-all-20261212.sql.gz (x)\nrestore errors: 0\nprep: FAILED ERROR: column does not exist\n' \
+    run bash "$SCRIPT" lightdash
+  [ "$status" -eq 2 ]
+  [[ "$output" == *"the rehearsal token was not added"* ]]
+}
+
+@test "lightdash --break swaps in a wrong LIGHTDASH_SECRET: the warehouse connection cannot be read, so it FAILs" {
+  STUB_IMAGE='lightdash/lightdash@sha256:7777' STUB_PGLOG="$LD_LOG" \
+    STUB_RESTORED='facts: auth=ok projects=1 warehouses_readable=0 spaces=1 charts=21 dashboards=5' \
+    run bash "$SCRIPT" lightdash --break
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"REHEARSAL FAIL facts: warehouses_readable=0 of projects=1"* ]]
+  grep -q '{ name: LIGHTDASH_SECRET, value: rehearsal-wrong-secret }' "$T/applied.yaml"
+}
+
+W_LOG='dump: weyland-all-20261212.sql.gz (x)\nrestore errors: 0\ncounts: latest_run=57 leaderboard_models=4\n'
+W_OK='facts: auth=ok search_limit=5 search_hits=5 search_sources=s latest_run=57 leaderboard_models=4'
+
+@test "weyland: the tool server searches the restored chunks and serves the eval history of the dump" {
+  STUB_IMAGE='registry.weyland.lab/weyland-tool-server@sha256:8888' STUB_PGLOG="$W_LOG" STUB_RESTORED="$W_OK" \
+    run bash "$SCRIPT" weyland
+  [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+  [[ "$output" == *"REHEARSAL OK app=weyland"*"search_hits=5"* ]]
+  grep -q "{ name: WEYLAND_DB_HOST, value: 127.0.0.1 }" "$T/applied.yaml"
+  grep -q '{ name: DB, value: weyland }' "$T/applied.yaml"
+  [ ! -s "$T/exec-stdin" ]   # no credential: the tool server has no auth
+  # its tables need the `vector` extension: postgres:17-alpine has none (13 restore errors, first run 2026-12-13), so
+  # the sidecar is live's own image (Debian: postgres is uid 999)
+  grep -q 'image: pgvector/pgvector:0.8.2-pg16@sha256:00ba258a66dac104fd5171074a0084462a64a1369d8513f3d0a634e2f24d15bc' "$T/applied.yaml"
+  grep -q 'runAsUser: 999, runAsGroup: 999' "$T/applied.yaml"
+  # the tool server will not start without NEO4J_PASSWORD (first run, 2026-12-13); live's ref, Neo4j unreachable
+  grep -q 'NEO4J_PASSWORD, valueFrom: { secretKeyRef: { name: neo4j-secret, key: password } }' "$T/applied.yaml"
+  # nor without connecting to Weaviate at start (second run): an empty one beside it, on 8081 (the app has 8080)
+  grep -q 'image: semitechnologies/weaviate:1.38.0-rc.1@sha256:47ce6a83f3bd1bc39b8baa7e06c42b57f6589a21400a33b482194bd5123c02a5' "$T/applied.yaml"
+  grep -q "{ name: WEAVIATE_PORT, value: '8081' }" "$T/applied.yaml"
+  # bound to 127.0.0.1, so its probe runs inside it: an httpGet probe goes to the pod IP and never passed (Pending)
+  grep -q 'command: \[wget, -q, -O, /dev/null, http://127.0.0.1:8081/v1/.well-known/ready\]' "$T/applied.yaml"
+}
+
+@test "weyland --break empties the chunks: the search finds nothing, so it FAILs" {
+  STUB_IMAGE='registry.weyland.lab/weyland-tool-server@sha256:8888' STUB_PGLOG="${W_LOG}--break: ran TRUNCATE rag_chunks CASCADE\n" \
+    STUB_RESTORED='facts: auth=ok search_limit=5 search_hits=0 search_sources=e latest_run=57 leaderboard_models=4' \
+    run bash "$SCRIPT" weyland --break
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"REHEARSAL FAIL facts: search_hits=0 of search_limit=5"* ]]
 }
 
 @test "an unknown app or argument is a usage error, exit 2" {

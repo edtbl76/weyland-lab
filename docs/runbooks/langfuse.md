@@ -144,6 +144,28 @@ context is in real requests. Prints counts only; the ClickHouse password is read
 bash /home/edwardmangini/IdeaProjects/weyland/scripts/langfuse-context-tokens.sh 7
 ```
 
+## Backup and restore — application-level rehearsal (B273, first run 2026-12-13)
+
+Langfuse's Postgres state (organizations, projects, API keys, prompts, LLM connections) is the `langfuse` database in
+core Postgres, in the nightly `pg_dumpall` ([dr.md](../dr.md) row "Postgres — weyland core"). Traces live in
+ClickHouse, which is not in that dump. This proves a restored Langfuse accepts its project keys and serves its rows:
+
+[rogueone]
+```
+bash /home/edwardmangini/IdeaProjects/weyland/scripts/pg-app-restore-rehearsal.sh langfuse
+```
+
+It restores `langfuse` from the newest dump into a throwaway pod on mother and starts the live `langfuse-web` image (by
+digest) on it with the live ConfigMap and Secret, so `SALT` (API secret keys are stored hashed with it) and
+`ENCRYPTION_KEY` are live's, and every connection pointed inside the pod. An empty ClickHouse and an empty Valkey run
+beside it: Langfuse will not start without either, nor without a ClickHouse password (a throwaway literal; first run,
+2026-12-13). Both project key pairs in `scripts/.env` (`LANGFUSE_*`, `LANGFUSE_DIFY_*`) must be accepted, and
+projects, prompt names, prompt versions and LLM connections served through them must equal the restored rows. Live is
+not asked: its API is behind Keycloak forward-auth. The LLM connection is only counted; proving its key decrypts would
+take a real model call through Langfuse. Expect `REHEARSAL OK app=langfuse dump=<file> keypairs=2 accepted=2 …` and
+exit 0; exit 1 is `REHEARSAL FAIL <step>: …`, exit 2 means it could not run. `--break` empties `api_keys` and must
+FAIL. About 5 minutes.
+
 ## Ops & security
 
 - **Uptime Kuma monitor** (manual UI step — monitors are UI-managed): add `langfuse.weyland.lab` to the board.

@@ -102,6 +102,24 @@ Webhook** → the Port `glitchtip` data-source ingest URL. **Replicate the alert
 - Alerts evaluate on a **short schedule** (not instant); Port webhook DSs **don't replay** — fire a *new*
   unique error to test the mapping. GlitchTip → Port gotchas also pinned in [Port webhook notes].
 
+## Backup and restore — application-level rehearsal (B273, first run 2026-12-13)
+
+GlitchTip's state is the `glitchtip` database in core Postgres, in the nightly `pg_dumpall` ([dr.md](../dr.md) row
+"Postgres — weyland core"). This proves a restored GlitchTip still does its job, accepting events from the apps:
+
+[rogueone]
+```
+bash /home/edwardmangini/IdeaProjects/weyland/scripts/pg-app-restore-rehearsal.sh glitchtip
+```
+
+It restores `glitchtip` from the newest dump into a throwaway pod on mother (a Postgres sidecar and an empty Valkey on
+127.0.0.1, the dump mounted read-only), starts the live image (by digest) with live's `SECRET_KEY` and all traffic
+denied, and sends one event with the real DSN of each in-cluster sender (Secrets `tool-server-sentry`,
+`dagster-sentry`). Only the key and project id are taken from a DSN, never its host, so nothing reaches live. Expect
+`REHEARSAL OK app=glitchtip dump=<file> dsns=2 accepted=2 …` and exit 0; `REHEARSAL FAIL <step>: …` is exit 1, exit 2
+means it could not run. `--break` empties `projects_projectkey` and must print `REHEARSAL FAIL facts: accepted=0 of
+dsns=2`. About 3 minutes.
+
 ## Pointers
 - Manifests: `k8s/glitchtip/glitchtip.yaml`
 - Apps wired: `services/weyland-tool-server/` (main.py + Dockerfile), `services/weyland-dagster/weyland_pipeline/__init__.py`
