@@ -510,6 +510,38 @@ Python services, exported OTLP → Tempo, so a trace shows what happens *inside*
 
 ---
 
+### Grafana rebuilt from git — application-level rehearsal (B273, first run 2026-12-14)
+
+Grafana's state is reproducible ([dr.md](../dr.md) row "Grafana"): dashboards and datasources are provisioned from git,
+users come back through Keycloak SSO. This proves a rebuild serves what live serves:
+
+[rogueone]
+```
+bash /home/edwardmangini/IdeaProjects/weyland/scripts/grafana-restore-rehearsal.sh
+```
+
+It runs the live `monitoring-grafana` pod template in a throwaway pod on mother, with every image pinned to the digest
+live runs. Its `grafana.db` volume is EMPTY, so the dashboards and datasources can only come from the ConfigMaps the
+sidecars load (live's read-only service account). Its labels are its own, so live's Service never routes to it. It
+can reach only the API server, DNS, the monitoring namespace and TimescaleDB.
+`scripts/lib/grafana-restore-rehearsal/grafana_facts.sh` runs inside live's Grafana and inside the copy, each with its
+own admin environment. The copy passes when it has live's dashboards and datasources by uid, and every datasource's
+health check (a real query against its backend) passes. That also proves the sealed TimescaleDB password still
+connects.
+
+`--break` gives the TimescaleDB datasource a wrong password and must FAIL on its health check.
+
+Not rebuilt, by design: annotations, preferences, and the Grafana MCP's service-account token (the owner re-mints it;
+dr.md row "Grafana" has the command).
+
+**First run, 2026-12-14:** FAIL. The rebuild served 47 of live's 50 dashboards. Three had been imported by hand
+through the UI in June and existed only in `grafana.db`, which has no backup:
+- Istio Control Plane and Istio Mesh, missed when the Istio Service and Workload dashboards moved to git on 2026-11-09;
+- Proxmox via Prometheus.
+
+They were exported to git with their uids kept (`k8s/monitoring/istio-mesh-dashboards.yaml`,
+`pve-exporter-dashboard.yaml`). A dashboard made in the UI is lost on a rebuild until it is exported to git like these.
+
 ## Operational reference
 ```
 # pod status

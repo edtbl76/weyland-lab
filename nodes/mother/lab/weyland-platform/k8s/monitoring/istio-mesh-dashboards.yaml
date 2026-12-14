@@ -1,0 +1,1753 @@
+# Istio Control Plane + Istio Mesh dashboards (B273 / EMA-380, 2026-12-14). Imported by hand through the Grafana UI on
+# 2026-06-18 (grafana.com dashboards 7645 and 7639, Istio 1.28.8), in the same import as the Service + Workload
+# dashboards that istio-dashboards.yaml provisions since 2026-11-09. These two were missed then: they existed solely
+# in grafana.db on PVC monitoring-grafana, which has no backup, and scripts/grafana-restore-rehearsal.sh found them
+# (a rebuild from git served 47 of live's 50 dashboards). Exported from the live Grafana with their uids kept, so
+# existing links still work. A separate ConfigMap: istio-dashboards.yaml is 214 KB, and client-side apply stores the
+# whole object in an annotation capped at 256 KB.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: istio-mesh-grafana-dashboards
+  namespace: monitoring
+  labels:
+    grafana_dashboard: "1"
+data:
+  istio_control_plane_dashboard.json: |-
+    {
+     "annotations": {
+      "list": [
+       {
+        "builtIn": 1,
+        "datasource": {
+         "type": "grafana",
+         "uid": "-- Grafana --"
+        },
+        "enable": true,
+        "hide": true,
+        "iconColor": "rgba(0, 211, 255, 1)",
+        "name": "Annotations & Alerts",
+        "type": "dashboard"
+       }
+      ]
+     },
+     "description": "Istio Control Plane Dashboard version 1.28.8",
+     "editable": true,
+     "fiscalYearStartMonth": 0,
+     "gnetId": 7645,
+     "graphTooltip": 1,
+     "links": [],
+     "panels": [
+      {
+       "collapsed": false,
+       "gridPos": {
+        "h": 1,
+        "w": 24,
+        "x": 0,
+        "y": 0
+       },
+       "id": 1,
+       "panels": [],
+       "title": "Deployed Versions",
+       "type": "row"
+      },
+      {
+       "datasource": {
+        "type": "datasource",
+        "uid": "-- Mixed --"
+       },
+       "description": "Version number of each running instance",
+       "fieldConfig": {
+        "defaults": {
+         "custom": {
+          "fillOpacity": 10,
+          "gradientMode": "hue",
+          "showPoints": "never"
+         }
+        },
+        "overrides": []
+       },
+       "gridPos": {
+        "h": 5,
+        "w": 24,
+        "x": 0,
+        "y": 1
+       },
+       "id": 2,
+       "interval": "5s",
+       "options": {
+        "legend": {
+         "calcs": [],
+         "displayMode": "list"
+        }
+       },
+       "pluginVersion": "v11.0.0",
+       "targets": [
+        {
+         "datasource": {
+          "type": "prometheus",
+          "uid": "$datasource"
+         },
+         "expr": "sum by (tag) (istio_build{component=\"pilot\"})",
+         "legendFormat": "Version ({{tag}})",
+         "refId": "A"
+        }
+       ],
+       "title": "Pilot Versions",
+       "type": "timeseries"
+      },
+      {
+       "collapsed": false,
+       "gridPos": {
+        "h": 1,
+        "w": 24,
+        "x": 0,
+        "y": 1
+       },
+       "id": 3,
+       "panels": [],
+       "title": "Resource Usage",
+       "type": "row"
+      },
+      {
+       "datasource": {
+        "type": "datasource",
+        "uid": "-- Mixed --"
+       },
+       "description": "Memory usage of each running instance",
+       "fieldConfig": {
+        "defaults": {
+         "custom": {
+          "fillOpacity": 10,
+          "gradientMode": "hue",
+          "showPoints": "never"
+         },
+         "unit": "bytes"
+        },
+        "overrides": []
+       },
+       "gridPos": {
+        "h": 10,
+        "w": 6,
+        "x": 0,
+        "y": 2
+       },
+       "id": 4,
+       "interval": "5s",
+       "options": {
+        "legend": {
+         "calcs": [
+          "last",
+          "max"
+         ],
+         "displayMode": "table"
+        }
+       },
+       "pluginVersion": "v11.0.0",
+       "targets": [
+        {
+         "datasource": {
+          "type": "prometheus",
+          "uid": "$datasource"
+         },
+         "expr": "sum by (pod) (container_memory_working_set_bytes{container=\"discovery\",pod=~\"istiod-.*\"})",
+         "legendFormat": "Container ({{pod}})",
+         "refId": "A"
+        },
+        {
+         "datasource": {
+          "type": "prometheus",
+          "uid": "$datasource"
+         },
+         "expr": "sum by (pod) (go_memstats_stack_inuse_bytes{app=\"istiod\"})",
+         "legendFormat": "Stack ({{pod}})",
+         "refId": "B"
+        },
+        {
+         "datasource": {
+          "type": "prometheus",
+          "uid": "$datasource"
+         },
+         "expr": "sum by (pod) (go_memstats_heap_inuse_bytes{app=\"istiod\"})",
+         "legendFormat": "Heap (In Use) ({{pod}})",
+         "refId": "C"
+        },
+        {
+         "datasource": {
+          "type": "prometheus",
+          "uid": "$datasource"
+         },
+         "expr": "sum by (pod) (go_memstats_heap_alloc_bytes{app=\"istiod\"})",
+         "legendFormat": "Heap (Allocated) ({{pod}})",
+         "refId": "D"
+        }
+       ],
+       "title": "Memory Usage",
+       "type": "timeseries"
+      },
+      {
+       "datasource": {
+        "type": "datasource",
+        "uid": "-- Mixed --"
+       },
+       "description": "Details about memory allocations",
+       "fieldConfig": {
+        "defaults": {
+         "custom": {
+          "fillOpacity": 10,
+          "gradientMode": "hue",
+          "showPoints": "never"
+         },
+         "unit": "Bps"
+        },
+        "overrides": [
+         {
+          "matcher": {
+           "id": "byFrameRefID",
+           "options": "B"
+          },
+          "properties": [
+           {
+            "id": "custom.axisPlacement",
+            "value": "right"
+           },
+           {
+            "id": "unit",
+            "value": "c/s"
+           }
+          ]
+         }
+        ]
+       },
+       "gridPos": {
+        "h": 10,
+        "w": 6,
+        "x": 6,
+        "y": 2
+       },
+       "id": 5,
+       "interval": "5s",
+       "options": {
+        "legend": {
+         "calcs": [
+          "last",
+          "max"
+         ],
+         "displayMode": "table"
+        }
+       },
+       "pluginVersion": "v11.0.0",
+       "targets": [
+        {
+         "datasource": {
+          "type": "prometheus",
+          "uid": "$datasource"
+         },
+         "expr": "sum by (pod) (rate(go_memstats_alloc_bytes_total{app=\"istiod\"}[$__rate_interval]))",
+         "legendFormat": "Bytes ({{pod}})",
+         "refId": "A"
+        },
+        {
+         "datasource": {
+          "type": "prometheus",
+          "uid": "$datasource"
+         },
+         "expr": "sum by (pod) (rate(go_memstats_mallocs_total{app=\"istiod\"}[$__rate_interval]))",
+         "legendFormat": "Objects ({{pod}})",
+         "refId": "B"
+        }
+       ],
+       "title": "Memory Allocations",
+       "type": "timeseries"
+      },
+      {
+       "datasource": {
+        "type": "datasource",
+        "uid": "-- Mixed --"
+       },
+       "description": "CPU usage of each running instance",
+       "fieldConfig": {
+        "defaults": {
+         "custom": {
+          "fillOpacity": 10,
+          "gradientMode": "hue",
+          "showPoints": "never"
+         }
+        },
+        "overrides": []
+       },
+       "gridPos": {
+        "h": 10,
+        "w": 6,
+        "x": 12,
+        "y": 2
+       },
+       "id": 6,
+       "interval": "5s",
+       "options": {
+        "legend": {
+         "calcs": [
+          "last",
+          "max"
+         ],
+         "displayMode": "table"
+        }
+       },
+       "pluginVersion": "v11.0.0",
+       "targets": [
+        {
+         "datasource": {
+          "type": "prometheus",
+          "uid": "$datasource"
+         },
+         "expr": "sum by (pod) (irate(container_cpu_usage_seconds_total{container=\"discovery\",pod=~\"istiod-.*\"}[$__rate_interval]))",
+         "legendFormat": "Container ({{pod}})",
+         "refId": "A"
+        }
+       ],
+       "title": "CPU Usage",
+       "type": "timeseries"
+      },
+      {
+       "datasource": {
+        "type": "datasource",
+        "uid": "-- Mixed --"
+       },
+       "description": "Goroutine count for each running instance",
+       "fieldConfig": {
+        "defaults": {
+         "custom": {
+          "fillOpacity": 10,
+          "gradientMode": "hue",
+          "showPoints": "never"
+         }
+        },
+        "overrides": []
+       },
+       "gridPos": {
+        "h": 10,
+        "w": 6,
+        "x": 18,
+        "y": 2
+       },
+       "id": 7,
+       "interval": "5s",
+       "options": {
+        "legend": {
+         "calcs": [
+          "last",
+          "max"
+         ],
+         "displayMode": "table"
+        }
+       },
+       "pluginVersion": "v11.0.0",
+       "targets": [
+        {
+         "datasource": {
+          "type": "prometheus",
+          "uid": "$datasource"
+         },
+         "expr": "sum by (pod) (go_goroutines{app=\"istiod\"})",
+         "legendFormat": "Goroutines ({{pod}})",
+         "refId": "A"
+        }
+       ],
+       "title": "Goroutines",
+       "type": "timeseries"
+      },
+      {
+       "collapsed": false,
+       "gridPos": {
+        "h": 1,
+        "w": 24,
+        "x": 0,
+        "y": 3
+       },
+       "id": 8,
+       "panels": [],
+       "title": "Push Information",
+       "type": "row"
+      },
+      {
+       "datasource": {
+        "type": "datasource",
+        "uid": "-- Mixed --"
+       },
+       "fieldConfig": {
+        "defaults": {
+         "custom": {
+          "drawStyle": "bars",
+          "fillOpacity": 100,
+          "gradientMode": "none",
+          "showPoints": "never",
+          "stacking": {
+           "mode": "normal"
+          }
+         },
+         "unit": "ops"
+        },
+        "overrides": [
+         {
+          "matcher": {
+           "id": "byName",
+           "options": "cds"
+          },
+          "properties": [
+           {
+            "id": "displayName",
+            "value": "Clusters"
+           }
+          ]
+         },
+         {
+          "matcher": {
+           "id": "byName",
+           "options": "eds"
+          },
+          "properties": [
+           {
+            "id": "displayName",
+            "value": "Endpoints"
+           }
+          ]
+         },
+         {
+          "matcher": {
+           "id": "byName",
+           "options": "lds"
+          },
+          "properties": [
+           {
+            "id": "displayName",
+            "value": "Listeners"
+           }
+          ]
+         },
+         {
+          "matcher": {
+           "id": "byName",
+           "options": "rds"
+          },
+          "properties": [
+           {
+            "id": "displayName",
+            "value": "Routes"
+           }
+          ]
+         },
+         {
+          "matcher": {
+           "id": "byName",
+           "options": "nds"
+          },
+          "properties": [
+           {
+            "id": "displayName",
+            "value": "DNS Tables"
+           }
+          ]
+         },
+         {
+          "matcher": {
+           "id": "byName",
+           "options": "istio.io/debug"
+          },
+          "properties": [
+           {
+            "id": "displayName",
+            "value": "Debug"
+           }
+          ]
+         },
+         {
+          "matcher": {
+           "id": "byName",
+           "options": "istio.io/debug/syncz"
+          },
+          "properties": [
+           {
+            "id": "displayName",
+            "value": "Debug"
+           }
+          ]
+         },
+         {
+          "matcher": {
+           "id": "byName",
+           "options": "wads"
+          },
+          "properties": [
+           {
+            "id": "displayName",
+            "value": "Authorization"
+           }
+          ]
+         },
+         {
+          "matcher": {
+           "id": "byName",
+           "options": "wds"
+          },
+          "properties": [
+           {
+            "id": "displayName",
+            "value": "Workloads"
+           }
+          ]
+         },
+         {
+          "matcher": {
+           "id": "byName",
+           "options": "type.googleapis.com/istio.security.Authorization"
+          },
+          "properties": [
+           {
+            "id": "displayName",
+            "value": "Authorizations"
+           }
+          ]
+         },
+         {
+          "matcher": {
+           "id": "byName",
+           "options": "type.googleapis.com/istio.workload.Address"
+          },
+          "properties": [
+           {
+            "id": "displayName",
+            "value": "Addresses"
+           }
+          ]
+         }
+        ]
+       },
+       "gridPos": {
+        "h": 10,
+        "w": 8,
+        "x": 0,
+        "y": 4
+       },
+       "id": 9,
+       "interval": "15s",
+       "options": {
+        "legend": {
+         "calcs": [],
+         "displayMode": "list"
+        }
+       },
+       "pluginVersion": "v11.0.0",
+       "targets": [
+        {
+         "datasource": {
+          "type": "prometheus",
+          "uid": "$datasource"
+         },
+         "expr": "sum by (type) (irate(pilot_xds_pushes[$__rate_interval]))",
+         "legendFormat": "{{type}}",
+         "refId": "A"
+        }
+       ],
+       "title": "XDS Pushes",
+       "type": "timeseries"
+      },
+      {
+       "datasource": {
+        "type": "datasource",
+        "uid": "-- Mixed --"
+       },
+       "description": "Size of each xDS push.\n",
+       "fieldConfig": {
+        "defaults": {
+         "custom": {
+          "fillOpacity": 10,
+          "gradientMode": "hue",
+          "showPoints": "never"
+         }
+        },
+        "overrides": []
+       },
+       "gridPos": {
+        "h": 10,
+        "w": 8,
+        "x": 8,
+        "y": 4
+       },
+       "id": 10,
+       "interval": "5s",
+       "options": {
+        "legend": {
+         "calcs": [
+          "last",
+          "max"
+         ],
+         "displayMode": "table"
+        }
+       },
+       "pluginVersion": "v11.0.0",
+       "targets": [
+        {
+         "datasource": {
+          "type": "prometheus",
+          "uid": "$datasource"
+         },
+         "expr": "sum by (type,event) (rate(pilot_k8s_reg_events[$__rate_interval]))",
+         "legendFormat": "{{event}} {{type}}",
+         "refId": "A"
+        },
+        {
+         "datasource": {
+          "type": "prometheus",
+          "uid": "$datasource"
+         },
+         "expr": "sum by (type,event) (rate(pilot_k8s_cfg_events[$__rate_interval]))",
+         "legendFormat": "{{event}} {{type}}",
+         "refId": "B"
+        },
+        {
+         "datasource": {
+          "type": "prometheus",
+          "uid": "$datasource"
+         },
+         "expr": "sum by (type) (rate(pilot_push_triggers[$__rate_interval]))",
+         "legendFormat": "Push {{type}}",
+         "refId": "C"
+        }
+       ],
+       "title": "Events",
+       "type": "timeseries"
+      },
+      {
+       "datasource": {
+        "type": "datasource",
+        "uid": "-- Mixed --"
+       },
+       "description": "Total number of XDS connections\n",
+       "fieldConfig": {
+        "defaults": {
+         "custom": {
+          "fillOpacity": 10,
+          "gradientMode": "hue",
+          "showPoints": "never"
+         }
+        },
+        "overrides": []
+       },
+       "gridPos": {
+        "h": 10,
+        "w": 8,
+        "x": 16,
+        "y": 4
+       },
+       "id": 11,
+       "interval": "5s",
+       "options": {
+        "legend": {
+         "calcs": [
+          "last",
+          "max"
+         ],
+         "displayMode": "table"
+        }
+       },
+       "pluginVersion": "v11.0.0",
+       "targets": [
+        {
+         "datasource": {
+          "type": "prometheus",
+          "uid": "$datasource"
+         },
+         "expr": "sum(envoy_cluster_upstream_cx_active{cluster_name=\"xds-grpc\"})",
+         "legendFormat": "Connections (client reported)",
+         "refId": "A"
+        },
+        {
+         "datasource": {
+          "type": "prometheus",
+          "uid": "$datasource"
+         },
+         "expr": "sum (pilot_xds)",
+         "legendFormat": "Connections (server reported)",
+         "refId": "B"
+        }
+       ],
+       "title": "Connections",
+       "type": "timeseries"
+      },
+      {
+       "datasource": {
+        "type": "datasource",
+        "uid": "-- Mixed --"
+       },
+       "description": "Number of push errors. Many of these are at least potentional fatal and should be explored in-depth via Istiod logs.\nNote: metrics here do not use rate() to avoid missing transition from \"No series\"; series are not reported if there are no errors at all.\n",
+       "fieldConfig": {
+        "defaults": {
+         "custom": {
+          "fillOpacity": 10,
+          "gradientMode": "hue",
+          "showPoints": "never"
+         }
+        },
+        "overrides": []
+       },
+       "gridPos": {
+        "h": 10,
+        "w": 8,
+        "x": 0,
+        "y": 14
+       },
+       "id": 12,
+       "interval": "5s",
+       "options": {
+        "legend": {
+         "calcs": [
+          "last",
+          "max"
+         ],
+         "displayMode": "table"
+        }
+       },
+       "pluginVersion": "v11.0.0",
+       "targets": [
+        {
+         "datasource": {
+          "type": "prometheus",
+          "uid": "$datasource"
+         },
+         "expr": "sum by (type) (pilot_total_xds_rejects)",
+         "legendFormat": "Rejected Config ({{type}})",
+         "refId": "A"
+        },
+        {
+         "datasource": {
+          "type": "prometheus",
+          "uid": "$datasource"
+         },
+         "expr": "pilot_total_xds_internal_errors",
+         "legendFormat": "Internal Errors",
+         "refId": "B"
+        }
+       ],
+       "title": "Push Errors",
+       "type": "timeseries"
+      },
+      {
+       "datasource": {
+        "type": "datasource",
+        "uid": "-- Mixed --"
+       },
+       "description": "Count of active and pending proxies managed by each instance.\nPending is expected to converge to zero.\n",
+       "gridPos": {
+        "h": 10,
+        "w": 8,
+        "x": 8,
+        "y": 14
+       },
+       "id": 13,
+       "interval": "1m",
+       "options": {
+        "calculation": {
+         "xBuckets": {
+          "mode": "size",
+          "value": "1min"
+         }
+        },
+        "cellGap": 0,
+        "color": {
+         "mode": "scheme",
+         "scheme": "Spectral",
+         "steps": 128
+        },
+        "yAxis": {
+         "decimals": 0,
+         "unit": "s"
+        }
+       },
+       "pluginVersion": "v11.0.0",
+       "targets": [
+        {
+         "datasource": {
+          "type": "prometheus",
+          "uid": "$datasource"
+         },
+         "expr": "sum(rate(pilot_xds_push_time_bucket{}[$__rate_interval])) by (le)",
+         "format": "heatmap",
+         "legendFormat": "{{le}}",
+         "refId": "A"
+        }
+       ],
+       "title": "Push Time",
+       "type": "heatmap"
+      },
+      {
+       "datasource": {
+        "type": "datasource",
+        "uid": "-- Mixed --"
+       },
+       "description": "Size of each xDS push.\n",
+       "gridPos": {
+        "h": 10,
+        "w": 8,
+        "x": 16,
+        "y": 14
+       },
+       "id": 14,
+       "interval": "1m",
+       "options": {
+        "calculation": {
+         "xBuckets": {
+          "mode": "size",
+          "value": "1min"
+         }
+        },
+        "cellGap": 0,
+        "color": {
+         "mode": "scheme",
+         "scheme": "Spectral",
+         "steps": 128
+        },
+        "yAxis": {
+         "decimals": 0,
+         "unit": "bytes"
+        }
+       },
+       "pluginVersion": "v11.0.0",
+       "targets": [
+        {
+         "datasource": {
+          "type": "prometheus",
+          "uid": "$datasource"
+         },
+         "expr": "sum(rate(pilot_xds_config_size_bytes_bucket{}[$__rate_interval])) by (le)",
+         "format": "heatmap",
+         "legendFormat": "{{le}}",
+         "refId": "A"
+        }
+       ],
+       "title": "Push Size",
+       "type": "heatmap"
+      },
+      {
+       "collapsed": false,
+       "gridPos": {
+        "h": 1,
+        "w": 24,
+        "x": 0,
+        "y": 100
+       },
+       "id": 15,
+       "panels": [],
+       "title": "Webhooks",
+       "type": "row"
+      },
+      {
+       "datasource": {
+        "type": "datasource",
+        "uid": "-- Mixed --"
+       },
+       "description": "Rate of XDS push operations, by type. This is incremented on a per-proxy basis.\n",
+       "fieldConfig": {
+        "defaults": {
+         "custom": {
+          "fillOpacity": 10,
+          "gradientMode": "hue",
+          "showPoints": "never"
+         }
+        },
+        "overrides": []
+       },
+       "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 0,
+        "y": 101
+       },
+       "id": 16,
+       "interval": "5s",
+       "options": {
+        "legend": {
+         "calcs": [],
+         "displayMode": "list"
+        }
+       },
+       "pluginVersion": "v11.0.0",
+       "targets": [
+        {
+         "datasource": {
+          "type": "prometheus",
+          "uid": "$datasource"
+         },
+         "expr": "sum (rate(galley_validation_passed[$__rate_interval]))",
+         "legendFormat": "Success",
+         "refId": "A"
+        },
+        {
+         "datasource": {
+          "type": "prometheus",
+          "uid": "$datasource"
+         },
+         "expr": "sum (rate(galley_validation_failed[$__rate_interval]))",
+         "legendFormat": "Failure",
+         "refId": "B"
+        }
+       ],
+       "title": "Validation",
+       "type": "timeseries"
+      },
+      {
+       "datasource": {
+        "type": "datasource",
+        "uid": "-- Mixed --"
+       },
+       "description": "Size of each xDS push.\n",
+       "fieldConfig": {
+        "defaults": {
+         "custom": {
+          "fillOpacity": 10,
+          "gradientMode": "hue",
+          "showPoints": "never"
+         }
+        },
+        "overrides": []
+       },
+       "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 12,
+        "y": 101
+       },
+       "id": 17,
+       "interval": "5s",
+       "options": {
+        "legend": {
+         "calcs": [],
+         "displayMode": "list"
+        }
+       },
+       "pluginVersion": "v11.0.0",
+       "targets": [
+        {
+         "datasource": {
+          "type": "prometheus",
+          "uid": "$datasource"
+         },
+         "expr": "sum (rate(sidecar_injection_success_total[$__rate_interval]))",
+         "legendFormat": "Success",
+         "refId": "A"
+        },
+        {
+         "datasource": {
+          "type": "prometheus",
+          "uid": "$datasource"
+         },
+         "expr": "sum (rate(sidecar_injection_failure_total[$__rate_interval]))",
+         "legendFormat": "Failure",
+         "refId": "B"
+        }
+       ],
+       "title": "Injection",
+       "type": "timeseries"
+      }
+     ],
+     "refresh": "15s",
+     "schemaVersion": 42,
+     "tags": [],
+     "templating": {
+      "list": [
+       {
+        "name": "datasource",
+        "options": [],
+        "query": "prometheus",
+        "type": "datasource"
+       }
+      ]
+     },
+     "time": {
+      "from": "now-30m",
+      "to": "now"
+     },
+     "timepicker": {},
+     "timezone": "utc",
+     "title": "Istio Control Plane Dashboard",
+     "uid": "1813f692a8e4ac77155348d4c7d2fba8",
+     "version": 1,
+     "weekStart": ""
+    }
+  istio_mesh_dashboard.json: |-
+    {
+     "annotations": {
+      "list": [
+       {
+        "builtIn": 1,
+        "datasource": {
+         "type": "grafana",
+         "uid": "-- Grafana --"
+        },
+        "enable": true,
+        "hide": true,
+        "iconColor": "rgba(0, 211, 255, 1)",
+        "name": "Annotations & Alerts",
+        "type": "dashboard"
+       }
+      ]
+     },
+     "description": "Istio Mesh Dashboard version 1.28.8",
+     "editable": true,
+     "fiscalYearStartMonth": 0,
+     "gnetId": 7639,
+     "graphTooltip": 1,
+     "links": [
+      {
+       "asDropdown": false,
+       "includeVars": true,
+       "keepTime": true,
+       "tags": [
+        "3ce50c812b834468cea4e52a35e02f35"
+       ],
+       "title": "Service Dashboard",
+       "type": "dashboards"
+      },
+      {
+       "asDropdown": false,
+       "includeVars": true,
+       "keepTime": true,
+       "tags": [
+        "fe06a478395b51cc61c8d7d7e83e2f22"
+       ],
+       "title": "Workload Dashboard",
+       "type": "dashboards"
+      }
+     ],
+     "panels": [
+      {
+       "collapsed": false,
+       "gridPos": {
+        "h": 1,
+        "w": 24,
+        "x": 0,
+        "y": 0
+       },
+       "id": 1,
+       "panels": [],
+       "title": "Global Traffic",
+       "type": "row"
+      },
+      {
+       "datasource": {
+        "type": "datasource",
+        "uid": "-- Mixed --"
+       },
+       "description": "Total requests in the cluster",
+       "fieldConfig": {
+        "defaults": {
+         "color": {
+          "fixedColor": "blue",
+          "mode": "fixed"
+         },
+         "custom": {
+          "fillOpacity": 10,
+          "gradientMode": "hue",
+          "showPoints": "never"
+         },
+         "unit": "reqps"
+        },
+        "overrides": []
+       },
+       "gridPos": {
+        "h": 5,
+        "w": 6,
+        "x": 0,
+        "y": 1
+       },
+       "id": 2,
+       "interval": "5s",
+       "options": {
+        "legend": {
+         "calcs": [
+          "last",
+          "max"
+         ],
+         "displayMode": "table"
+        }
+       },
+       "pluginVersion": "v11.0.0",
+       "targets": [
+        {
+         "datasource": {
+          "type": "prometheus",
+          "uid": "$datasource"
+         },
+         "expr": "round(sum (rate(istio_requests_total{reporter=~\"source|waypoint\"}[$__rate_interval])), 0.01)",
+         "refId": "A"
+        }
+       ],
+       "title": "Traffic Volume",
+       "type": "stat"
+      },
+      {
+       "datasource": {
+        "type": "datasource",
+        "uid": "-- Mixed --"
+       },
+       "description": "Total success rate of requests in the cluster",
+       "fieldConfig": {
+        "defaults": {
+         "color": {
+          "fixedColor": "blue",
+          "mode": "fixed"
+         },
+         "custom": {
+          "fillOpacity": 10,
+          "gradientMode": "hue",
+          "showPoints": "never"
+         },
+         "unit": "percentunit"
+        },
+        "overrides": []
+       },
+       "gridPos": {
+        "h": 5,
+        "w": 6,
+        "x": 6,
+        "y": 1
+       },
+       "id": 3,
+       "interval": "5s",
+       "options": {
+        "legend": {
+         "calcs": [
+          "last",
+          "max"
+         ],
+         "displayMode": "table"
+        }
+       },
+       "pluginVersion": "v11.0.0",
+       "targets": [
+        {
+         "datasource": {
+          "type": "prometheus",
+          "uid": "$datasource"
+         },
+         "expr": "sum (rate(istio_requests_total{reporter=~\"source|waypoint\",response_code!~\"5..\"}[$__rate_interval])) / sum (rate(istio_requests_total{reporter=~\"source|waypoint\"}[$__rate_interval]))",
+         "refId": "A"
+        }
+       ],
+       "title": "Success Rate",
+       "type": "stat"
+      },
+      {
+       "datasource": {
+        "type": "datasource",
+        "uid": "-- Mixed --"
+       },
+       "description": "Total 4xx requests in in the cluster",
+       "fieldConfig": {
+        "defaults": {
+         "color": {
+          "fixedColor": "blue",
+          "mode": "fixed"
+         },
+         "custom": {
+          "fillOpacity": 10,
+          "gradientMode": "hue",
+          "showPoints": "never"
+         },
+         "unit": "reqps"
+        },
+        "overrides": []
+       },
+       "gridPos": {
+        "h": 5,
+        "w": 6,
+        "x": 12,
+        "y": 1
+       },
+       "id": 4,
+       "interval": "5s",
+       "options": {
+        "legend": {
+         "calcs": [
+          "last",
+          "max"
+         ],
+         "displayMode": "table"
+        }
+       },
+       "pluginVersion": "v11.0.0",
+       "targets": [
+        {
+         "datasource": {
+          "type": "prometheus",
+          "uid": "$datasource"
+         },
+         "expr": "round(sum (rate(istio_requests_total{reporter=~\"source|waypoint\",response_code=~\"4..\"}[$__rate_interval])), 0.01)or vector(0)",
+         "refId": "A"
+        }
+       ],
+       "title": "4xxs",
+       "type": "stat"
+      },
+      {
+       "datasource": {
+        "type": "datasource",
+        "uid": "-- Mixed --"
+       },
+       "description": "Total 5xx requests in in the cluster",
+       "fieldConfig": {
+        "defaults": {
+         "color": {
+          "fixedColor": "blue",
+          "mode": "fixed"
+         },
+         "custom": {
+          "fillOpacity": 10,
+          "gradientMode": "hue",
+          "showPoints": "never"
+         },
+         "unit": "reqps"
+        },
+        "overrides": []
+       },
+       "gridPos": {
+        "h": 5,
+        "w": 6,
+        "x": 18,
+        "y": 1
+       },
+       "id": 5,
+       "interval": "5s",
+       "options": {
+        "legend": {
+         "calcs": [
+          "last",
+          "max"
+         ],
+         "displayMode": "table"
+        }
+       },
+       "pluginVersion": "v11.0.0",
+       "targets": [
+        {
+         "datasource": {
+          "type": "prometheus",
+          "uid": "$datasource"
+         },
+         "expr": "round(sum (rate(istio_requests_total{reporter=~\"source|waypoint\",response_code=~\"5..\"}[$__rate_interval])), 0.01)or vector(0)",
+         "refId": "A"
+        }
+       ],
+       "title": "5xxs",
+       "type": "stat"
+      },
+      {
+       "datasource": {
+        "type": "datasource",
+        "uid": "-- Mixed --"
+       },
+       "description": "Request information for HTTP services",
+       "fieldConfig": {
+        "defaults": {},
+        "overrides": [
+         {
+          "matcher": {
+           "id": "byName",
+           "options": "Value #requests"
+          },
+          "properties": [
+           {
+            "id": "displayName",
+            "value": "Requests"
+           },
+           {
+            "id": "decimals",
+            "value": 2
+           },
+           {
+            "id": "unit",
+            "value": "reqps"
+           }
+          ]
+         },
+         {
+          "matcher": {
+           "id": "byName",
+           "options": "Value #p50"
+          },
+          "properties": [
+           {
+            "id": "displayName",
+            "value": "P50 Latency"
+           },
+           {
+            "id": "decimals",
+            "value": 2
+           },
+           {
+            "id": "unit",
+            "value": "ms"
+           }
+          ]
+         },
+         {
+          "matcher": {
+           "id": "byName",
+           "options": "Value #p90"
+          },
+          "properties": [
+           {
+            "id": "displayName",
+            "value": "P90 Latency"
+           },
+           {
+            "id": "decimals",
+            "value": 2
+           },
+           {
+            "id": "unit",
+            "value": "ms"
+           }
+          ]
+         },
+         {
+          "matcher": {
+           "id": "byName",
+           "options": "Value #p99"
+          },
+          "properties": [
+           {
+            "id": "displayName",
+            "value": "P99 Latency"
+           },
+           {
+            "id": "decimals",
+            "value": 2
+           },
+           {
+            "id": "unit",
+            "value": "ms"
+           }
+          ]
+         },
+         {
+          "matcher": {
+           "id": "byName",
+           "options": "Value #success"
+          },
+          "properties": [
+           {
+            "id": "displayName",
+            "value": "Success Rate"
+           },
+           {
+            "id": "decimals",
+            "value": 2
+           },
+           {
+            "id": "unit",
+            "value": "percentunit"
+           },
+           {
+            "id": "custom.cellOptions",
+            "value": {
+             "type": "color-background"
+            }
+           },
+           {
+            "id": "thresholds",
+            "value": {
+             "mode": "absolute",
+             "steps": [
+              {
+               "color": "red"
+              },
+              {
+               "color": "yellow",
+               "value": "0.95"
+              },
+              {
+               "color": "green",
+               "value": 1
+              }
+             ]
+            }
+           }
+          ]
+         },
+         {
+          "matcher": {
+           "id": "byName",
+           "options": "destination_workload_var"
+          },
+          "properties": [
+           {
+            "id": "displayName",
+            "value": "Workload"
+           }
+          ]
+         },
+         {
+          "matcher": {
+           "id": "byName",
+           "options": "destination_service"
+          },
+          "properties": [
+           {
+            "id": "displayName",
+            "value": "Service"
+           },
+           {
+            "id": "custom.minWidth",
+            "value": 400
+           }
+          ]
+         },
+         {
+          "matcher": {
+           "id": "byName",
+           "options": "destination_workload_namespace"
+          },
+          "properties": [
+           {
+            "id": "custom.hidden",
+            "value": true
+           }
+          ]
+         },
+         {
+          "matcher": {
+           "id": "byName",
+           "options": "destination_workload"
+          },
+          "properties": [
+           {
+            "id": "custom.hidden",
+            "value": true
+           }
+          ]
+         },
+         {
+          "matcher": {
+           "id": "byName",
+           "options": "Time"
+          },
+          "properties": [
+           {
+            "id": "custom.hidden",
+            "value": true
+           }
+          ]
+         }
+        ]
+       },
+       "gridPos": {
+        "h": 16,
+        "w": 24,
+        "y": 10
+       },
+       "id": 6,
+       "interval": "5s",
+       "pluginVersion": "v11.0.0",
+       "targets": [
+        {
+         "datasource": {
+          "type": "prometheus",
+          "uid": "$datasource"
+         },
+         "expr": "label_join(sum by (destination_workload,destination_workload_namespace,destination_service) (rate(istio_requests_total{reporter=~\"source|waypoint\"}[$__rate_interval])), \"destination_workload_var\", \".\", \"destination_workload\", \"destination_workload_namespace\")",
+         "format": "table",
+         "instant": true,
+         "legendFormat": "{{ destination_workload}}.{{ destination_workload_namespace }}",
+         "refId": "requests"
+        },
+        {
+         "datasource": {
+          "type": "prometheus",
+          "uid": "$datasource"
+         },
+         "expr": "label_join(histogram_quantile(0.5, sum by (le,destination_workload,destination_workload_namespace) (rate(istio_request_duration_milliseconds_bucket{reporter=~\"source|waypoint\"}[$__rate_interval]))), \"destination_workload_var\", \".\", \"destination_workload\", \"destination_workload_namespace\")",
+         "format": "table",
+         "instant": true,
+         "legendFormat": "{{ destination_workload}}.{{ destination_workload_namespace }}",
+         "refId": "p50"
+        },
+        {
+         "datasource": {
+          "type": "prometheus",
+          "uid": "$datasource"
+         },
+         "expr": "label_join(histogram_quantile(0.9, sum by (le,destination_workload,destination_workload_namespace) (rate(istio_request_duration_milliseconds_bucket{reporter=~\"source|waypoint\"}[$__rate_interval]))), \"destination_workload_var\", \".\", \"destination_workload\", \"destination_workload_namespace\")",
+         "format": "table",
+         "instant": true,
+         "legendFormat": "{{ destination_workload}}.{{ destination_workload_namespace }}",
+         "refId": "p90"
+        },
+        {
+         "datasource": {
+          "type": "prometheus",
+          "uid": "$datasource"
+         },
+         "expr": "label_join(histogram_quantile(0.99, sum by (le,destination_workload,destination_workload_namespace) (rate(istio_request_duration_milliseconds_bucket{reporter=~\"source|waypoint\"}[$__rate_interval]))), \"destination_workload_var\", \".\", \"destination_workload\", \"destination_workload_namespace\")",
+         "format": "table",
+         "instant": true,
+         "legendFormat": "{{ destination_workload}}.{{ destination_workload_namespace }}",
+         "refId": "p99"
+        },
+        {
+         "datasource": {
+          "type": "prometheus",
+          "uid": "$datasource"
+         },
+         "expr": "label_join(sum by (destination_workload,destination_workload_namespace) (rate(istio_requests_total{reporter=~\"source|waypoint\",response_code!~\"5..\"}[$__rate_interval]))/sum by (destination_workload,destination_workload_namespace) (rate(istio_requests_total{reporter=~\"source|waypoint\"}[$__rate_interval])), \"destination_workload_var\", \".\", \"destination_workload\", \"destination_workload_namespace\")",
+         "format": "table",
+         "instant": true,
+         "legendFormat": "{{ destination_workload}}.{{ destination_workload_namespace }}",
+         "refId": "success"
+        }
+       ],
+       "title": "HTTP/gRPC Workloads",
+       "transformations": [
+        {
+         "id": "merge"
+        }
+       ],
+       "type": "table"
+      },
+      {
+       "datasource": {
+        "type": "datasource",
+        "uid": "-- Mixed --"
+       },
+       "description": "Bytes sent and recieived information for TCP services",
+       "fieldConfig": {
+        "defaults": {},
+        "overrides": [
+         {
+          "matcher": {
+           "id": "byName",
+           "options": "Value #recv"
+          },
+          "properties": [
+           {
+            "id": "displayName",
+            "value": "Bytes Received"
+           },
+           {
+            "id": "decimals",
+            "value": 2
+           },
+           {
+            "id": "unit",
+            "value": "bps"
+           }
+          ]
+         },
+         {
+          "matcher": {
+           "id": "byName",
+           "options": "Value #sent"
+          },
+          "properties": [
+           {
+            "id": "displayName",
+            "value": "Bytes Sent"
+           },
+           {
+            "id": "decimals",
+            "value": 2
+           },
+           {
+            "id": "unit",
+            "value": "bps"
+           }
+          ]
+         },
+         {
+          "matcher": {
+           "id": "byName",
+           "options": "destination_workload_var"
+          },
+          "properties": [
+           {
+            "id": "displayName",
+            "value": "Workload"
+           }
+          ]
+         },
+         {
+          "matcher": {
+           "id": "byName",
+           "options": "destination_service"
+          },
+          "properties": [
+           {
+            "id": "displayName",
+            "value": "Service"
+           },
+           {
+            "id": "custom.minWidth",
+            "value": 400
+           }
+          ]
+         },
+         {
+          "matcher": {
+           "id": "byName",
+           "options": "destination_workload_namespace"
+          },
+          "properties": [
+           {
+            "id": "custom.hidden",
+            "value": true
+           }
+          ]
+         },
+         {
+          "matcher": {
+           "id": "byName",
+           "options": "destination_workload"
+          },
+          "properties": [
+           {
+            "id": "custom.hidden",
+            "value": true
+           }
+          ]
+         },
+         {
+          "matcher": {
+           "id": "byName",
+           "options": "Time"
+          },
+          "properties": [
+           {
+            "id": "custom.hidden",
+            "value": true
+           }
+          ]
+         }
+        ]
+       },
+       "gridPos": {
+        "h": 16,
+        "w": 24,
+        "y": 26
+       },
+       "id": 7,
+       "interval": "5s",
+       "pluginVersion": "v11.0.0",
+       "targets": [
+        {
+         "datasource": {
+          "type": "prometheus",
+          "uid": "$datasource"
+         },
+         "expr": "label_join(sum by (destination_workload,destination_workload_namespace,destination_service) (rate(istio_tcp_received_bytes_total{reporter=~\"source|waypoint\"}[$__rate_interval])), \"destination_workload_var\", \".\", \"destination_workload\", \"destination_workload_namespace\")",
+         "format": "table",
+         "instant": true,
+         "legendFormat": "{{ destination_workload}}.{{ destination_workload_namespace }}",
+         "refId": "recv"
+        },
+        {
+         "datasource": {
+          "type": "prometheus",
+          "uid": "$datasource"
+         },
+         "expr": "label_join(sum by (destination_workload,destination_workload_namespace,destination_service) (rate(istio_tcp_sent_bytes_total{reporter=~\"source|waypoint\"}[$__rate_interval])), \"destination_workload_var\", \".\", \"destination_workload\", \"destination_workload_namespace\")",
+         "format": "table",
+         "instant": true,
+         "legendFormat": "{{ destination_workload}}.{{ destination_workload_namespace }}",
+         "refId": "sent"
+        }
+       ],
+       "title": "TCP Workloads",
+       "transformations": [
+        {
+         "id": "merge"
+        }
+       ],
+       "type": "table"
+      },
+      {
+       "collapsed": false,
+       "gridPos": {
+        "h": 1,
+        "w": 24,
+        "x": 0,
+        "y": 42
+       },
+       "id": 8,
+       "panels": [],
+       "title": "Istio Component Versions",
+       "type": "row"
+      },
+      {
+       "datasource": {
+        "type": "datasource",
+        "uid": "-- Mixed --"
+       },
+       "description": "Version number of each running instance",
+       "fieldConfig": {
+        "defaults": {
+         "custom": {
+          "fillOpacity": 10,
+          "gradientMode": "hue",
+          "showPoints": "never"
+         }
+        },
+        "overrides": []
+       },
+       "gridPos": {
+        "h": 8,
+        "w": 24,
+        "x": 0,
+        "y": 43
+       },
+       "id": 9,
+       "interval": "5s",
+       "options": {
+        "legend": {
+         "calcs": [],
+         "displayMode": "list"
+        }
+       },
+       "pluginVersion": "v11.0.0",
+       "targets": [
+        {
+         "datasource": {
+          "type": "prometheus",
+          "uid": "$datasource"
+         },
+         "expr": "sum by (component,tag) (istio_build)",
+         "legendFormat": "{{component}} ({{tag}})",
+         "refId": "A"
+        }
+       ],
+       "title": "Istio Component Versions",
+       "type": "timeseries"
+      }
+     ],
+     "refresh": "15s",
+     "schemaVersion": 42,
+     "tags": [],
+     "templating": {
+      "list": [
+       {
+        "name": "datasource",
+        "options": [],
+        "query": "prometheus",
+        "type": "datasource"
+       }
+      ]
+     },
+     "time": {
+      "from": "now-30m",
+      "to": "now"
+     },
+     "timepicker": {},
+     "timezone": "utc",
+     "title": "Istio Mesh Dashboard",
+     "uid": "1a9a8ea49444aae205c7737573e894f9",
+     "version": 1,
+     "weekStart": ""
+    }
