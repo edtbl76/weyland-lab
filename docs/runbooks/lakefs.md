@@ -64,9 +64,28 @@ lakeFS keeps no state in the pod, so a restart is safe; writes in progress fail 
 
 ## Restore
 
-The metadata database is in the data-mesh Postgres backup (`pg-backup`, daily) and the objects are in the MinIO
-`lakefs` bucket; both rows are in `docs/dr.md`. Restore the sealed `lakefs-secret` first: without the matching
-`encrypt-key` a restored database cannot be read.
+The metadata database is in the data-mesh Postgres backup (`pg-backup`, daily). The repositories' objects are in
+the MinIO **`datasets`** bucket (`s3://datasets/<repo>`, 325 GB), NOT the small `lakefs` bucket. `datasets` is not in
+the NVMe `minio-backup` mirror: its only second copy is the MinIO replica on timberback. Restore the sealed
+`lakefs-secret` first: without the matching `encrypt-key` a restored database cannot be read.
+
+### Application-level rehearsal (B273, first run 2026-12-14)
+
+[rogueone]
+```
+bash /home/edwardmangini/IdeaProjects/weyland/scripts/pg-app-restore-rehearsal.sh lakefs
+```
+
+It restores the newest `lakefs-*.dump` into a throwaway pod on mother and starts the live image (by digest) on it,
+with live's `encrypt-key` and the **timberback replica** as its object store (the pod's only network). With the real
+key every client uses (Secret `lakefs-creds`), the restored lakeFS must accept it, list the same repositories and
+branches as live (NodePort 30800), and read one object per repository back with a matching checksum.
+
+**Broken run:** `... lakefs --break` gives it a wrong `LAKEFS_AUTH_ENCRYPT_SECRET_KEY`; the stored key cannot be
+decrypted, so the key is refused and the run must FAIL.
+
+**2026-12-14:** dump `lakefs-20261214.dump`, 0 restore errors, key accepted, 3 repos (finance, health, music) and
+3 branches matching live, 3 of 3 objects read back. `--break`: FAIL auth (401).
 
 ## Related
 

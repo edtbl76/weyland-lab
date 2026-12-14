@@ -76,6 +76,33 @@ kubectl -n data-mesh rollout restart deploy/nessie
 kubectl -n data-mesh logs -f deploy/nessie -c nessie
 ```
 
+## Backup and restore — application-level rehearsal (B273, first run 2026-12-14)
+
+Nessie's state is the `nessie` database (the `pg-backup` CronJob's nightly `pg_dump -Fc` on PVC `data-mesh-backup`,
+[dr.md](../dr.md) row "Postgres — data mesh"); the Iceberg files it points at are in MinIO `warehouse`. This proves the
+catalog restores and still points at real files:
+
+[rogueone]
+```
+bash /home/edwardmangini/IdeaProjects/weyland/scripts/pg-app-restore-rehearsal.sh nessie
+```
+
+It restores the newest `nessie-*.dump` into a throwaway pod on mother (a Postgres sidecar on 127.0.0.1) and starts the
+live image (by digest) on it, reading objects from the **MinIO replica on timberback** (owner's choice, 2026-12-14),
+the only network the pod is allowed. Then:
+- every Iceberg table on main loads through the restored Nessie's own Iceberg REST API (Nessie reads each table's
+  metadata file from the replica), and each table's current manifest list is present there (a signed S3 HEAD);
+- live Nessie, asked from inside its own pod, must hold the restored main commit and list the same tables at it.
+
+**Broken run:** `... nessie --break` empties the version store (`TRUNCATE objs2, refs2`) and must FAIL. An empty
+store starts on Nessie's fixed root commit `2e1cfa82…`, which begins every branch's history, so the script refuses
+that commit by name. Otherwise live would answer "in history" with 0 tables.
+
+**2026-12-14:** dump `nessie-20261214.dump`, 0 restore errors, 127 of 127 tables loaded with their manifest lists
+present, the restored commit held by live main with the same 127 tables. `--break`: FAIL on the root commit.
+
+Not covered: a Trino query on top (the catalog and its files are proven; the query engine is not state).
+
 ## Gotchas
 
 - **Meshed, or Postgres resets the JDBC connection** ([[postgres-strict-needs-mesh]]).

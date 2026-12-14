@@ -18,9 +18,12 @@ API, against live too, and compare the lines. It prints exactly one of:
 It decides nothing (exit 0 whenever it printed a line; 2 on a bad command line) and never prints the credential.
 """
 
+from __future__ import annotations  # it also runs in live Nessie's pod, which has Python 3.9
+
 import argparse
 import base64
 import hashlib
+import hmac
 import json
 import os
 import sys
@@ -45,6 +48,9 @@ KC_FINGERPRINTED = ("grafana", "open-webui")  # their secrets are also sealed in
 UNLEASH_SHIP_FLAG = "weyland-ship-enabled"  # the deploy gate scripts/ship-images.sh reads
 TOOL_SERVER_QUERY = "How is the core Postgres database backed up and restored?"  # any question the corpus answers
 TOOL_SERVER_LIMIT = 5
+NESSIE_PAGE = 500
+BASIC = "Basic "  # the HTTP Basic auth scheme prefix
+S3_REGION = "us-east-1"  # the region MinIO and its replica are configured with
 
 
 class AuthRefused(Exception):
@@ -63,6 +69,7 @@ class _Api:
         self.scheme = scheme
         self.last = ""  # the path being fetched, so a failure names its endpoint
         self.lines: list[str] = []  # every credential line (Uptime Kuma: one push URL or token per line)
+        self.at = ""  # nessie --at: list live main at this commit instead of checking the restored app
 
     def get(self, path: str, token: str | None = None):
         self.last = path
@@ -79,6 +86,14 @@ class _Api:
         with urllib.request.urlopen(req, timeout=timeout) as resp:  # noqa: S310 - the URL is the rehearsal's own
             body = resp.read()
         return json.loads(body) if body else None
+
+    def raw(self, path: str, token: str | None = None) -> bytes:
+        """The body as bytes (an object's content), never parsed."""
+        self.last = path
+        tok = self.token if token is None else token
+        req = urllib.request.Request(self.base + path, headers={self.header: f"{self.scheme}{tok}"})
+        with urllib.request.urlopen(req, timeout=TIMEOUT) as resp:  # noqa: S310 - the URL is the rehearsal's own
+            return resp.read()
 
     def readable(self, path: str) -> bool:
         """True when the path answers 200 with a body; the body is raw bytes (a file), so it is not parsed."""
@@ -318,7 +333,7 @@ def langfuse(api: _Api) -> dict:
     checked against the hash salted with SALT) reaches its project's prompts and LLM connections."""
     if len(api.lines) % 2:
         raise RuntimeError("langfuse_needs_public_and_secret_key_lines_in_pairs")
-    api.scheme = "Basic "
+    api.scheme = BASIC
     accepted, projects, names, versions, connections = 0, set(), 0, 0, 0
     for i in range(0, len(api.lines), 2):
         token = base64.b64encode(f"{api.lines[i]}:{api.lines[i + 1]}".encode()).decode()
@@ -410,6 +425,131 @@ def weyland(api: _Api) -> dict:
             "latest_run": runs[0]["id"] if runs else "none", "leaderboard_models": len(board)}
 
 
+def _hmac(key: bytes, msg: str) -> bytes:
+    return hmac.new(key, msg.encode(), hashlib.sha256).digest()
+
+
+def _s3_present(endpoint: str, access: str, secret: str, location: str) -> bool:
+    """HEAD one object (`s3://bucket/key`), path-style and signed with AWS SigV4, standard library only."""
+    path = "/" + urllib.parse.quote(location[len("s3://"):], safe="/-_.~")
+    host = urllib.parse.urlsplit(endpoint).netloc
+    stamp = time.strftime("%Y%m%dT%H%M%SZ", time.gmtime())
+    day = stamp[:8]
+    payload = hashlib.sha256(b"").hexdigest()
+    signed = "host;x-amz-content-sha256;x-amz-date"
+    canonical = "\n".join(["HEAD", path, "", f"host:{host}", f"x-amz-content-sha256:{payload}",
+                           f"x-amz-date:{stamp}", "", signed, payload])
+    scope = f"{day}/{S3_REGION}/s3/aws4_request"
+    to_sign = "\n".join(["AWS4-HMAC-SHA256", stamp, scope, hashlib.sha256(canonical.encode()).hexdigest()])
+    key = _hmac(_hmac(_hmac(_hmac(f"AWS4{secret}".encode(), day), S3_REGION), "s3"), "aws4_request")
+    signature = hmac.new(key, to_sign.encode(), hashlib.sha256).hexdigest()
+    headers = {"x-amz-date": stamp, "x-amz-content-sha256": payload,
+               "Authorization": f"AWS4-HMAC-SHA256 Credential={access}/{scope}, SignedHeaders={signed}, "
+                                f"Signature={signature}"}
+    req = urllib.request.Request(endpoint.rstrip("/") + path, method="HEAD", headers=headers)
+    try:
+        with urllib.request.urlopen(req, timeout=TIMEOUT) as resp:  # noqa: S310 - the rehearsal's replica
+            return resp.status == 200
+    except urllib.error.HTTPError:
+        return False
+
+
+def _nessie_tables(api: _Api, ref: str) -> list:
+    """Every Iceberg table entry on `ref`, across pages."""
+    tables: list = []
+    token = ""
+    for _ in range(MAX_PAGES):
+        body = api.get(f"/api/v2/trees/{ref}/entries?content=true&max-records={NESSIE_PAGE}{token}") or {}
+        tables += [e for e in body.get("entries") or [] if e.get("type") == "ICEBERG_TABLE"]
+        if not body.get("hasMore"):
+            return tables
+        token = "&token=" + urllib.parse.quote(body["token"])
+    raise RuntimeError(f"entries_more_than_{MAX_PAGES}_pages")
+
+
+def _nessie_manifest_list(api: _Api, elements: list) -> str:
+    """Load one table through Nessie's own Iceberg REST API (Nessie reads its metadata file from object storage) and
+    return its current snapshot's manifest list ("" when there is no snapshot)."""
+    ns = urllib.parse.quote("\x1f".join(elements[:-1]), safe="")
+    meta = api.get(f"/iceberg/v1/main/namespaces/{ns}/tables/{urllib.parse.quote(elements[-1], safe='')}")["metadata"]
+    current = meta.get("current-snapshot-id")
+    return next((s["manifest-list"] for s in meta.get("snapshots") or [] if s["snapshot-id"] == current), "")
+
+
+def nessie(api: _Api) -> dict:
+    """Restored (lines: S3 access key, secret key, replica endpoint): main's hash, its tables, each table loaded
+    through Nessie's Iceberg REST API, and each manifest list HEADed on the replica. With --at HASH (live, no lines):
+    the tables on live main at that commit, or `in_history=no` when live main does not hold it."""
+    if api.at:
+        try:
+            tables = _nessie_tables(api, f"main%40{api.at}")
+        except urllib.error.HTTPError as exc:
+            if exc.code in (400, 404, 409):
+                return {"in_history": "no"}
+            raise
+        return {"in_history": "yes", "tables": len(tables),
+                "table_keys": _digest(".".join(t["name"]["elements"]) for t in tables)}
+    if len(api.lines) < 3:
+        raise RuntimeError("nessie_needs_s3_key_secret_and_endpoint_lines")
+    access, secret, endpoint = api.lines[:3]
+    main = next(r for r in api.get("/api/v2/trees")["references"] if r["name"] == "main")
+    tables = _nessie_tables(api, "main")
+    loaded = present = 0
+    for t in tables:
+        try:
+            manifest = _nessie_manifest_list(api, t["name"]["elements"])
+        except urllib.error.HTTPError:
+            continue
+        loaded += 1
+        if manifest and _s3_present(endpoint, access, secret, manifest):
+            present += 1
+    return {"main_hash": main["hash"], "tables": len(tables),
+            "table_keys": _digest(".".join(t["name"]["elements"]) for t in tables),
+            "tables_loaded": loaded, "manifests_present": present}
+
+
+def _lakefs_object_readable(api: _Api, repo: str, branch: str) -> bool:
+    """The first object on the branch, read back through lakeFS: its bytes must match lakeFS's own checksum (an MD5,
+    or for a multipart upload `<md5>-<parts>`, where only the size can be checked)."""
+    found = (api.get(f"/api/v1/repositories/{repo}/refs/{branch}/objects/ls?amount=1") or {}).get("results") or []
+    if not found:
+        return False
+    obj = found[0]
+    try:
+        body = api.raw(f"/api/v1/repositories/{repo}/refs/{branch}/objects?path={urllib.parse.quote(obj['path'])}")
+    except urllib.error.HTTPError:
+        return False
+    if "-" in obj["checksum"]:
+        return len(body) == obj["size_bytes"]
+    return hashlib.md5(body, usedforsecurity=False).hexdigest() == obj["checksum"]  # lakeFS's own checksum
+
+
+def lakefs(api: _Api) -> dict:
+    """lines: the access key id, then its secret (Secret lakefs-creds, the key every lakeFS client uses). A restored
+    database that does not hold the key, or cannot decrypt it with LAKEFS_AUTH_ENCRYPT_SECRET_KEY, refuses it."""
+    if len(api.lines) < 2:
+        raise RuntimeError("lakefs_needs_an_access_key_line_and_a_secret_line")
+    api.token = base64.b64encode(f"{api.lines[0]}:{api.lines[1]}".encode()).decode()
+    try:
+        body = api.get("/api/v1/repositories?amount=1000")
+    except urllib.error.HTTPError as exc:
+        if exc.code in (401, 403):
+            raise AuthRefused(exc.code) from None
+        raise
+    if (body.get("pagination") or {}).get("has_more"):
+        raise RuntimeError("repositories_more_than_one_page")
+    repos = body["results"]
+    branches, readable = [], 0
+    for r in repos:
+        found = api.get(f"/api/v1/repositories/{r['id']}/branches?amount=1000")
+        if (found.get("pagination") or {}).get("has_more"):
+            raise RuntimeError(f"{r['id']}_branches_more_than_one_page")
+        branches += [f"{r['id']}/{b['id']}" for b in found["results"]]
+        readable += _lakefs_object_readable(api, r["id"], r["default_branch"])
+    return {"repos": len(repos), "repo_names": _digest(f"{r['id']}:{r['storage_namespace']}" for r in repos),
+            "branches": len(branches), "branch_names": _digest(branches), "objects_readable": readable}
+
+
 APPS = {
     # app: (health path, the call that proves the credential, collector, auth header, header value prefix)
     "woodpecker": ("/healthz", "/api/user", woodpecker, "Authorization", BEARER),
@@ -421,11 +561,14 @@ APPS = {
     "keycloak": ("/realms/master", None, keycloak, "Authorization", BEARER),  # signs in itself (a password grant)
     "unleash": (HEALTH, "/api/admin/projects", unleash, "Authorization", ""),  # the raw token, no scheme
     "glitchtip": ("/", None, glitchtip, "X-Unused", ""),  # each DSN carries its own key
-    "langfuse": ("/api/public/health", None, langfuse, "Authorization", "Basic "),  # one key pair per project
+    "langfuse": ("/api/public/health", None, langfuse, "Authorization", BASIC),  # one key pair per project
     "superset": (HEALTH, None, superset, "Authorization", BEARER),  # signs in itself (the db provider)
     "lightdash": ("/api/v1/health", "/api/v1/org/projects", lightdash, "Authorization", "ApiKey "),
     "weyland": ("/ready", None, weyland, "X-Unused", ""),  # /ready: the embedding model and the pgvector index
+    "nessie": ("/api/v2/config", None, nessie, "X-Unused", ""),  # no auth; S3 lines only for the restored side
+    "lakefs": ("/_health", None, lakefs, "Authorization", BASIC),  # signs in itself (Basic key:secret)
 }
+OPTIONAL_CREDENTIAL = {"nessie"}  # its --at (live) check takes none
 NO_CREDENTIAL = {"mlflow", "weyland"}  # no auth on either (their NodePorts admit rogueone only)
 
 
@@ -443,12 +586,13 @@ def _healthy(base: str, path: str, wait: float) -> bool:
         time.sleep(1)
 
 
-def _facts(app: str, base: str, lines: list[str], wait: float) -> str:
+def _facts(app: str, base: str, lines: list[str], wait: float, at: str = "") -> str:
     health, auth_path, collect, header, scheme = APPS[app]
     if not _healthy(base, health, wait):
         return "facts: start=fail"
     api = _Api(base, lines[0], header, scheme)
     api.lines = lines
+    api.at = at
     try:
         if auth_path:
             api.get(auth_path)
@@ -474,6 +618,7 @@ def main(argv=None, stdin=sys.stdin, stdout=sys.stdout) -> int:
     parser.add_argument("base_url")
     parser.add_argument("--wait", type=float, default=180)
     parser.add_argument("--token-env", default="")
+    parser.add_argument("--at", default="", help="nessie: list live main at this commit hash")
     args = parser.parse_args(argv)
     if args.app not in APPS:
         print(f"facts.py: unknown app {args.app!r} (known: {', '.join(sorted(APPS))})", file=sys.stderr)
@@ -485,10 +630,12 @@ def main(argv=None, stdin=sys.stdin, stdout=sys.stdout) -> int:
     else:
         lines = [ln.strip() for ln in stdin.read().splitlines()]
     lines = [ln for ln in lines if ln]
+    if not lines and args.app in OPTIONAL_CREDENTIAL:
+        lines = ["none"]
     if not lines:
         print(f"facts.py: no credential ({'env ' + args.token_env if args.token_env else 'stdin'})", file=sys.stderr)
         return 2
-    print(_facts(args.app, args.base_url, lines, args.wait), file=stdout, flush=True)
+    print(_facts(args.app, args.base_url, lines, args.wait, args.at), file=stdout, flush=True)
     return 0
 
 

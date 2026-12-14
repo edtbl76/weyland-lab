@@ -13,9 +13,13 @@ restored APP serves, behind its own credential:
 Response shapes are copied from the live APIs (Unleash 8.0.1, Langfuse 3.227, GlitchTip 6.2), observed 2026-12-13.
 """
 import base64
+import hashlib
+import http.server
+import io
 import json
 import os
 import sys
+import threading
 import urllib.parse
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -423,3 +427,198 @@ def test_weyland_search_with_no_chunks_reports_zero_hits():
     finally:
         srv.shutdown()
     assert _kv(out)["search_hits"] == "0"
+
+
+# ── Nessie (data mesh) ────────────────────────────────────────────────────────────────────────────────────────────────
+NS_HASH = "e8040b2fbba35924d18e64adcc2f403d66106eabefe19f4f6357c7cfe8165bb9"
+S3_KEY, S3_SECRET = "s3-key-not-real", "s3-secret-not-real"
+
+
+def _nessie(tables=3, broken_load=(), missing_manifest=(), at_ok=True, s3_seen=None):
+    """Shapes from live Nessie 0.107.9 (2026-12-14): /api/v2/trees, entries with a paging token, the Iceberg REST
+    load, and `main%40<hash>` for a commit on main. The S3 side is a HEAD per manifest list, SigV4-signed."""
+    s3_seen = [] if s3_seen is None else s3_seen
+    names = [["analytics", f"t{i}"] for i in range(tables)]
+
+    def entry(n):
+        return {"type": "ICEBERG_TABLE", "name": {"elements": n},
+                "content": {"type": "ICEBERG_TABLE", "metadataLocation": f"s3://warehouse/{n[0]}/{n[1]}/m.json"}}
+
+    def get(path, headers):
+        if path == "/api/v2/trees":
+            return 200, {"references": [{"type": "BRANCH", "name": "main", "hash": NS_HASH}], "hasMore": False}
+        if path.startswith(f"/api/v2/trees/main%40{NS_HASH}/entries") or path.startswith("/api/v2/trees/main/entries"):
+            if "%40" in path and not at_ok:  # live: a hash that is not on main
+                return 404, {"message": "not found"}
+            page2 = "token=p2" in path
+            rows = [entry(n) for n in (names[2:] if page2 else names[:2])]
+            if not page2:
+                rows.append({"type": "NAMESPACE", "name": {"elements": ["analytics"]}})
+            return 200, {"entries": rows, "hasMore": not page2 and tables > 2, "token": None if page2 else "p2"}
+        if path.startswith("/iceberg/v1/main/namespaces/"):
+            t = path.rsplit("/", 1)[1]
+            if t in broken_load:
+                return 500, {"error": {"message": "cannot read metadata"}}
+            return 200, {"metadata-location": "x", "metadata": {"current-snapshot-id": 7, "snapshots": [
+                {"snapshot-id": 7, "manifest-list": f"s3://warehouse/analytics/{t}/snap-7.avro"}]}}
+        return 404, None
+
+    class S3(http.server.BaseHTTPRequestHandler):
+        def log_message(self, *_):
+            pass
+
+        def do_HEAD(self):
+            s3_seen.append((self.path, self.headers.get("Authorization", "")))
+            ok = not any(f"/{t}/" in self.path for t in missing_manifest)
+            self.send_response(200 if ok else 404)
+            self.end_headers()
+
+    s3 = http.server.ThreadingHTTPServer(("127.0.0.1", 0), S3)
+    threading.Thread(target=s3.serve_forever, daemon=True).start()
+    srv, url = _serve(get, health="/api/v2/config")
+    return srv, url, s3, f"http://127.0.0.1:{s3.server_address[1]}"
+
+
+def test_nessie_every_table_loads_and_its_manifest_list_is_present():
+    seen = []
+    srv, url, s3, s3url = _nessie(s3_seen=seen)
+    try:
+        code, out = _run("nessie", url, [S3_KEY, S3_SECRET, s3url])
+    finally:
+        srv.shutdown()
+        s3.shutdown()
+    assert code == 0
+    kv = _kv(out)
+    assert kv["main_hash"] == NS_HASH
+    assert kv["tables"] == "3"  # across both pages; namespaces are not tables
+    assert len(kv["table_keys"]) == 12
+    assert kv["tables_loaded"] == "3"
+    assert kv["manifests_present"] == "3"
+    assert seen[0][0] == "/warehouse/analytics/t0/snap-7.avro"
+    assert seen[0][1].startswith("AWS4-HMAC-SHA256 Credential=s3-key-not-real/")  # SigV4-signed, the key id only
+    assert S3_SECRET not in out
+
+
+def test_nessie_table_that_does_not_load_or_lost_its_manifest_is_a_fact():
+    srv, url, s3, s3url = _nessie(broken_load=("t1",), missing_manifest=("t2",))
+    try:
+        _, out = _run("nessie", url, [S3_KEY, S3_SECRET, s3url])
+    finally:
+        srv.shutdown()
+        s3.shutdown()
+    kv = _kv(out)
+    assert kv["tables_loaded"] == "2"
+    assert kv["manifests_present"] == "1"
+
+
+def test_nessie_at_a_hash_lists_live_tables_at_that_commit_without_credentials():
+    srv, url, s3, _ = _nessie()
+    try:
+        out = io.StringIO()
+        code = facts.main(["nessie", url, "--wait", "2", "--at", NS_HASH], stdin=io.StringIO(""), stdout=out)
+    finally:
+        srv.shutdown()
+        s3.shutdown()
+    assert code == 0
+    kv = _kv(out.getvalue())
+    assert kv["in_history"] == "yes"
+    assert kv["tables"] == "3"
+    assert len(kv["table_keys"]) == 12
+    assert "tables_loaded" not in kv  # live is only listed at that commit, never loaded
+
+
+def test_nessie_at_a_hash_not_on_live_main_says_so():
+    srv, url, s3, _ = _nessie(at_ok=False)
+    try:
+        out = io.StringIO()
+        facts.main(["nessie", url, "--wait", "2", "--at", NS_HASH], stdin=io.StringIO(""), stdout=out)
+    finally:
+        srv.shutdown()
+        s3.shutdown()
+    assert _kv(out.getvalue())["in_history"] == "no"
+
+
+# ── lakeFS (data mesh) ────────────────────────────────────────────────────────────────────────────────────────────────
+LK_KEY, LK_SECRET = "AKIA-lakefs-not-real", "lakefs-secret-not-real"
+LK_BODY = b"arrow-bytes-not-real"
+
+
+def _lakefs(key=LK_KEY, corrupt=()):
+    md5 = hashlib.md5(LK_BODY).hexdigest()  # noqa: S324 - lakeFS's own checksum is an MD5
+    repos = ["finance", "health"]
+
+    def get(path, headers):
+        if headers.get("Authorization") != "Basic " + base64.b64encode(f"{key}:{LK_SECRET}".encode()).decode():
+            return 401, {"message": "error authenticating request"}
+        p = urllib.parse.urlsplit(path)
+        if p.path == "/api/v1/repositories":
+            return 200, {"pagination": {"has_more": False}, "results": [
+                {"id": r, "default_branch": "main", "storage_namespace": f"s3://datasets/{r}"} for r in repos]}
+        for r in repos:
+            if p.path == f"/api/v1/repositories/{r}/branches":
+                return 200, {"pagination": {"has_more": False}, "results": [{"id": "main", "commit_id": "c1"}]}
+            if p.path == f"/api/v1/repositories/{r}/refs/main/objects/ls":
+                return 200, {"pagination": {"has_more": True}, "results": [
+                    {"path": "arrow/a.arrow", "checksum": md5, "size_bytes": len(LK_BODY)}]}
+        return 404, None
+
+    class Handler(http.server.BaseHTTPRequestHandler):
+        def log_message(self, *_):
+            pass
+
+        def do_GET(self):
+            p = urllib.parse.urlsplit(self.path)
+            if p.path == "/_health":
+                self.send_response(204)
+                self.end_headers()
+                return
+            for r in repos:
+                if p.path == f"/api/v1/repositories/{r}/refs/main/objects":
+                    body = b"corrupted" if r in corrupt else LK_BODY
+                    self.send_response(200)
+                    self.end_headers()
+                    self.wfile.write(body)
+                    return
+            status, body = get(self.path, self.headers)
+            data = json.dumps(body).encode() if body is not None else b""
+            self.send_response(status)
+            self.send_header("Content-Type", "application/json")
+            self.end_headers()
+            self.wfile.write(data)
+
+    srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    return srv, f"http://127.0.0.1:{srv.server_address[1]}"
+
+
+def test_lakefs_real_key_lists_repos_and_branches_and_reads_one_object_per_repo():
+    srv, url = _lakefs()
+    try:
+        code, out = _run("lakefs", url, [LK_KEY, LK_SECRET])
+    finally:
+        srv.shutdown()
+    assert code == 0
+    kv = _kv(out)
+    assert kv["repos"] == "2"
+    assert len(kv["repo_names"]) == 12
+    assert kv["branches"] == "2"
+    assert kv["objects_readable"] == "2"
+    assert LK_SECRET not in out
+
+
+def test_lakefs_object_whose_bytes_do_not_match_its_checksum_is_not_readable():
+    srv, url = _lakefs(corrupt=("health",))
+    try:
+        _, out = _run("lakefs", url, [LK_KEY, LK_SECRET])
+    finally:
+        srv.shutdown()
+    assert _kv(out)["objects_readable"] == "1"
+
+
+def test_lakefs_key_the_restored_db_cannot_decrypt_is_auth_fail():
+    srv, url = _lakefs(key="AKIA-other")
+    try:
+        _, out = _run("lakefs", url, [LK_KEY, LK_SECRET])
+    finally:
+        srv.shutdown()
+    assert out.strip() == "facts: auth=fail:401"

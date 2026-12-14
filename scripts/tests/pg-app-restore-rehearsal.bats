@@ -12,12 +12,17 @@ setup() {
   cat > "$T/bin/kubectl" <<'SH'
 #!/bin/sh
 case "$*" in
+  *"exec -i deploy/nessie"*) cat > "$STUB_DIR/live-at-stdin"; echo "$*" > "$STUB_DIR/live-at-args"; printf '%s\n' "${STUB_LIVE_AT-facts: auth=ok in_history=yes tables=127 table_keys=k}";;
   *" exec "*) cat > "$STUB_DIR/exec-stdin"; printf '%s\n' "${STUB_RESTORED-facts: auth=ok keys=3 key_aliases=a vks=3 accepted=3 vk_access=v}";;
   *"get secret keycloak-secret"*) printf 'kc-admin-not-real\nkc-pass-not-real\n';;
   *"get secret unleash-secret"*) printf '%s' "${STUB_UNLEASH-*:*.unleash-admin-not-real}";;
   *"get secret dagster-sentry"*) printf 'http://dsnkey1notreal@glitchtip.weyland.svc.cluster.local:8000/2';;
   *"get secret tool-server-sentry"*) printf 'http://dsnkey2notreal@glitchtip.weyland.svc.cluster.local:8000/1';;
   *"create secret"*) cat > "$STUB_DIR/run-secret"; echo "$*" > "$STUB_DIR/run-secret-args";;
+  *"get secret minio-creds"*) printf 'root-user-not-real\nroot-pass-not-real\n';;
+  *"get secret lakefs-creds"*) printf 'AKIA-lakefs-not-real\nlakefs-secret-not-real\n';;
+  *"get pv"*) printf '%s' '/var/lib/rancher/k3s/storage/pvc-1_data-mesh_data-mesh-backup';;
+  *"get svc minio-replica"*) printf '%s' "${STUB_REPLICA_IP-10.43.134.157}";;
   *"get secret"*) printf '%s' "${STUB_SEALED-sealed-not-real}";;
   *imageID*) printf '%s' "${STUB_IMAGE-ghcr.io/berriai/litellm@sha256:aaaa}";;
   *"status.phase"*) printf '%s' "${STUB_PHASE:-Running}";;
@@ -420,6 +425,87 @@ W_OK='facts: auth=ok search_limit=5 search_hits=5 search_sources=s latest_run=57
     run bash "$SCRIPT" weyland --break
   [ "$status" -eq 1 ]
   [[ "$output" == *"REHEARSAL FAIL facts: search_hits=0 of search_limit=5"* ]]
+}
+
+NESSIE_ROOT=2e1cfa82b035c26cbbbdae632cea070514eb8b773f616aaeaf668e2f0be8f10d
+N_LOG='dump: nessie-20261213.dump (x)\nrestore errors: 0\n'
+N_OK='facts: auth=ok main_hash=abc123 tables=127 table_keys=k tables_loaded=127 manifests_present=127'
+
+@test "nessie: the -Fc dump from data-mesh-backup, objects from the timberback replica; live main holds the commit" {
+  STUB_IMAGE='ghcr.io/projectnessie/nessie@sha256:5555' STUB_PGLOG="$N_LOG" STUB_RESTORED="$N_OK" run bash "$SCRIPT" nessie
+  [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+  [[ "$output" == *"REHEARSAL OK app=nessie"*"manifests_present=127"* ]]
+  grep -q 'namespace: data-mesh' "$T/applied.yaml"
+  grep -q 'path: /var/lib/rancher/k3s/storage/pvc-1_data-mesh_data-mesh-backup' "$T/applied.yaml"
+  grep -q '{ name: DUMP_FORMAT, value: custom }' "$T/applied.yaml"
+  # the one egress hole: the replica's MinIO, port 9000 (no DNS: its ClusterIP is written in)
+  grep -q 'namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: minio } }' "$T/applied.yaml"
+  grep -q 'podSelector: { matchLabels: { app: minio-replica } }' "$T/applied.yaml"
+  grep -q "NESSIE_CATALOG_SERVICE_S3_DEFAULT_OPTIONS_ENDPOINT, value: 'http://10.43.134.157:9000/'" "$T/applied.yaml"
+  # the replica's root credential: a Secret made for this run (stdin), and the checker's stdin; never the manifest
+  grep -q 'root-user-not-real' "$T/run-secret"
+  run grep -c 'not-real' "$T/applied.yaml"
+  [ "$output" = "0" ]
+  [ "$(sed -n 1p "$T/exec-stdin")" = root-user-not-real ]
+  [ "$(sed -n 3p "$T/exec-stdin")" = 'http://10.43.134.157:9000' ]
+  grep -q -- '--at abc123' "$T/live-at-args"   # live is asked about the restored commit, from inside its own pod
+}
+
+@test "nessie: a restored commit live main does not hold is a FAIL" {
+  STUB_IMAGE='ghcr.io/projectnessie/nessie@sha256:5555' STUB_PGLOG="$N_LOG" STUB_RESTORED="$N_OK" \
+    STUB_LIVE_AT='facts: auth=ok in_history=no' run bash "$SCRIPT" nessie
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"REHEARSAL FAIL history: live main does not hold the restored commit abc123"* ]]
+}
+
+@test "nessie: tables at that commit that differ from live are a FAIL" {
+  STUB_IMAGE='ghcr.io/projectnessie/nessie@sha256:5555' STUB_PGLOG="$N_LOG" STUB_RESTORED="$N_OK" \
+    STUB_LIVE_AT='facts: auth=ok in_history=yes tables=126 table_keys=k' run bash "$SCRIPT" nessie
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"REHEARSAL FAIL facts: tables restored=127 live=126"* ]]
+}
+
+@test "nessie: a manifest list missing from the replica is a FAIL" {
+  STUB_IMAGE='ghcr.io/projectnessie/nessie@sha256:5555' STUB_PGLOG="$N_LOG" \
+    STUB_RESTORED='facts: auth=ok main_hash=abc123 tables=127 table_keys=k tables_loaded=127 manifests_present=120' \
+    run bash "$SCRIPT" nessie
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"REHEARSAL FAIL facts: manifests_present=120 of tables=127"* ]]
+}
+
+@test "nessie --break empties its version store: its main is Nessie's empty root commit, a FAIL" {
+  STUB_IMAGE='ghcr.io/projectnessie/nessie@sha256:5555' STUB_PGLOG="${N_LOG}--break: ran TRUNCATE objs2, refs2\n" \
+    STUB_RESTORED="facts: auth=ok main_hash=${NESSIE_ROOT} tables=0 table_keys=e tables_loaded=0 manifests_present=0" \
+    STUB_LIVE_AT='facts: auth=ok in_history=yes tables=0 table_keys=e' run bash "$SCRIPT" nessie --break
+  # observed 2026-12-14: an emptied store starts on Nessie's root commit, which begins EVERY branch's history, so live
+  # answers in_history=yes (0 tables). The root is refused by name, before live is asked.
+  [ "$status" -eq 1 ]
+  grep -q 'TRUNCATE objs2, refs2' "$T/applied.yaml"
+  [[ "$output" == *"REHEARSAL FAIL history: the restored main is Nessie's empty root commit"* ]]
+  [ ! -f "$T/live-at-args" ]
+}
+
+LK_OK='facts: auth=ok repos=3 repo_names=r branches=3 branch_names=b objects_readable=3'
+
+@test "lakefs: the real key from lakefs-creds, live via its NodePort; one object per repo read back from the replica" {
+  STUB_IMAGE='treeverse/lakefs@sha256:6666' STUB_PGLOG='dump: lakefs-20261213.dump (x)\nrestore errors: 0\n' \
+    STUB_LIVE="$LK_OK" STUB_RESTORED="$LK_OK" run bash "$SCRIPT" lakefs
+  [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+  [[ "$output" == *"REHEARSAL OK app=lakefs"*"objects_readable=3"* ]]
+  [ "$(head -1 "$T/live-stdin")" = AKIA-lakefs-not-real ]
+  [ "$(head -1 "$T/exec-stdin")" = AKIA-lakefs-not-real ]
+  grep -q 'LAKEFS_AUTH_ENCRYPT_SECRET_KEY, valueFrom: { secretKeyRef: { name: lakefs-secret, key: encrypt-key } }' "$T/applied.yaml"
+  grep -q "LAKEFS_BLOCKSTORE_S3_ENDPOINT, value: 'http://10.43.134.157:9000'" "$T/applied.yaml"
+  run grep -c 'not-real' "$T/applied.yaml"
+  [ "$output" = "0" ]
+}
+
+@test "lakefs --break swaps in a wrong encryption key: the stored key cannot be decrypted, so it is refused" {
+  STUB_IMAGE='treeverse/lakefs@sha256:6666' STUB_PGLOG='dump: lakefs-20261213.dump (x)\nrestore errors: 0\n' \
+    STUB_LIVE="$LK_OK" STUB_RESTORED='facts: auth=fail:401' run bash "$SCRIPT" lakefs --break
+  [ "$status" -eq 1 ]
+  grep -q '{ name: LAKEFS_AUTH_ENCRYPT_SECRET_KEY, value: rehearsal-wrong-key }' "$T/applied.yaml"
+  [[ "$output" == *"REHEARSAL FAIL auth"* ]]
 }
 
 @test "an unknown app or argument is a usage error, exit 2" {

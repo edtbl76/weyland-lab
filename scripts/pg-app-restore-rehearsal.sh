@@ -50,6 +50,7 @@ SUPERSET_CONFIG="$REPO_ROOT/scripts/lib/pg-restore-sidecar/superset_config.py"
 PY_IMAGE='python:3.12.16-alpine3.24@sha256:c5ba3deef00c7758561a0f03c26f44f10589263d40e732b8748e0d1f38f6dd89'
 PG_IMAGE='postgres:17-alpine'   # = scripts/pg-restore-drill.sh's
 PG_UID=70
+NESSIE_ROOT=2e1cfa82b035c26cbbbdae632cea070514eb8b773f616aaeaf668e2f0be8f10d   # Nessie's "no ancestor" commit
 # = the live weyland-postgres image: the weyland database needs its `vector` extension (Debian: postgres is uid 999)
 PGVECTOR_IMAGE='pgvector/pgvector:0.8.2-pg16@sha256:00ba258a66dac104fd5171074a0084462a64a1369d8513f3d0a634e2f24d15bc'
 # empty, throwaway companions some apps will not start without (= the live glitchtip-valkey and data-mesh clickhouse)
@@ -60,7 +61,7 @@ NS=weyland
 NAME=pg-app-restore-rehearsal
 OLLAMA_FRONT_DOOR=192.168.1.230
 
-usage() { echo "usage: $0 <litellm|mlflow|keycloak|unleash|glitchtip|langfuse|superset|lightdash|weyland> [--break]" >&2; exit 2; }
+usage() { echo "usage: $0 <litellm|mlflow|keycloak|unleash|glitchtip|langfuse|superset|lightdash|weyland|nessie|lakefs> [--break]" >&2; exit 2; }
 die() { echo "NOT A PASS: $*" >&2; exit 2; }
 fail() { echo "REHEARSAL FAIL $*"; exit 1; }
 
@@ -83,6 +84,7 @@ NO_EGRESS_PROXY="
 # The app connects as `postgres` with trust auth: the sidecar's Postgres listens on 127.0.0.1 inside the pod only.
 APP_MEMORY=3Gi; APP_COMMAND=""; APP_VOLUMES=""; APP_MOUNTS=""; BREAK_SQL=""; COUNT_SQL=""; FROM_DUMP=""; SEALED=""; EGRESS=""
 SIDECARS=""; APP_ENVFROM=""; EQUAL=""; RUN_SECRET=0; PREP_SQL=""
+DUMPS_HOST=/mnt/minio/backups; DUMP_FORMAT=""; REPLICA=0; LIVE_AT=0; replica_ip=""
 VALKEY="
     - name: valkey
       image: ${VALKEY_IMAGE}
@@ -339,6 +341,66 @@ case "$APP" in
     EQUAL='search_hits=search_limit'
     [ "$BREAK" = 1 ] && BREAK_SQL='TRUNCATE rag_chunks CASCADE'
     ;;
+  nessie|lakefs)
+    # The data mesh (row "Postgres — data mesh"): the pg-backup CronJob's -Fc dump on PVC data-mesh-backup, and the
+    # objects read IN PLACE from the MinIO replica on timberback (the owner's choice, 2026-12-14: it alone holds
+    # `datasets`, where lakeFS keeps its objects, and `warehouse`), reached by ClusterIP (no DNS): the one egress hole.
+    NS=data-mesh; DB="$APP"; DUMP_FORMAT=custom; REPLICA=1; LIVE_URL=""
+    DUMPS_HOST="$(kubectl get pv -o jsonpath='{.items[?(@.spec.claimRef.name=="data-mesh-backup")].spec.local.path}' 2>/dev/null || true)"
+    [[ "$DUMPS_HOST" == /* ]] || die "could not find the data-mesh-backup volume's path on mother (got '${DUMPS_HOST}')"
+    replica_ip="$(kubectl -n minio get svc minio-replica -o jsonpath='{.spec.clusterIP}' 2>/dev/null || true)"
+    [[ "$replica_ip" =~ ^[0-9.]+$ ]] || die "could not read the minio-replica service address (got '${replica_ip}')"
+    EGRESS="
+  egress:
+    - to: [ { namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: minio } }, podSelector: { matchLabels: { app: minio-replica } } } ]
+      ports: [ { protocol: TCP, port: 9000 } ]"
+    s3_access="{ secretKeyRef: { name: ${NAME}, key: s3-access } }"
+    s3_secret="{ secretKeyRef: { name: ${NAME}, key: s3-secret } }"
+    APP_ARGS='[]'
+    ;;&
+  nessie)
+    # Live is asked, from inside its own pod (no NodePort; its Python is 3.9), for its tables at the restored commit.
+    PORT=19120; APP_MEMORY=2Gi; LIVE_SELECTOR='app=nessie'; LIVE_CONTAINER=nessie; LIVE_AT=1
+    APP_ENV="
+        - { name: NESSIE_VERSION_STORE_TYPE, value: JDBC2 }
+        - { name: NESSIE_VERSION_STORE_PERSIST_JDBC_DATASOURCE, value: postgresql }
+        - { name: QUARKUS_DATASOURCE_POSTGRESQL_DB_KIND, value: postgresql }
+        - { name: QUARKUS_DATASOURCE_POSTGRESQL_JDBC_URL, value: 'jdbc:postgresql://127.0.0.1:5432/nessie' }
+        - { name: QUARKUS_DATASOURCE_POSTGRESQL_USERNAME, value: postgres }
+        - { name: QUARKUS_DATASOURCE_POSTGRESQL_PASSWORD, value: trust }
+        - { name: NESSIE_CATALOG_DEFAULT_WAREHOUSE, value: warehouse }
+        - { name: NESSIE_CATALOG_WAREHOUSES_WAREHOUSE_LOCATION, value: 's3://warehouse/' }
+        - { name: NESSIE_CATALOG_SERVICE_S3_DEFAULT_OPTIONS_ENDPOINT, value: 'http://${replica_ip}:9000/' }
+        - { name: NESSIE_CATALOG_SERVICE_S3_DEFAULT_OPTIONS_REGION, value: us-east-1 }
+        - { name: NESSIE_CATALOG_SERVICE_S3_DEFAULT_OPTIONS_PATH_STYLE_ACCESS, value: 'true' }
+        - { name: NESSIE_CATALOG_SERVICE_S3_DEFAULT_OPTIONS_AUTH_TYPE, value: STATIC }
+        - { name: NESSIE_CATALOG_SERVICE_S3_DEFAULT_OPTIONS_ACCESS_KEY, value: 'urn:nessie-secret:quarkus:s3creds' }
+        - { name: S3CREDS_NAME, valueFrom: ${s3_access} }
+        - { name: S3CREDS_SECRET, valueFrom: ${s3_secret} }"
+    EQUAL='tables_loaded=tables manifests_present=tables'
+    [ "$BREAK" = 1 ] && BREAK_SQL='TRUNCATE objs2, refs2'
+    ;;
+  lakefs)
+    # Live via its NodePort with the real key (Secret lakefs-creds, every lakeFS client's): repos and branches must
+    # match, and one object per repo must read back, the restored one from the replica.
+    PORT=8000; APP_MEMORY=1Gi; LIVE_SELECTOR='app=lakefs'; LIVE_CONTAINER=lakefs
+    LIVE_URL="${LAKEFS_URL:-http://192.168.1.243:30800}"
+    ekey="{ name: LAKEFS_AUTH_ENCRYPT_SECRET_KEY, valueFrom: { secretKeyRef: { name: lakefs-secret, key: encrypt-key } } }"
+    [ "$BREAK" = 1 ] && ekey="{ name: LAKEFS_AUTH_ENCRYPT_SECRET_KEY, value: rehearsal-wrong-key }"
+    APP_ENV="
+        - ${ekey}
+        - { name: LAKEFS_DATABASE_TYPE, value: postgres }
+        - { name: LAKEFS_DATABASE_POSTGRES_CONNECTION_STRING, value: 'postgres://postgres:trust@127.0.0.1:5432/lakefs?sslmode=disable' }
+        - { name: LAKEFS_BLOCKSTORE_TYPE, value: s3 }
+        - { name: LAKEFS_BLOCKSTORE_S3_ENDPOINT, value: 'http://${replica_ip}:9000' }
+        - { name: LAKEFS_BLOCKSTORE_S3_FORCE_PATH_STYLE, value: 'true' }
+        - { name: LAKEFS_BLOCKSTORE_S3_REGION, value: us-east-1 }
+        - { name: LAKEFS_BLOCKSTORE_S3_DISCOVER_BUCKET_REGION, value: 'false' }
+        - { name: LAKEFS_BLOCKSTORE_S3_CREDENTIALS_ACCESS_KEY_ID, valueFrom: ${s3_access} }
+        - { name: LAKEFS_BLOCKSTORE_S3_CREDENTIALS_SECRET_ACCESS_KEY, valueFrom: ${s3_secret} }
+        - { name: LAKEFS_STATS_ENABLED, value: 'false' }"
+    EQUAL='objects_readable=repos'
+    ;;
   *) usage ;;
 esac
 
@@ -388,7 +450,18 @@ case "$APP" in
     creds="$(printf 'rehearsal-admin\n%s\n' "$run_pw")"
     ;;
   lightdash) creds="$run_pw" ;;
+  lakefs)
+    creds="$(kubectl -n "$NS" get secret lakefs-creds -o go-template='{{.data.LAKEFS_ACCESS_KEY_ID | base64decode}}{{"\n"}}{{.data.LAKEFS_SECRET_ACCESS_KEY | base64decode}}{{"\n"}}' 2>/dev/null || true)"
+    [ "$(grep -c . <<<"$creds")" -eq 2 ] || die "could not read the lakeFS key from Secret lakefs-creds"
+    ;;
 esac
+s3_user=""; s3_pass=""
+if [ "$REPLICA" = 1 ]; then   # the replica's root credential (Secret minio/minio-creds): a Secret for this run only
+  s3="$(kubectl -n minio get secret minio-creds -o go-template='{{.data.MINIO_ROOT_USER | base64decode}}{{"\n"}}{{.data.MINIO_ROOT_PASSWORD | base64decode}}{{"\n"}}' 2>/dev/null || true)"
+  s3_user="$(sed -n 1p <<<"$s3")"; s3_pass="$(sed -n 2p <<<"$s3")"
+  [ -n "$s3_user" ] && [ -n "$s3_pass" ] || die "could not read the replica's credential from Secret minio/minio-creds"
+  [ "$APP" = nessie ] && creds="$(printf '%s\n%s\nhttp://%s:9000\n' "$s3_user" "$s3_pass" "$replica_ip")"
+fi
 
 # ── live facts and the live image ────────────────────────────────────────────────────────────────────────────────────
 feed() { if [ -n "$creds" ]; then printf '%s\n' "$creds"; fi; }   # MLflow takes none: empty stdin
@@ -419,6 +492,10 @@ kubectl -n "$NS" create configmap "$NAME" --from-file=facts.py="$FACTS" --from-f
   --from-file=superset_config.py="$SUPERSET_CONFIG" >/dev/null
 if [ "$RUN_SECRET" = 1 ]; then   # the password reaches the Secret on stdin: never argv, never the manifest
   printf '%s' "$run_pw" | kubectl -n "$NS" create secret generic "$NAME" --from-file=password=/dev/stdin >/dev/null
+fi
+if [ "$REPLICA" = 1 ]; then
+  printf 's3-access=%s\ns3-secret=%s\n' "$s3_user" "$s3_pass" \
+    | kubectl -n "$NS" create secret generic "$NAME" --from-env-file=/dev/stdin >/dev/null
 fi
 
 # the SQL goes into the manifest as a YAML double-quoted string
@@ -455,7 +532,7 @@ spec:
   automountServiceAccountToken: false
   enableServiceLinks: false
   volumes:
-    - { name: dumps, hostPath: { path: /mnt/minio/backups, type: Directory } }
+    - { name: dumps, hostPath: { path: ${DUMPS_HOST}, type: Directory } }
     - { name: pgdata, emptyDir: {} }
     - { name: rehearsal, configMap: { name: ${NAME} } }${APP_VOLUMES}
   initContainers:
@@ -466,6 +543,7 @@ spec:
       command: [sh, /rehearsal/postgres.sh]
       env:
         - { name: DB, value: ${DB} }
+        - { name: DUMP_FORMAT, value: ${DUMP_FORMAT:-plain} }
         - { name: BREAK_SQL, value: $(yq_str "$BREAK_SQL") }
         - { name: PREP_SQL, value: $(yq_str "$PREP_SQL") }${prep_token}
         - { name: COUNT_SQL, value: $(yq_str "$COUNT_SQL") }
@@ -491,14 +569,14 @@ spec:
         - { name: rehearsal, mountPath: /rehearsal, readOnly: true }
 YAML
 
-echo "→ rehearsing $APP on the newest core dump (restores the $DB database first; several minutes)…"
+echo "→ rehearsing $APP on the newest dump (restores the $DB database first; several minutes)…"
 phase=""
 for _ in $(seq 1 240); do
   phase="$(kubectl -n "$NS" get pod "$NAME" -o jsonpath='{.status.phase}' 2>/dev/null || true)"
   case "$phase" in Running|Succeeded|Failed) break ;; esac
   sleep 10
 done
-pglog="$(kubectl -n "$NS" logs "$NAME" -c postgres 2>/dev/null | grep -E '^(dump|restore errors|prep|counts|--break):|^ERROR|^psql:.*ERROR' || true)"
+pglog="$(kubectl -n "$NS" logs "$NAME" -c postgres 2>/dev/null | grep -E '^(dump|restore errors|prep|counts|--break):|^ERROR|^psql:.*ERROR|^pg_restore: error' || true)"
 printf '%s\n' "$pglog"
 restore="$(sed -n 's/^restore errors: //p' <<<"$pglog" | head -1)"
 [ -n "$restore" ] || die "no restore line from the postgres sidecar (the pod is in phase '${phase:-unknown}')"
@@ -513,7 +591,8 @@ fi
 
 restored="$(feed | kubectl -n "$NS" exec -i "$NAME" -c checker -- \
   python /rehearsal/facts.py "$APP" "http://127.0.0.1:${PORT}" --wait 600 2>/dev/null | grep -m1 '^facts: ' || true)"
-if [ -n "$LIVE_URL" ]; then echo "live:     ${live#facts: }"; else echo "live:     not asked (compared with the restored rows)"; fi
+if [ -n "$LIVE_URL" ]; then echo "live:     ${live#facts: }"
+elif [ "$LIVE_AT" = 0 ]; then echo "live:     not asked (compared with the restored rows)"; fi
 echo "restored: ${restored#facts: }"
 
 # ── verdict ──────────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -532,6 +611,21 @@ case "$restored" in
 esac
 
 value() { tr ' ' '\n' <<<"${2#facts: }" | sed -n "s/^$1=//p"; }
+if [ "$LIVE_AT" = 1 ]; then   # Nessie: live's tables at the restored commit, asked inside live's pod (Python 3.9)
+  hash="$(value main_hash "$restored")"
+  [ -n "$hash" ] || die "the restored nessie reports no main hash"
+  # An empty version store starts on Nessie's fixed root commit, which begins EVERY branch's history: live would say
+  # "in history" with 0 tables (seen 2026-12-14 on the --break run). Nothing was restored, so refuse it by name.
+  [ "$hash" != "$NESSIE_ROOT" ] || fail "history: the restored main is Nessie's empty root commit (no history restored)"
+  at="$(kubectl -n "$NS" exec -i deploy/nessie -c nessie -- python3 - nessie http://127.0.0.1:19120 --at "$hash" --wait 30 \
+    < "$FACTS" 2>/dev/null | grep -m1 '^facts: ' || true)"
+  echo "live:     at the restored commit: ${at#facts: }"
+  case "$at" in
+    "facts: auth=ok in_history=yes "*) live="facts: auth=ok ${at#facts: auth=ok in_history=yes }" ;;
+    "facts: auth=ok in_history=no"*) fail "history: live main does not hold the restored commit ${hash}" ;;
+    *) die "could not ask live nessie about the restored commit (got '${at}')" ;;
+  esac
+fi
 counts="$(sed -n 's/^counts: /facts: /p' <<<"$pglog" | head -1)"
 for key in $FROM_DUMP; do
   want="$(value "$key" "$counts")"
