@@ -161,8 +161,28 @@ def test_litellm_vk_access_digest_changes_when_a_key_loses_a_model():
 
 
 # ── MLflow ────────────────────────────────────────────────────────────────────────────────────────────────────────────
-def _mlflow(chat_status=200, chat_text="OK", experiments=30, page_token=None):
+# artifacts, as live serves them (2026-12-14): runs searched earliest first; a listing is files and dirs (one level);
+# /get-artifact returns the bytes, 500 when the store does not have them
+ARTIFACTS = {"2": [("r-old", []), ("r-new", [{"path": "eval.json", "is_dir": False, "file_size": 30}])],
+             "5": [("r5", [{"path": "model", "is_dir": True}])]}
+INSIDE = {("r5", "model"): [{"path": "model/model.pkl", "is_dir": False, "file_size": 3061071875},
+                            {"path": "model/conda.yaml", "is_dir": False, "file_size": 159}]}
+
+
+def _mlflow(chat_status=200, chat_text="OK", experiments=30, page_token=None, store=True, seen=None):
+    seen = [] if seen is None else seen
+
     def get(path, _headers):
+        p = urllib.parse.urlsplit(path)
+        args = dict(urllib.parse.parse_qsl(p.query))
+        if p.path == "/api/2.0/mlflow/artifacts/list":
+            if "path" in args:
+                return 200, {"files": INSIDE.get((args["run_id"], args["path"]), [])}
+            files = next((f for runs in ARTIFACTS.values() for r, f in runs if r == args["run_id"]), [])
+            return 200, ({"files": files} if files else {})
+        if p.path == "/get-artifact":
+            seen.append(args["path"])
+            return (200, f"bytes of {args['path']}") if store else (500, None)
         if path.startswith("/api/2.0/mlflow/registered-models/search"):
             return 200, {"registered_models": [{"name": "m1"}, {"name": "m2"}]}
         if path == "/api/3.0/mlflow/gateway/endpoints/list":
@@ -173,8 +193,13 @@ def _mlflow(chat_status=200, chat_text="OK", experiments=30, page_token=None):
         return 404, None
 
     def post(path, _headers, body):
+        if path == "/api/2.0/mlflow/runs/search":
+            req = json.loads(body)
+            assert req["order_by"] == ["attributes.start_time ASC"]  # the earliest runs: new runs do not shift it
+            exp = req["experiment_ids"][0]
+            return 200, {"runs": [{"info": {"run_id": r}} for r, _ in ARTIFACTS.get(exp, [])]}
         if path == "/api/2.0/mlflow/experiments/search":
-            out = {"experiments": [{"name": f"e{i}"} for i in range(experiments)]}
+            out = {"experiments": [{"name": f"e{i}", "experiment_id": str(i)} for i in range(experiments)]}
             if page_token:
                 out["next_page_token"] = page_token
             return 200, out
@@ -204,6 +229,31 @@ def test_mlflow_facts_and_a_real_gateway_chat():
     assert len(kv["endpoint_names"]) == 12
     assert len(kv["secret_names"]) == 12
     assert kv["chat"] == "ok"
+
+
+def test_mlflow_one_artifact_per_experiment_that_has_any_is_read_back():
+    seen = []
+    srv, url = _mlflow(seen=seen)
+    try:
+        _, out = _run("mlflow", url, [])
+    finally:
+        srv.shutdown()
+    kv = _kv(out)
+    assert kv["artifact_experiments"] == "2"   # 2 and 5; the other 28 have none
+    assert kv["artifacts_read"] == "2"
+    assert len(kv["artifact_files"]) == 12
+    assert seen == ["eval.json", "model/conda.yaml"]   # the first run that has one; the smallest file, never the 3 GB
+
+
+def test_mlflow_artifact_the_store_does_not_have_is_counted_not_read():
+    srv, url = _mlflow(store=False)
+    try:
+        _, out = _run("mlflow", url, [])
+    finally:
+        srv.shutdown()
+    kv = _kv(out)
+    assert kv["artifact_experiments"] == "2"
+    assert kv["artifacts_read"] == "0"
 
 
 def test_mlflow_chat_that_cannot_decrypt_its_secret_is_a_fact_not_a_crash():

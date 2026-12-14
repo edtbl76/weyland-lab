@@ -220,6 +220,43 @@ def _mlflow_chat(api: _Api) -> str:
     return "ok" if text else "fail:empty"
 
 
+MLFLOW_RUNS = 50  # runs searched per experiment, earliest first, for one that has artifacts
+
+
+def _mlflow_artifact(api: _Api, run_id: str) -> str:
+    """The smallest file at the top of a run's artifacts, or one level into its first directory; "" if none."""
+    base = f"/api/2.0/mlflow/artifacts/list?run_id={urllib.parse.quote(run_id)}"
+    files = (api.get(base) or {}).get("files") or []
+    if files and all(f["is_dir"] for f in files):  # a logged model is a directory
+        first = min(f["path"] for f in files)
+        files = (api.get(f"{base}&path={urllib.parse.quote(first)}") or {}).get("files") or []
+    plain = [f for f in files if not f["is_dir"]]
+    return min(plain, key=lambda f: (int(f.get("file_size") or 0), f["path"]))["path"] if plain else ""
+
+
+def _mlflow_artifacts(api: _Api, experiments: list) -> dict:
+    """One artifact per experiment that has any, downloaded through the server (proxied `mlflow-artifacts:` and direct
+    `s3://` locations alike), so its bytes come from the artifact store the server is configured with."""
+    found, read = [], 0
+    for exp in experiments:
+        body = json.dumps({"experiment_ids": [exp["experiment_id"]], "max_results": MLFLOW_RUNS,
+                           "order_by": ["attributes.start_time ASC"]}).encode()
+        for run in (api.post("/api/2.0/mlflow/runs/search", body, JSON) or {}).get("runs") or []:
+            run_id = run["info"]["run_id"]
+            path = _mlflow_artifact(api, run_id)
+            if not path:
+                continue
+            try:
+                got = api.raw(f"/get-artifact?path={urllib.parse.quote(path)}&run_uuid={urllib.parse.quote(run_id)}")
+                digest = hashlib.sha256(got).hexdigest()[:12]
+                read += 1
+            except urllib.error.HTTPError:
+                digest = "unreadable"
+            found.append(f"{exp['experiment_id']}:{path}:{digest}")
+            break
+    return {"artifact_experiments": len(found), "artifacts_read": read, "artifact_files": _digest(found)}
+
+
 def mlflow(api: _Api) -> dict:
     exps = api.post("/api/2.0/mlflow/experiments/search", json.dumps({"max_results": 1000}).encode(),
                     JSON) or {}
@@ -234,7 +271,7 @@ def mlflow(api: _Api) -> dict:
             "registered_models": len(models.get("registered_models") or []),
             "endpoints": len(endpoints), "endpoint_names": _digest(e["name"] for e in endpoints),
             "secrets": len(secrets), "secret_names": _digest(x["secret_name"] for x in secrets),
-            "chat": _mlflow_chat(api)}
+            "chat": _mlflow_chat(api), **_mlflow_artifacts(api, exps.get("experiments") or [])}
 
 
 def _keycloak_clients(api: _Api, realm: str, secrets: list, found: dict) -> list:

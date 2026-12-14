@@ -276,6 +276,47 @@ generator refuses a bucket the CronJob does not mirror.
 A real restore uses the same mirror with the live bucket as the target: `mc mirror /backup/minio/<bucket> src/<bucket>`
 from a pod that mounts the PVC (the drill's manifest, with `D` set to the bucket). Drill first.
 
+## Backup mirror — application-level rehearsal (B273, first run 2026-12-14)
+
+The restore drill above proves the mirror's BYTES come back. This proves each bucket's own consumer can read the mirror
+and gets what it gets from live:
+
+[rogueone]
+```
+bash /home/edwardmangini/IdeaProjects/weyland/scripts/minio-restore-rehearsal.sh aidlc-kb
+```
+
+(or `ai-sessions`, `tofu-state`). It runs one throwaway pod on mother in namespace `minio` with no network. Its
+`rclone serve s3` sidecar (`rclone/rclone:1.76.1`, pinned by digest) serves the `minio-backup` mirror read-only as S3,
+behind a key made for the run, so no live MinIO credential enters the pod. The consumer reads it:
+- `aidlc-kb`, `ai-sessions`: the live Dagster user-code image (by digest) runs the assets' own readers
+  (`_read_minio_docs`, `_read_minio_sessions`). Live is read by the same reader, inside live's user-code pod.
+- `tofu-state`: OpenTofu 1.12.6 (the version rogueone runs, pinned by digest) runs `tofu state list` on all four
+  stacks through an S3 backend. Live is read the same way from rogueone, through MinIO's NodePort 30990.
+
+Both sides print a manifest (keys and hashes, never content), and
+`scripts/lib/minio-restore-rehearsal/bucket_facts.py compare` is the verdict:
+- the KB must match live exactly;
+- every copied session summary must be in live, unchanged or grown since (a later `ended_at`: sessions keep writing);
+- each tofu stack must have live's lineage, and at the same serial the same resources.
+
+`--break` serves an EMPTY bucket in place of the mirror and must FAIL. The `mlflow` bucket is proven by MLflow
+itself: `scripts/pg-app-restore-rehearsal.sh mlflow` serves its artifacts from this mirror
+([mlflow.md](mlflow.md)).
+
+**2026-12-14:**
+- `aidlc-kb`: 511 of 511 documents match live.
+- `ai-sessions`: 168 copied; 167 match live, 1 grew since and 1 was added since.
+- `tofu-state`: 4 of 4 stacks match live, 68 resources.
+- Each `--break`: FAIL (KB and sessions: "the copy holds 0"; tofu: "No state file was found").
+
+Two things it found:
+- **`tofu init` also installs the providers the STATE references.** With no network that fails, but only after the
+  backend is configured, and `tofu state list` needs no providers. So the script gives tofu an empty `-plugin-dir`,
+  ignores init's exit code, and requires its "Successfully configured the backend" line instead.
+- **Sort in C order before hashing.** GNU `sort` under en_US.UTF-8 orders resource addresses differently from busybox,
+  so the same state hashed differently in the pod and on rogueone, and the first run FAILed.
+
 ## Replica on timberback (B134, 2026-11-16)
 
 A second MinIO, `minio-replica` (`k8s/minio/replica.yaml`), runs on **timberback**: a second machine, so a USB failure

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# pg-app-restore-rehearsal.sh <litellm|mlflow|keycloak> [--break] — prove an app whose state is ONE database in the core
+# pg-app-restore-rehearsal.sh <app> [--break]   (mlflow also: --break-objects) — prove an app whose state is ONE database in the core
 # Postgres dump runs on that dump and serves what live serves (B273 / EMA-380, 2026-12-13).
 #
 # The nightly postgres-backup CronJob writes /mnt/minio/backups/pg/weyland-all-<date>.sql.gz on mother, and
@@ -17,7 +17,8 @@
 # The proof is the app's own API, behind its credential, once against live and once against the restored app:
 #   litellm   the master key (scripts/.env; the restored app reads the same value from Secret litellm-secrets) lists
 #             every key, and each virtual key in scripts/.env is accepted with the same alias and models
-#   mlflow    no auth: experiments, registered models, gateway endpoints and secrets, plus one real gateway chat
+#   mlflow    no auth: experiments, registered models, gateway endpoints and secrets, plus one real gateway chat;
+#             and one artifact per experiment that has any, read from the MinIO backup MIRROR (rclone, read-only)
 #   keycloak  the admin signs in with the credentials in Secret keycloak-secret (the restored Keycloak gets NO bootstrap
 #             admin, so only the restored rows can sign it in); realms, users, clients and every confidential client's
 #             secret match live, and the grafana and open-webui secrets match the Secrets sealed in git
@@ -37,6 +38,7 @@
 #              eval run and its leaderboard match the rows (sidecar: live's pgvector image; an empty Weaviate beside it)
 # --break is the fail-closed proof; the restored app still starts, and the rehearsal must FAIL:
 #   litellm: LiteLLM_VerificationToken emptied · mlflow: a wrong KEK passphrase · keycloak: credential emptied
+#   mlflow --break-objects: an empty `mlflow` bucket in place of the mirror (no artifact reads back)
 #   unleash: api_tokens emptied · glitchtip: projects_projectkey emptied · langfuse: api_keys emptied ·
 #   superset: a wrong SUPERSET_SECRET_KEY · lightdash: a wrong LIGHTDASH_SECRET · weyland: rag_chunks emptied
 #   run:   bash scripts/pg-app-restore-rehearsal.sh litellm      (runbook: each app's backup section)
@@ -50,6 +52,7 @@ SUPERSET_CONFIG="$REPO_ROOT/scripts/lib/pg-restore-sidecar/superset_config.py"
 PY_IMAGE='python:3.12.16-alpine3.24@sha256:c5ba3deef00c7758561a0f03c26f44f10589263d40e732b8748e0d1f38f6dd89'
 PG_IMAGE='postgres:17-alpine'   # = scripts/pg-restore-drill.sh's
 PG_UID=70
+RCLONE_IMAGE='rclone/rclone:1.76.1@sha256:62dae32d3bf7a5d665b6bdb184ae8a154f94a4ef3481de0172d9f25768166134'
 NESSIE_ROOT=2e1cfa82b035c26cbbbdae632cea070514eb8b773f616aaeaf668e2f0be8f10d   # Nessie's "no ancestor" commit
 # = the live weyland-postgres image: the weyland database needs its `vector` extension (Debian: postgres is uid 999)
 PGVECTOR_IMAGE='pgvector/pgvector:0.8.2-pg16@sha256:00ba258a66dac104fd5171074a0084462a64a1369d8513f3d0a634e2f24d15bc'
@@ -65,8 +68,9 @@ usage() { echo "usage: $0 <litellm|mlflow|keycloak|unleash|glitchtip|langfuse|su
 die() { echo "NOT A PASS: $*" >&2; exit 2; }
 fail() { echo "REHEARSAL FAIL $*"; exit 1; }
 
-APP="${1:-}"; BREAK=0
-case "${2:-}" in "") ;; --break) BREAK=1 ;; *) usage ;; esac
+APP="${1:-}"; BREAK=0; BREAK_OBJECTS=0
+case "${2:-}" in "") ;; --break) BREAK=1 ;; --break-objects) BREAK_OBJECTS=1 ;; *) usage ;; esac
+[ "$BREAK_OBJECTS" = 0 ] || [ "$APP" = mlflow ] || usage   # MLflow is the one app whose objects are in MinIO
 [ "$#" -le 2 ] || usage
 
 NO_EGRESS_PROXY="
@@ -131,7 +135,33 @@ case "$APP" in
     # Live's host and CORS allow-lists too: with the default (localhost-only) security middleware, /health never
     # answered the checker (first run, 2026-12-13); nothing outside the pod can reach it either way.
     APP_COMMAND='[sh, -c]'
-    APP_ARGS='["mlflow server --host 127.0.0.1 --port 5000 --backend-store-uri postgresql+psycopg2://postgres@127.0.0.1:5432/mlflow --artifacts-destination /tmp/artifacts --serve-artifacts --allowed-hosts \"*\" --cors-allowed-origins \"*\" --workers 2"]'
+    # Artifacts (2026-12-14): the MinIO `mlflow` bucket as the NVMe backup mirror holds it (row "MinIO buckets"),
+    # served read-only as S3 by rclone beside it, behind this run's key; --break-objects serves an empty bucket.
+    APP_ARGS='["mlflow server --host 127.0.0.1 --port 5000 --backend-store-uri postgresql+psycopg2://postgres@127.0.0.1:5432/mlflow --artifacts-destination s3://mlflow/ --serve-artifacts --allowed-hosts \"*\" --cors-allowed-origins \"*\" --workers 2"]'
+    RUN_SECRET=1
+    mirror="$(kubectl get pv -o jsonpath='{.items[?(@.spec.claimRef.name=="minio-backup")].spec.local.path}{.items[?(@.spec.claimRef.name=="minio-backup")].spec.hostPath.path}' 2>/dev/null || true)"
+    [[ "$mirror" == /* ]] || die "could not find the minio-backup volume's path on mother (got '${mirror}')"
+    APP_VOLUMES="
+    - { name: mirror, hostPath: { path: ${mirror}/minio, type: Directory } }"
+    serve="exec rclone serve s3 --addr 127.0.0.1:9000 --auth-key \"rehearsal,\$SK\" --read-only /mirror"
+    mirror_ro=true
+    if [ "$BREAK_OBJECTS" = 1 ]; then
+      APP_VOLUMES="
+    - { name: mirror, emptyDir: {} }"
+      serve="mkdir -p /mirror/mlflow && ${serve}"; mirror_ro=false
+    fi
+    SIDECARS="
+    - name: rclone
+      image: ${RCLONE_IMAGE}
+      restartPolicy: Always
+      command: [sh, -c]
+      args: ['${serve}']
+      env:
+        - { name: SK, valueFrom: { secretKeyRef: { name: ${NAME}, key: password } } }
+      startupProbe: { exec: { command: [sh, -c, 'nc -z 127.0.0.1 9000'] }, periodSeconds: 3, failureThreshold: 60 }
+      resources: { requests: { memory: 64Mi }, limits: { memory: 512Mi } }
+      volumeMounts:
+        - { name: mirror, mountPath: /mirror, readOnly: ${mirror_ro} }"
     kek="{ name: MLFLOW_CRYPTO_KEK_PASSPHRASE, valueFrom: { secretKeyRef: { name: mlflow-kek, key: MLFLOW_CRYPTO_KEK_PASSPHRASE } } }"
     [ "$BREAK" = 1 ] && kek="{ name: MLFLOW_CRYPTO_KEK_PASSPHRASE, value: rehearsal-wrong-kek }"
     APP_ENV="
@@ -142,6 +172,10 @@ case "$APP" in
         - { name: MLFLOW_GATEWAY_API_BASE_ALLOW_PRIVATE_IPS, value: 'true' }
         - { name: MLFLOW_GATEWAY_API_BASE_ALLOWED_SCHEMES, value: 'http,https' }
         - { name: LITELLM_LOCAL_MODEL_COST_MAP, value: 'True' }
+        - { name: MLFLOW_S3_ENDPOINT_URL, value: 'http://127.0.0.1:9000' }
+        - { name: AWS_ACCESS_KEY_ID, value: rehearsal }
+        - { name: AWS_SECRET_ACCESS_KEY, valueFrom: { secretKeyRef: { name: ${NAME}, key: password } } }
+        - { name: AWS_DEFAULT_REGION, value: us-east-1 }
         - { name: HTTPS_PROXY, value: 'http://127.0.0.1:9' }
         - { name: HTTP_PROXY, value: 'http://127.0.0.1:9' }
         - { name: NO_PROXY, value: '127.0.0.1,localhost,${OLLAMA_FRONT_DOOR}' }"
@@ -150,6 +184,7 @@ case "$APP" in
       || ' registered_models=' || (SELECT count(*) FROM registered_models r WHERE NOT EXISTS (SELECT 1 FROM
       registered_model_tags t WHERE t.name = r.name AND t.key = 'mlflow.prompt.is_prompt' AND t.value = 'true'))"
     FROM_DUMP='experiments registered_models'
+    EQUAL='artifacts_read=artifact_experiments'
     EGRESS="
   egress:
     - to: [ { ipBlock: { cidr: ${OLLAMA_FRONT_DOOR}/32 } } ]

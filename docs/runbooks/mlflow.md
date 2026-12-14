@@ -84,13 +84,21 @@ bash /home/edwardmangini/IdeaProjects/weyland/scripts/pg-app-restore-rehearsal.s
 ```
 
 It restores the `mlflow` database into a throwaway pod on mother and starts the live image (by digest) with the KEK
-from Secret `mlflow-kek` and live's server flags; artifacts stay in the pod. All traffic is denied except one rule:
+from Secret `mlflow-kek` and live's server flags. Its artifact store is the `mlflow` bucket as the NVMe backup
+mirror holds it (row "MinIO buckets"), served read-only as S3 by an `rclone` sidecar behind a key made for the run.
+All traffic is denied except one rule:
 egress to rogueone's Ollama front door (`192.168.1.230:11434`). It compares experiments and registered models with the
 restored rows (they change during the day), gateway endpoints and secret names with live, and makes one real chat
 through the restored `ollama-qwen25-7b` endpoint: that call decrypts the stored front-door token with the KEK, the
-check the 2026-10-25 incident showed lists alone miss. Expect `REHEARSAL OK app=mlflow dump=<file> … chat=ok` and
+check the 2026-10-25 incident showed lists alone miss. For every experiment that has artifacts, it downloads the
+smallest file of the earliest run that has one, through the server (proxied `mlflow-artifacts:` and direct `s3://`
+locations alike), and the checksums must match live's. Expect `REHEARSAL OK app=mlflow dump=<file> … chat=ok` and
 exit 0. `--break` starts it with a wrong KEK and must print `REHEARSAL FAIL facts: chat restored=fail:400 live=ok`.
-About 5 minutes (the dump restore is most of it).
+`--break-objects` serves an empty bucket in place of the mirror and must print
+`REHEARSAL FAIL facts: artifact_experiments restored=0 live=4`. About 5 minutes (the dump restore is most of it).
+
+**2026-12-14:** `weyland-all-20261214.sql.gz`, 0 restore errors, all facts equal to live, chat ok, 4 of 4
+experiments with artifacts read back from the mirror with live's checksums. `--break` and `--break-objects`: FAIL.
 
 Two things it found (2026-12-13), both true of any restore of this image without internet:
 - **Offline, MLflow never starts unless `LITELLM_LOCAL_MODEL_COST_MAP=True`.** MLflow imports LiteLLM, which fetches

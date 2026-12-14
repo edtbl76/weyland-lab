@@ -21,7 +21,7 @@ case "$*" in
   *"create secret"*) cat > "$STUB_DIR/run-secret"; echo "$*" > "$STUB_DIR/run-secret-args";;
   *"get secret minio-creds"*) printf 'root-user-not-real\nroot-pass-not-real\n';;
   *"get secret lakefs-creds"*) printf 'AKIA-lakefs-not-real\nlakefs-secret-not-real\n';;
-  *"get pv"*) printf '%s' '/var/lib/rancher/k3s/storage/pvc-1_data-mesh_data-mesh-backup';;
+  *"get pv"*) printf '%s' "${STUB_PV-/var/lib/rancher/k3s/storage/pvc-1_data-mesh_data-mesh-backup}";;
   *"get svc minio-replica"*) printf '%s' "${STUB_REPLICA_IP-10.43.134.157}";;
   *"get secret"*) printf '%s' "${STUB_SEALED-sealed-not-real}";;
   *imageID*) printf '%s' "${STUB_IMAGE-ghcr.io/berriai/litellm@sha256:aaaa}";;
@@ -145,12 +145,12 @@ FP_SEALED="$(printf '%s' sealed-not-real | sha256sum | cut -c1-12)"
   [[ "$output" == *"--break did not run"* ]]
 }
 
-M_LIVE='facts: auth=ok experiments=31 registered_models=3 endpoints=18 endpoint_names=n secrets=11 secret_names=s chat=ok'
+M_LIVE='facts: auth=ok experiments=31 registered_models=3 endpoints=18 endpoint_names=n secrets=11 secret_names=s chat=ok artifact_experiments=4 artifacts_read=4 artifact_files=a'
 M_LOG='dump: weyland-all-20261212.sql.gz (x)\nrestore errors: 0\ncounts: experiments=30 registered_models=3\n'
 
 @test "mlflow: experiments are checked against the restored rows, so one created since the dump is not a FAIL" {
   STUB_IMAGE='registry.weyland.lab/weyland-mlflow@sha256:bbbb' STUB_LIVE="$M_LIVE" STUB_PGLOG="$M_LOG" \
-    STUB_RESTORED='facts: auth=ok experiments=30 registered_models=3 endpoints=18 endpoint_names=n secrets=11 secret_names=s chat=ok' \
+    STUB_RESTORED='facts: auth=ok experiments=30 registered_models=3 endpoints=18 endpoint_names=n secrets=11 secret_names=s chat=ok artifact_experiments=4 artifacts_read=4 artifact_files=a' \
     run bash "$SCRIPT" mlflow
   [ "$status" -eq 0 ] || { echo "$output"; return 1; }
   [[ "$output" == *"REHEARSAL OK app=mlflow"*"chat=ok"* ]]
@@ -158,7 +158,7 @@ M_LOG='dump: weyland-all-20261212.sql.gz (x)\nrestore errors: 0\ncounts: experim
 
 @test "mlflow: the restored app serving fewer experiments than its own rows is a FAIL" {
   STUB_IMAGE='registry.weyland.lab/weyland-mlflow@sha256:bbbb' STUB_LIVE="$M_LIVE" STUB_PGLOG="$M_LOG" \
-    STUB_RESTORED='facts: auth=ok experiments=29 registered_models=3 endpoints=18 endpoint_names=n secrets=11 secret_names=s chat=ok' \
+    STUB_RESTORED='facts: auth=ok experiments=29 registered_models=3 endpoints=18 endpoint_names=n secrets=11 secret_names=s chat=ok artifact_experiments=4 artifacts_read=4 artifact_files=a' \
     run bash "$SCRIPT" mlflow
   [ "$status" -eq 1 ]
   [[ "$output" == *"REHEARSAL FAIL facts: experiments restored=29 dump=30"* ]]
@@ -167,7 +167,7 @@ M_LOG='dump: weyland-all-20261212.sql.gz (x)\nrestore errors: 0\ncounts: experim
 @test "mlflow: a dump count the check needs that is missing is exit 2, never a skipped check" {
   STUB_IMAGE='registry.weyland.lab/weyland-mlflow@sha256:bbbb' STUB_LIVE="$M_LIVE" \
     STUB_PGLOG='dump: weyland-all-20261212.sql.gz (x)\nrestore errors: 0\ncounts: registered_models=3\n' \
-    STUB_RESTORED='facts: auth=ok experiments=30 registered_models=3 endpoints=18 endpoint_names=n secrets=11 secret_names=s chat=ok' \
+    STUB_RESTORED='facts: auth=ok experiments=30 registered_models=3 endpoints=18 endpoint_names=n secrets=11 secret_names=s chat=ok artifact_experiments=4 artifacts_read=4 artifact_files=a' \
     run bash "$SCRIPT" mlflow
   [ "$status" -eq 2 ]
   [[ "$output" == *"no count for experiments"* ]]
@@ -175,7 +175,7 @@ M_LOG='dump: weyland-all-20261212.sql.gz (x)\nrestore errors: 0\ncounts: experim
 
 @test "mlflow: the one egress hole is rogueone's Ollama front door, and the KEK comes from its Secret" {
   STUB_IMAGE='registry.weyland.lab/weyland-mlflow@sha256:bbbb' STUB_LIVE="$M_LIVE" STUB_PGLOG="$M_LOG" \
-    STUB_RESTORED='facts: auth=ok experiments=30 registered_models=3 endpoints=18 endpoint_names=n secrets=11 secret_names=s chat=ok' \
+    STUB_RESTORED='facts: auth=ok experiments=30 registered_models=3 endpoints=18 endpoint_names=n secrets=11 secret_names=s chat=ok artifact_experiments=4 artifacts_read=4 artifact_files=a' \
     run bash "$SCRIPT" mlflow
   [ "$status" -eq 0 ] || { echo "$output"; return 1; }
   grep -q 'cidr: 192.168.1.230/32' "$T/applied.yaml"
@@ -189,12 +189,52 @@ M_LOG='dump: weyland-all-20261212.sql.gz (x)\nrestore errors: 0\ncounts: experim
 
 @test "mlflow --break swaps in a wrong KEK: the gateway cannot decrypt, so the chat fails and so does the rehearsal" {
   STUB_IMAGE='registry.weyland.lab/weyland-mlflow@sha256:bbbb' STUB_LIVE="$M_LIVE" STUB_PGLOG="$M_LOG" \
-    STUB_RESTORED='facts: auth=ok experiments=30 registered_models=3 endpoints=18 endpoint_names=n secrets=11 secret_names=s chat=fail:400' \
+    STUB_RESTORED='facts: auth=ok experiments=30 registered_models=3 endpoints=18 endpoint_names=n secrets=11 secret_names=s chat=fail:400 artifact_experiments=4 artifacts_read=4 artifact_files=a' \
     run bash "$SCRIPT" mlflow --break
   [ "$status" -eq 1 ]
   [[ "$output" == *"REHEARSAL FAIL facts: chat restored=fail:400 live=ok"* ]]
   run grep -c 'mlflow-kek' "$T/applied.yaml"
   [ "$output" = "0" ]
+}
+
+M_ART='facts: auth=ok experiments=30 registered_models=3 endpoints=18 endpoint_names=n secrets=11 secret_names=s chat=ok'
+
+@test "mlflow: artifacts come from the NVMe backup mirror, served read-only by rclone behind this run's key" {
+  STUB_IMAGE='registry.weyland.lab/weyland-mlflow@sha256:bbbb' STUB_LIVE="$M_LIVE" STUB_PGLOG="$M_LOG" \
+    STUB_RESTORED="${M_ART} artifact_experiments=4 artifacts_read=4 artifact_files=a" STUB_PV='/var/lib/rancher/k3s/storage/pvc-7_minio_minio-backup' run bash "$SCRIPT" mlflow
+  [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+  grep -q -- '--artifacts-destination s3://mlflow/' "$T/applied.yaml"
+  grep -q 'image: rclone/rclone:1.76.1@sha256:62dae32d3bf7a5d665b6bdb184ae8a154f94a4ef3481de0172d9f25768166134' "$T/applied.yaml"
+  grep -q 'path: /var/lib/rancher/k3s/storage/pvc-7_minio_minio-backup/minio, type: Directory' "$T/applied.yaml"
+  grep -q '{ name: mirror, mountPath: /mirror, readOnly: true }' "$T/applied.yaml"
+  grep -q "{ name: MLFLOW_S3_ENDPOINT_URL, value: 'http://127.0.0.1:9000' }" "$T/applied.yaml"
+  grep -q 'AWS_SECRET_ACCESS_KEY, valueFrom: { secretKeyRef: { name: pg-app-restore-rehearsal, key: password } }' "$T/applied.yaml"
+  grep -q '^[0-9a-f]\{48\}$' "$T/run-secret"
+  run grep -c 'root-pass-not-real' "$T/applied.yaml"
+  [ "$output" = 0 ]
+}
+
+@test "mlflow: an artifact the restored server lists but cannot read is a FAIL" {
+  STUB_IMAGE='registry.weyland.lab/weyland-mlflow@sha256:bbbb' STUB_LIVE="$M_LIVE" STUB_PGLOG="$M_LOG" \
+    STUB_RESTORED="${M_ART} artifact_experiments=4 artifacts_read=3 artifact_files=a" run bash "$SCRIPT" mlflow
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"REHEARSAL FAIL facts: artifacts_read restored=3 live=4"* ]]
+}
+
+@test "mlflow --break-objects serves an empty mlflow bucket: no artifact reads back, and the KEK stays real" {
+  STUB_IMAGE='registry.weyland.lab/weyland-mlflow@sha256:bbbb' STUB_LIVE="$M_LIVE" STUB_PGLOG="$M_LOG" \
+    STUB_RESTORED="${M_ART} artifact_experiments=0 artifacts_read=0 artifact_files=e" run bash "$SCRIPT" mlflow --break-objects
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"REHEARSAL FAIL facts: artifact_experiments restored=0 live=4"* ]]
+  grep -q '{ name: mirror, emptyDir: {} }' "$T/applied.yaml"
+  grep -qF "args: ['mkdir -p /mirror/mlflow && exec rclone serve s3 " "$T/applied.yaml"
+  grep -q 'secretKeyRef: { name: mlflow-kek, key: MLFLOW_CRYPTO_KEK_PASSPHRASE }' "$T/applied.yaml"
+}
+
+@test "--break-objects is MLflow's alone" {
+  run bash "$SCRIPT" litellm --break-objects
+  [ "$status" -eq 2 ]
+  [[ "$output" == *usage* ]]
 }
 
 K_OK="facts: auth=ok realms=2 realm_names=r users=2 clients=24 client_ids=c confidential=8 client_secrets=s secret_grafana=${FP_SEALED} secret_open-webui=${FP_SEALED}"

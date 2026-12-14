@@ -77,6 +77,10 @@ The provider's **source type (`port-labs`) ≠ its resource prefix (`port_`)**. 
 - `required_providers` maps local name **`port`** → `port-labs/port-labs` (`~> 2.0`); `provider "port" {}` reads
   creds from env. EU org — default `base_url https://api.getport.io` works (routes by org token).
 
+State backup: the `tofu-state` bucket is mirrored nightly to mother's NVMe. `scripts/minio-restore-rehearsal.sh
+tofu-state` proves tofu reads all four stacks back from that copy with live's resources
+([storage-minio.md](storage-minio.md), "Backup mirror — application-level rehearsal").
+
 ## Operate
 - Add a resource: write the block (or generate + strip `provider`), `tofu import …`, `tofu plan` until no-op.
 - Change config: edit the `.tf`, `tofu plan`, `tofu apply`. State round-trips through MinIO automatically.
