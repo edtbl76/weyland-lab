@@ -1,0 +1,159 @@
+#!/usr/bin/env bats
+# scripts/store-rehydrate-rehearsal.sh (B273 / EMA-380, 2026-12-15): an EMPTY copy of a hydrated store (the live image
+# by digest) is rebuilt from lakeFS silver by the live loader image, and every table's rows must equal live's. These
+# pin its PLUMBING with stubs (kubectl, and python3: the bats image has none); the verdict is store_counts.py's, whose
+# rules are in scripts/tests/test_store_counts.py. Stub outputs follow the prototype run of 2026-12-15. The real runs
+# are recorded in docs/dr.md, row "Reproducible stores".
+
+setup() {
+  T="$BATS_TEST_TMPDIR"; mkdir -p "$T/bin"
+  SCRIPT="$BATS_TEST_DIRNAME/../store-rehydrate-rehearsal.sh"
+  export STUB_DIR="$T" PATH="$T/bin:$PATH" REHEARSAL_POLL_SECONDS=0 XDG_CACHE_HOME="$T/cache"
+  cat > "$T/bin/kubectl" <<'SH'
+#!/bin/sh
+echo "kubectl $*" >> "$STUB_DIR/calls"
+case "$*" in
+  *"exec -i deploy/dagster-user-code"*" plan "*)
+      [ -n "${STUB_PLAN_FAILS:-}" ] && { echo "no loader loads into mysql" >&2; exit 2; }
+      printf 'assets: datasets_finance_mysql_load,datasets_health_mysql_load\ndatasets: company_meta nhis\n';;
+  *"exec -i deploy/dagster-user-code"*" counts "*)
+      echo "$*" > "$STUB_DIR/live-counts-args"
+      [ -n "${STUB_LIVE_COUNTS_FAIL:-}" ] && { echo "count failed: OperationalError" >&2; exit 2; }
+      echo "counts: company_meta.company_meta=49 nhis.adult=31568";;
+  *"get pod -l app=mysql"*) echo "${STUB_STORE_IMAGE-docker-pullable://mysql@sha256:aaaa}";;
+  *"get pod -l app=dagster-user-code"*) echo "registry.weyland.lab/weyland-dagster-user-code@sha256:bbbb";;
+  *"get configmap mysql-bootstrap"*) echo "GRANT ALL ON *.* TO 'weyland'@'%';";;
+  *"apply -f -"*) cat > "$STUB_DIR/manifest";;
+  *"get pod store-rehydrate-rehearsal -o jsonpath={.status.phase}"*) echo "${STUB_PHASE:-Succeeded}";;
+  *"containerStatuses"*"exitCode"*) echo "${STUB_LOADER_EXIT-0}";;
+  *"logs store-rehydrate-rehearsal -c loader"*)
+      printf 'assets: %s\nmysql nhis.adult: 31,568 rows\nmaterialize: %s\n%s\n' \
+        "${STUB_POD_ASSETS-datasets_finance_mysql_load,datasets_health_mysql_load}" "${STUB_MATERIALIZE:-ok}" \
+        "${STUB_REBUILT-counts: company_meta.company_meta=49 nhis.adult=31568}";;
+esac
+exit 0
+SH
+  cat > "$T/bin/python3" <<'SH'
+#!/bin/sh
+case "$*" in
+  *"store_counts.py compare"*) cp "$3" "$STUB_DIR/compared-live"; cp "$4" "$STUB_DIR/compared-rebuilt"
+      printf '%s\n' "${STUB_COMPARE_OUT:-MATCH tables=2 rows=31617}"; exit "${STUB_COMPARE_RC:-0}";;
+esac
+exit 0
+SH
+  chmod +x "$T/bin/kubectl" "$T/bin/python3"
+}
+
+@test "a matching rebuild is REHEARSAL OK" {
+  run bash "$SCRIPT" mysql
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"REHEARSAL OK mysql MATCH tables=2 rows=31617"* ]]
+}
+
+@test "a differing rebuild is REHEARSAL FAIL with the differences" {
+  STUB_COMPARE_OUT='DIFF nhis.adult rebuilt=7 live=31568' STUB_COMPARE_RC=1 run bash "$SCRIPT" mysql
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"REHEARSAL FAIL"* ]]
+  [[ "$output" == *"DIFF nhis.adult rebuilt=7 live=31568"* ]]
+}
+
+@test "live and rebuilt counts are what store_counts compares" {
+  run bash "$SCRIPT" mysql
+  grep -q "^counts: company_meta.company_meta=49 nhis.adult=31568$" "$T/compared-live"
+  grep -q "^counts: company_meta.company_meta=49 nhis.adult=31568$" "$T/compared-rebuilt"
+}
+
+@test "live is counted over exactly the datasets live's plan names" {
+  run bash "$SCRIPT" mysql
+  grep -q " counts mysql company_meta nhis$" "$T/live-counts-args"
+}
+
+@test "a failed loader run is REHEARSAL FAIL even when the counts match" {
+  STUB_MATERIALIZE=failed STUB_LOADER_EXIT=1 run bash "$SCRIPT" mysql
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"REHEARSAL FAIL"*"load"* ]]
+}
+
+@test "no plan from live is NOT A PASS" {
+  STUB_PLAN_FAILS=1 run bash "$SCRIPT" mysql
+  [ "$status" -eq 2 ]
+  [[ "$output" == *"NOT A PASS"*"no loader loads into mysql"* ]]
+}
+
+@test "no live counts is NOT A PASS before any pod is made" {
+  STUB_LIVE_COUNTS_FAIL=1 run bash "$SCRIPT" mysql
+  [ "$status" -eq 2 ]
+  [[ "$output" == *"NOT A PASS"*"OperationalError"* ]]
+  [ ! -e "$T/manifest" ]
+}
+
+@test "a live store image without a digest is NOT A PASS" {
+  STUB_STORE_IMAGE='mysql:8.4' run bash "$SCRIPT" mysql
+  [ "$status" -eq 2 ]
+  [[ "$output" == *"NOT A PASS"*"digest"* ]]
+}
+
+@test "the pod runs the live images by digest, and the loader writes only to its own sidecar" {
+  run bash "$SCRIPT" mysql
+  grep -q "image: mysql@sha256:aaaa" "$T/manifest"
+  grep -q "image: registry.weyland.lab/weyland-dagster-user-code@sha256:bbbb" "$T/manifest"
+  grep -q "name: MYSQL_HOST, value: 127.0.0.1" "$T/manifest"
+  grep -q 'name: ASSETS, value: "datasets_finance_mysql_load,datasets_health_mysql_load" }' "$T/manifest"   # quoted: in a flow mapping a bare comma ends the value (the first real run lost health this way)
+  grep -q 'name: DATASETS, value: "company_meta nhis"' "$T/manifest"
+}
+
+@test "the pod may reach lakeFS and DNS only" {
+  run bash "$SCRIPT" mysql
+  [ "$(grep -c -- '- to:' "$T/manifest")" -eq 2 ]
+  grep -q "app: lakefs" "$T/manifest"
+  grep -q "port: 53" "$T/manifest"
+}
+
+@test "a normal run reads silver from main; --break from a branch that does not exist" {
+  run bash "$SCRIPT" mysql
+  grep -q "name: LAKEFS_BRANCH, value: main" "$T/manifest"
+  run bash "$SCRIPT" mysql --break
+  grep -q "name: LAKEFS_BRANCH, value: rehearsal-break-no-such-branch" "$T/manifest"
+}
+
+@test "a pod that ends without the loader finishing is NOT A PASS" {
+  STUB_PHASE=Failed STUB_LOADER_EXIT= run bash "$SCRIPT" mysql
+  [ "$status" -eq 2 ]
+  [[ "$output" == *"NOT A PASS"* ]]
+}
+
+@test "everything made is deleted on exit, and live is only read" {
+  run bash "$SCRIPT" mysql
+  grep -q "delete pod store-rehydrate-rehearsal" "$T/calls"
+  grep -q "delete configmap store-rehydrate-rehearsal" "$T/calls"
+  grep -q "delete networkpolicy store-rehydrate-rehearsal" "$T/calls"
+  ! grep -E "kubectl .*(delete|apply|create|patch|scale|rollout)" "$T/calls" | grep -v "store-rehydrate-rehearsal\|apply -f -"
+}
+
+@test "a table the loader recorded as an error is shown in Dagster's log format" {
+  STUB_REBUILT='2026-12-15 20:10:01 +0000 - dagster - ERROR - __ASSET_JOB - abc - datasets_health_mysql_load - mysql nhis.adult: (1118, Row size too large)
+counts: company_meta.company_meta=49 nhis=0' STUB_COMPARE_OUT='DIFF nhis rebuilt=0 live=missing' STUB_COMPARE_RC=1 \
+    run bash "$SCRIPT" mysql
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"loader| "*"mysql nhis.adult: (1118, Row size too large)"* ]]
+}
+
+@test "the loader's full log is kept, and its path printed" {
+  export XDG_CACHE_HOME="$T/cache"
+  run bash "$SCRIPT" mysql
+  [ -s "$T/cache/weyland/store-rehydrate-rehearsal/mysql.log" ]
+  [[ "$output" == *"$T/cache/weyland/store-rehydrate-rehearsal/mysql.log"* ]]
+}
+
+@test "a loader that ran other assets than live's plan is NOT A PASS" {
+  STUB_POD_ASSETS='datasets_finance_mysql_load' run bash "$SCRIPT" mysql
+  [ "$status" -eq 2 ]
+  [[ "$output" == *"NOT A PASS"*"datasets_finance_mysql_load"* ]]
+  [[ "$output" != *"REHEARSAL OK"* ]]
+}
+
+@test "an unknown store prints usage" {
+  run bash "$SCRIPT" nosuch
+  [ "$status" -eq 2 ]
+  [[ "$output" == *"usage"* ]]
+}

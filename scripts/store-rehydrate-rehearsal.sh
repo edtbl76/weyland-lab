@@ -1,0 +1,198 @@
+#!/usr/bin/env bash
+# Store rehydrate rehearsal (B273 / EMA-380): does lakeFS silver alone rebuild a hydrated store? docs/dr.md, row
+# "Reproducible stores".
+#
+# ONE throwaway pod on mother in namespace weyland:
+#   store   (native sidecar) the LIVE store image, pinned by digest, EMPTY (emptyDir), on 127.0.0.1 only
+#   loader  the LIVE Dagster user-code image, pinned by digest: materializes every datasets_*_<store>_load asset live's
+#           own code names (store_counts.py plan, asked in the live pod), with the store address pointed at the sidecar,
+#           then counts every table of those datasets (store_counts.py counts)
+# Live is only READ: its plan and its exact counts come from the live user-code pod (COUNT(*) against the live store).
+# A NetworkPolicy lets the pod reach lakeFS and DNS and nothing else: no live store, no DataHub, no Sentry.
+# PASS when every table's rows equal live's and the load succeeded (a loader can record a table as an error and still
+# succeed, so the counts decide). --break reads silver from a lakeFS branch that does not exist, and must FAIL.
+# Exit 0 REHEARSAL OK, 1 REHEARSAL FAIL, 2 NOT A PASS. Pod, ConfigMap and policy are deleted on every exit.
+#
+#   bash scripts/store-rehydrate-rehearsal.sh <store> [--break]
+set -euo pipefail
+
+LIB="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib/store-rehydrate-rehearsal"
+NS=weyland
+NAME=store-rehydrate-rehearsal
+POD_DEADLINE=10800               # 3 hours: health's BRFSS alone is ~6 million MySQL rows
+POLL="${REHEARSAL_POLL_SECONDS:-15}"
+STORES="mysql"
+
+usage() { echo "usage: $0 <${STORES// /|}> [--break]" >&2; exit 2; }
+die() { echo "NOT A PASS: $*"; exit 2; }
+fail() { echo "REHEARSAL FAIL $*"; exit 1; }
+
+STORE="${1:-}"
+case " $STORES " in *" $STORE "*) [ -n "$STORE" ] || usage ;; *) usage ;; esac
+BREAK=0
+case "${2:-}" in
+  "") ;;
+  --break) BREAK=1 ;;
+  *) usage ;;
+esac
+[ $# -le 2 ] || usage
+BRANCH=main
+[ "$BREAK" = 1 ] && BRANCH=rehearsal-break-no-such-branch
+
+# ── the store's profile ───────────────────────────────────────────────────────────────────────────────────────────────
+# STORE_NS/STORE_SELECTOR/STORE_CONTAINER name the live pod whose image is pinned; the rest is the sidecar and the
+# loader's address for it. Each profile follows that store's live manifest under k8s/.
+case "$STORE" in
+  mysql)   # k8s/data-mesh/mysql.yaml; the live --init-file grant goes to initdb, which runs AFTER the user exists
+    STORE_NS=data-mesh; STORE_SELECTOR=app=mysql; STORE_CONTAINER=mysql
+    STORE_FILES="bootstrap.sql=$(kubectl -n data-mesh get configmap mysql-bootstrap -o jsonpath='{.data.bootstrap\.sql}' 2>/dev/null || true)"
+    STORE_SPEC="
+      env:
+        - { name: MYSQL_RANDOM_ROOT_PASSWORD, value: \"yes\" }
+        - { name: MYSQL_USER, value: weyland }
+        - { name: MYSQL_PASSWORD, valueFrom: { secretKeyRef: { name: datamesh-store-creds, key: MYSQL_PASSWORD } } }
+      args: [--bind-address=127.0.0.1, --max_connections=200, --character-set-server=utf8mb4,
+             --collation-server=utf8mb4_unicode_ci]
+      startupProbe:   # a real login: mysqladmin ping says alive even while it refuses the user
+        exec: { command: [sh, -c, 'mysql -h 127.0.0.1 -u weyland --password=\"\$MYSQL_PASSWORD\" -e \"SELECT 1\"'] }
+        periodSeconds: 5
+        failureThreshold: 120
+      resources: { requests: { memory: 512Mi, cpu: 100m }, limits: { memory: 2Gi } }
+      volumeMounts:
+        - { name: data, mountPath: /var/lib/mysql }
+        - { name: rehearsal, mountPath: /docker-entrypoint-initdb.d/bootstrap.sql, subPath: bootstrap.sql, readOnly: true }"
+    LOADER_ENV="
+        - { name: MYSQL_HOST, value: 127.0.0.1 }
+        - { name: MYSQL_PORT, value: \"3306\" }
+        - { name: MYSQL_USER, value: weyland }
+        - { name: MYSQL_PASSWORD, valueFrom: { secretKeyRef: { name: datamesh-store-creds, key: MYSQL_PASSWORD } } }"
+    ;;
+esac
+[ -n "${STORE_FILES#*=}" ] || die "could not read the live $STORE configuration the sidecar needs"
+
+# ── live: images, plan, counts ────────────────────────────────────────────────────────────────────────────────────────
+digest() {   # <ns> <selector> <container>: the running image, pinned; non-zero (printing what it got) when unpinnable
+  local image
+  image="$(kubectl -n "$1" get pod -l "$2" -o jsonpath="{.items[0].status.containerStatuses[?(@.name==\"$3\")].imageID}" 2>/dev/null || true)"
+  image="${image#docker-pullable://}"
+  printf '%s' "$image"
+  [[ "$image" =~ @sha256:[0-9a-f]+$ ]]
+}
+store_image="$(digest "$STORE_NS" "$STORE_SELECTOR" "$STORE_CONTAINER")" \
+  || die "the live $STORE_CONTAINER image has no digest to pin (got '${store_image}')"
+loader_image="$(digest "$NS" app=dagster-user-code dagster-user-code)" \
+  || die "the live dagster-user-code image has no digest to pin (got '${loader_image}')"
+
+live_py() { kubectl -n "$NS" exec -i deploy/dagster-user-code -c dagster-user-code -- python3 - "$@" < "$LIB/store_counts.py" 2>&1; }
+plan="$(live_py plan "$STORE")" || die "live's loader code gave no plan for $STORE: $(tail -1 <<<"$plan")"
+assets="$(sed -n 's/^assets: //p' <<<"$plan")"
+datasets="$(sed -n 's/^datasets: //p' <<<"$plan")"
+[ -n "$assets" ] && [ -n "$datasets" ] || die "live's plan for $STORE names no assets or datasets"
+# shellcheck disable=SC2086  # one argument per dataset
+live="$(live_py counts "$STORE" $datasets)" || die "could not count live $STORE: $(tail -1 <<<"$live")"
+grep -q '^counts: ' <<<"$live" || die "no counts from live $STORE"
+
+# ── the pod ───────────────────────────────────────────────────────────────────────────────────────────────────────────
+WORK="$(mktemp -d)"
+cleanup() {
+  kubectl -n "$NS" delete pod "$NAME" --ignore-not-found --wait=false >/dev/null 2>&1 || true
+  kubectl -n "$NS" delete configmap "$NAME" --ignore-not-found >/dev/null 2>&1 || true
+  kubectl -n "$NS" delete networkpolicy "$NAME" --ignore-not-found >/dev/null 2>&1 || true
+  rm -f "$WORK"/*
+  rmdir "$WORK" 2>/dev/null || true
+}
+trap cleanup EXIT
+cleanup
+WORK="$(mktemp -d)"
+kubectl -n "$NS" wait --for=delete pod/"$NAME" --timeout=120s >/dev/null 2>&1 || true
+
+printf '%s\n' "$live" > "$WORK/live"
+printf '%s\n' "${STORE_FILES#*=}" > "$WORK/${STORE_FILES%%=*}"
+kubectl -n "$NS" create configmap "$NAME" --from-file=store_counts.py="$LIB/store_counts.py" \
+  --from-file=run.sh="$LIB/run.sh" --from-file="${STORE_FILES%%=*}=$WORK/${STORE_FILES%%=*}" >/dev/null
+
+kubectl -n "$NS" apply -f - >/dev/null <<YAML
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: { name: ${NAME}, namespace: ${NS} }
+spec:
+  podSelector: { matchLabels: { app: ${NAME} } }
+  policyTypes: [Ingress, Egress]
+  egress:
+    - to: [ { namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: kube-system } } } ]
+      ports: [ { protocol: UDP, port: 53 }, { protocol: TCP, port: 53 } ]
+    - to: [ { namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: data-mesh } }, podSelector: { matchLabels: { app: lakefs } } } ]
+      ports: [ { protocol: TCP, port: 8000 } ]
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: ${NAME}
+  namespace: ${NS}
+  labels: { app: ${NAME}, rehearsal-store: ${STORE}, sidecar.istio.io/inject: "false" }
+spec:
+  nodeName: mother
+  restartPolicy: Never
+  activeDeadlineSeconds: ${POD_DEADLINE}
+  automountServiceAccountToken: false
+  enableServiceLinks: false
+  volumes:
+    - { name: data, emptyDir: {} }
+    - { name: home, emptyDir: {} }
+    - { name: rehearsal, configMap: { name: ${NAME} } }
+  initContainers:
+    - name: store
+      image: ${store_image}
+      restartPolicy: Always${STORE_SPEC}
+  containers:
+    - name: loader
+      image: ${loader_image}
+      command: [sh, /rehearsal/run.sh]
+      env:
+        - { name: STORE, value: ${STORE} }
+        - { name: ASSETS, value: "${assets}" }
+        - { name: DATASETS, value: "${datasets}" }
+        - { name: DAGSTER_HOME, value: /dagster-home }
+        - { name: LAKEFS_ENDPOINT, value: http://lakefs.data-mesh.svc.cluster.local:8000 }
+        - { name: LAKEFS_BRANCH, value: ${BRANCH} }
+        - { name: LAKEFS_ACCESS_KEY_ID, valueFrom: { secretKeyRef: { name: lakefs-creds, key: LAKEFS_ACCESS_KEY_ID } } }
+        - { name: LAKEFS_SECRET_ACCESS_KEY, valueFrom: { secretKeyRef: { name: lakefs-creds, key: LAKEFS_SECRET_ACCESS_KEY } } }${LOADER_ENV}
+      resources: { requests: { memory: 1Gi, cpu: 200m }, limits: { memory: 8Gi } }
+      volumeMounts:
+        - { name: home, mountPath: /dagster-home }
+        - { name: rehearsal, mountPath: /rehearsal, readOnly: true }
+YAML
+
+echo "→ rebuilding $STORE from lakeFS ${BRANCH} into an empty copy (${assets}); this can take an hour…"
+code=""; phase=""; waited=0
+while [ "$waited" -le "$POD_DEADLINE" ]; do
+  phase="$(kubectl -n "$NS" get pod "$NAME" -o jsonpath='{.status.phase}' 2>/dev/null || true)"
+  code="$(kubectl -n "$NS" get pod "$NAME" -o jsonpath='{.status.containerStatuses[?(@.name=="loader")].state.terminated.exitCode}' 2>/dev/null || true)"
+  [ -n "$code" ] && break
+  case "$phase" in Succeeded|Failed) break ;; esac
+  if [ "$POLL" -gt 0 ] && [ $((waited % 300)) -lt "$POLL" ] && [ "$waited" -gt 0 ]; then   # every 5 minutes
+    echo "loading: $(kubectl -n "$NS" logs "$NAME" -c loader 2>/dev/null | grep -E ' rows$' | tail -1 | sed 's/.* - //' || true)"
+  fi
+  sleep "$POLL"; waited=$((waited + POLL + 1))
+done
+[ -n "$code" ] || die "the loader did not finish (pod phase '${phase:-unknown}')"
+
+kubectl -n "$NS" logs "$NAME" -c loader > "$WORK/rebuilt" 2>/dev/null || true
+KEEP="${XDG_CACHE_HOME:-$HOME/.cache}/weyland/store-rehydrate-rehearsal"   # the pod goes; its log stays
+mkdir -p "$KEEP" && cp "$WORK/rebuilt" "$KEEP/$STORE.log"
+ran="$(sed -n 's/^assets: //p' "$WORK/rebuilt" | head -1)"   # what the pod received, not what the manifest said
+[ "$ran" = "$assets" ] || die "the loader ran '${ran}', not live's plan '${assets}'"
+loaded="$(sed -n 's/^materialize: //p' "$WORK/rebuilt" | tail -1)"
+# a table the loader recorded as an error is logged by Dagster as "... - ERROR - ... - <store> <table>: <error>"
+grep -E ' - ERROR - |^(ERROR|Error)' "$WORK/rebuilt" | head -10 | sed -E 's/^.* - ERROR - ([^ ]+ - ){3}//' \
+  | cut -c1-300 | sed 's/^/  loader| /' || true
+echo "load:     ${loaded:-no result} (loader exit ${code}); full log: $KEEP/$STORE.log"
+
+rc=0
+verdict="$(python3 "$LIB/store_counts.py" compare "$WORK/live" "$WORK/rebuilt")" || rc=$?
+case "$rc" in
+  0) [ "$loaded" = ok ] || fail "load: the loader run failed although the counts match"
+     echo "REHEARSAL OK $STORE $verdict" ;;
+  1) echo "REHEARSAL FAIL $STORE rebuilt from lakeFS ${BRANCH} does not match live:"; echo "$verdict"; exit 1 ;;
+  *) echo "$verdict"; exit 2 ;;
+esac

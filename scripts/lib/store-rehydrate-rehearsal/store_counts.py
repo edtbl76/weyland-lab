@@ -1,0 +1,148 @@
+"""Which loaders rebuild a store, how many rows it holds, and does a rebuild match live? (B273 / EMA-380,
+docs/dr.md row "Reproducible stores").
+
+`plan` and `counts` run INSIDE the Dagster user-code image (the live pod for live's counts, the rehearsal pod for the
+rebuilt store's): they ask the loader code itself which assets and datasets a store gets, and count with the store
+address the environment names (MYSQL_HOST ...). `compare` runs anywhere. Counts are exact (COUNT(*)), per table: a
+loader can record a table as "ERROR: ..." and still succeed, so the run's status proves nothing.
+
+    store_counts.py plan <store>                 assets: a,b / datasets: x y     (exit 2: no loader for it)
+    store_counts.py counts <store> <dataset>...  counts: db.table=n ...          (exit 2: the store refused)
+    store_counts.py compare <live> <rebuilt>     MATCH / DIFF lines              (0 match, 1 differ, 2 not a pass)
+"""
+import glob
+import importlib
+import os
+import sys
+
+
+def plan(store, cfgs, stores):
+    """(loader assets, datasets) every domain loads into `store` (a _STORES `asset` name such as "mysql")."""
+    assets, datasets = [], set()
+    for s in stores:
+        if s.asset != store:
+            continue
+        for cfg in sorted(cfgs, key=lambda c: c.domain):
+            allow = s.allow(cfg)
+            if allow:
+                assets.append(f"datasets_{cfg.domain}_{s.asset}_load")
+                datasets.update(allow)
+    return assets, sorted(datasets)
+
+
+def _loader_code():
+    """The four DomainConfig objects and the factory's store list, from the image's own code."""
+    from weyland_pipeline.assets.datasets_lib.config import DomainConfig
+    from weyland_pipeline.assets.datasets_lib.loaders import _STORES
+    import weyland_pipeline.assets as pkg
+    cfgs = []
+    for path in sorted(glob.glob(os.path.join(os.path.dirname(pkg.__file__), "datasets_*_transform.py"))):
+        mod = importlib.import_module(f"weyland_pipeline.assets.{os.path.basename(path)[:-3]}")
+        cfgs += [v for v in vars(mod).values() if isinstance(v, DomainConfig)]
+    return cfgs, _STORES
+
+
+def mysql_counts(datasets, cur):
+    """{db.table: rows} for every table of every dataset database; a database with no tables counts as {db: 0}."""
+    out = {}
+    for db in datasets:
+        cur.execute(f"SHOW TABLES FROM `{db}`")
+        tables = [r[0] for r in cur.fetchall()]
+        if not tables:
+            out[db] = 0
+        for t in tables:
+            cur.execute(f"SELECT COUNT(*) FROM `{db}`.`{t}`")
+            out[f"{db}.{t}"] = int(cur.fetchone()[0])
+    return out
+
+
+def _mysql_cursor():
+    import pymysql
+    conn = pymysql.connect(host=os.environ.get("MYSQL_HOST", "mysql.data-mesh.svc.cluster.local"),
+                           port=int(os.environ.get("MYSQL_PORT", "3306")), user=os.environ["MYSQL_USER"],
+                           password=os.environ["MYSQL_PASSWORD"])
+    return conn.cursor()
+
+
+def _mysql_live_counts(datasets):
+    import pymysql
+    cur = _mysql_cursor()
+    out = {}
+    for db in datasets:   # a database the loader never made: no tables
+        try:
+            out.update(mysql_counts([db], cur))
+        except pymysql.err.OperationalError as exc:
+            if exc.args[0] != 1049:   # unknown database
+                raise
+            out[db] = 0
+    return out
+
+
+COUNTERS = {"mysql": _mysql_live_counts}
+
+
+def format_counts(counts):
+    return "counts: " + " ".join(f"{k}={counts[k]}" for k in sorted(counts))
+
+
+def parse_counts(line):
+    return {k: int(v) for k, v in (kv.split("=", 1) for kv in line.split()[1:])}
+
+
+def compare(live, rebuilt):
+    if not live or not any(live.values()):
+        return 2, ["NOT A PASS: live holds no rows for this store: a match on nothing proves nothing"]
+    diffs = [f"DIFF {k} rebuilt={rebuilt.get(k, 'missing')} live={live.get(k, 'missing')}"
+             for k in sorted(set(live) | set(rebuilt)) if live.get(k) != rebuilt.get(k)]
+    if diffs:
+        return 1, diffs
+    return 0, [f"MATCH tables={len(live)} rows={sum(live.values())}"]
+
+
+def _counts_line(path):
+    with open(path, encoding="utf-8") as fh:
+        lines = [ln.strip() for ln in fh if ln.startswith("counts: ")]
+    return parse_counts(lines[-1]) if lines else None
+
+
+def _cli_compare(live_path, rebuilt_path):
+    live = _counts_line(live_path)
+    if live is None:
+        print("NOT A PASS: no counts from live")
+        return 2
+    rebuilt = _counts_line(rebuilt_path)
+    if rebuilt is None:
+        print("DIFF no counts from the rebuilt store (the load or the count failed)")
+        return 1
+    code, lines = compare(live, rebuilt)
+    print("\n".join(lines))
+    return code
+
+
+def main(argv):
+    cmd, args = (argv[1], argv[2:]) if len(argv) > 1 else ("", [])
+    if cmd == "compare" and len(args) == 2:
+        return _cli_compare(*args)
+    if cmd == "plan" and len(args) == 1:
+        assets, datasets = plan(args[0], *_loader_code())
+        if not assets:
+            print(f"no loader loads into {args[0]}", file=sys.stderr)
+            return 2
+        print("assets: " + ",".join(assets))
+        print("datasets: " + " ".join(datasets))
+        return 0
+    if cmd == "counts" and len(args) >= 2 and args[0] in COUNTERS:
+        try:
+            counts = COUNTERS[args[0]](args[1:])
+        except Exception as exc:   # any refusal from the store: reported, never a count
+            print(f"count failed: {type(exc).__name__}: {exc}", file=sys.stderr)
+            return 2
+        print(format_counts(counts))
+        return 0
+    print("usage: store_counts.py plan <store> | counts <store> <dataset>... | compare <live> <rebuilt>",
+          file=sys.stderr)
+    return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv))

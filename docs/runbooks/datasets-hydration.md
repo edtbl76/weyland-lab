@@ -297,6 +297,32 @@ The three vector backends now have both a quality gate and a dashboard:
   DataHub source; a custom emit is possible but not built).
 - **Gate:** Online-serving ✅ (SDK+REST) · Point-in-time ✅ · Registry ✅ · Meshed ✅ · UI (Swagger `/docs`) ✅ · Pushed ▢.
 
+## Rebuild rehearsal (B273, docs/dr.md row "Reproducible stores")
+
+A hydrated store is restored by re-running its loaders, so the proof is a rebuild from EMPTY, compared with live:
+
+```bash
+bash /home/edwardmangini/IdeaProjects/weyland/scripts/store-rehydrate-rehearsal.sh mysql          # REHEARSAL OK mysql MATCH tables=34 rows=7338681
+bash /home/edwardmangini/IdeaProjects/weyland/scripts/store-rehydrate-rehearsal.sh mysql --break  # must FAIL: silver from a branch that does not exist
+```
+
+One throwaway pod on mother in namespace `weyland`: the live store image (by digest) runs EMPTY as a sidecar on
+127.0.0.1, and the live Dagster user-code image (by digest) materializes every `datasets_*_<store>_load` asset that
+live's own code names (`store_counts.py plan`, asked in the live pod), with the store address pointed at the sidecar.
+A NetworkPolicy lets the pod reach lakeFS and DNS only. Then every table of those datasets is counted with `COUNT(*)`,
+in the pod and, read-only, in the live user-code pod against live; PASS when every table matches and the load
+succeeded. The counts decide, not the run's status: a loader records a failed table as `ERROR: ...` and still
+succeeds. The loader's full log stays at `~/.cache/weyland/store-rehydrate-rehearsal/<store>.log`. Exit 0 OK,
+1 FAIL, 2 NOT A PASS. Tests: `scripts/tests/store-rehydrate-rehearsal.bats`, `test_store_counts.py`.
+
+| Store | Rebuilt | Time | Result |
+|---|---|---|---|
+| MySQL | 2026-12-15: finance + health, 34 tables, 7,338,681 rows, every table equal to live; `--break` FAILs | 5 min load | proven |
+
+The MySQL sidecar takes live's `mysql-bootstrap` grant through `/docker-entrypoint-initdb.d`, not `--init-file`: on
+an empty data directory the init file runs before the `weyland` user exists (error 1410), and `mysqladmin ping`
+reports the server alive while it still refuses that user, so the sidecar's probe is a real login.
+
 ## Store roadmap (the grid's Tier-2 targets)
 
 | Store | Deployed? | Loader | Grid targets (datasets) |

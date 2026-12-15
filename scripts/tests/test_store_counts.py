@@ -1,0 +1,144 @@
+"""store_counts.py: which loaders rebuild a store, how many rows it holds, and whether a rebuild matches live
+(B273 / EMA-380, docs/dr.md row "Reproducible stores").
+
+Shapes observed 2026-12-15: the loader factory's _STORES entries carry `asset` (mysql, timescaledb, ...) and
+`allow(cfg)` (a frozenset, or a dict of per-dataset specs); the four DomainConfig objects are FINANCE/HEALTH/MUSIC/
+KINDLE_CFG. The prototype rebuilt finance's MySQL tables to company_financials.company_financials=20741 and
+company_meta.company_meta=49, exactly live's. A loader can record a table as "ERROR: ..." and still succeed, so
+the verdict is per table, never the run's status.
+"""
+import importlib.util
+import os
+import subprocess
+import sys
+from types import SimpleNamespace
+
+import pytest
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+TOOL = os.path.join(HERE, "..", "lib", "store-rehydrate-rehearsal", "store_counts.py")
+spec = importlib.util.spec_from_file_location("store_counts", TOOL)
+sc = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(sc)
+
+
+def _store(asset, attr):
+    return SimpleNamespace(asset=asset, allow=lambda c: getattr(c, attr))
+
+
+STORES = [_store("mysql", "mysql_allow"), _store("cassandra", "cassandra_allow")]
+CFGS = [SimpleNamespace(domain="health", mysql_allow=frozenset({"nhis", "brfss"}), cassandra_allow={"big_five": "c"}),
+        SimpleNamespace(domain="finance", mysql_allow=frozenset({"company_meta"}), cassandra_allow={}),
+        SimpleNamespace(domain="kindle", mysql_allow=frozenset(), cassandra_allow={})]
+
+
+def test_plan_lists_each_domain_loader_and_its_datasets():
+    assets, datasets = sc.plan("mysql", CFGS, STORES)
+    assert assets == ["datasets_finance_mysql_load", "datasets_health_mysql_load"]
+    assert datasets == ["brfss", "company_meta", "nhis"]
+
+
+def test_plan_reads_dict_allowlists_by_key():
+    assets, datasets = sc.plan("cassandra", CFGS, STORES)
+    assert assets == ["datasets_health_cassandra_load"]
+    assert datasets == ["big_five"]
+
+
+def test_plan_for_an_unknown_store_is_empty():
+    assert sc.plan("nosuch", CFGS, STORES) == ([], [])
+
+
+class FakeCursor:
+    def __init__(self, tables, rows):
+        self.tables, self.rows, self.result = tables, rows, None
+
+    def execute(self, sql, *args):
+        if sql.startswith("SHOW TABLES FROM"):
+            db = sql.split("`")[1]
+            self.result = [(t,) for t in self.tables.get(db, [])]
+        else:
+            ref = sql.split("FROM ")[1]
+            self.result = [(self.rows[ref.replace("`", "")],)]
+
+    def fetchall(self):
+        return self.result
+
+    def fetchone(self):
+        return self.result[0]
+
+
+def test_mysql_counts_every_table_of_every_dataset_database():
+    cur = FakeCursor({"nhis": ["adult", "child"], "company_meta": ["company_meta"]},
+                     {"nhis.adult": 10, "nhis.child": 3, "company_meta.company_meta": 49})
+    assert sc.mysql_counts(["company_meta", "nhis"], cur) == {
+        "company_meta.company_meta": 49, "nhis.adult": 10, "nhis.child": 3}
+
+
+def test_mysql_counts_a_missing_database_as_no_tables():
+    cur = FakeCursor({}, {})
+    assert sc.mysql_counts(["nhis"], cur) == {"nhis": 0}
+
+
+def test_format_and_parse_round_trip():
+    line = sc.format_counts({"b.t": 2, "a.t": 1})
+    assert line == "counts: a.t=1 b.t=2"
+    assert sc.parse_counts(line) == {"a.t": 1, "b.t": 2}
+
+
+def test_compare_equal_counts_is_a_match():
+    code, lines = sc.compare({"a.t": 1, "b.t": 2}, {"a.t": 1, "b.t": 2})
+    assert code == 0
+    assert lines == ["MATCH tables=2 rows=3"]
+
+
+def test_compare_a_short_table_is_a_fail():
+    code, lines = sc.compare({"a.t": 10, "b.t": 2}, {"a.t": 7, "b.t": 2})
+    assert code == 1
+    assert lines == ["DIFF a.t rebuilt=7 live=10"]
+
+
+def test_compare_a_missing_and_an_extra_table_are_fails():
+    code, lines = sc.compare({"a.t": 1}, {"b.t": 1})
+    assert code == 1
+    assert lines == ["DIFF a.t rebuilt=missing live=1", "DIFF b.t rebuilt=1 live=missing"]
+
+
+def test_compare_an_empty_live_is_not_a_pass():
+    code, lines = sc.compare({}, {"a.t": 1})
+    assert code == 2
+    assert "live holds no rows" in lines[0]
+
+
+def test_compare_a_live_of_only_zeros_is_not_a_pass():
+    code, lines = sc.compare({"a.t": 0}, {"a.t": 0})
+    assert code == 2
+
+
+def _cli(tmp_path, live, rebuilt):
+    (tmp_path / "live").write_text(live)
+    (tmp_path / "rebuilt").write_text(rebuilt)
+    return subprocess.run([sys.executable, TOOL, "compare", str(tmp_path / "live"), str(tmp_path / "rebuilt")],
+                          capture_output=True, text=True)
+
+
+def test_cli_compare_reads_the_counts_lines(tmp_path):
+    r = _cli(tmp_path, "noise\ncounts: a.t=5\n", "counts: a.t=5\n")
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert "MATCH tables=1 rows=5" in r.stdout
+
+
+def test_cli_compare_without_a_rebuilt_counts_line_is_a_fail(tmp_path):
+    r = _cli(tmp_path, "counts: a.t=5\n", "Error: Materialization failed.\n")
+    assert r.returncode == 1
+    assert "no counts from the rebuilt store" in r.stdout
+
+
+def test_cli_compare_without_live_counts_is_not_a_pass(tmp_path):
+    r = _cli(tmp_path, "", "counts: a.t=5\n")
+    assert r.returncode == 2
+
+
+@pytest.mark.parametrize("args", [[], ["nosuch"], ["compare", "one-file"]])
+def test_cli_usage(args):
+    r = subprocess.run([sys.executable, TOOL, *args], capture_output=True, text=True)
+    assert r.returncode == 2
