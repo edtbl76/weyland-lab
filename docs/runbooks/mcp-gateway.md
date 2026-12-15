@@ -499,6 +499,20 @@ live. `--break` empties `config_providers` and must print `REHEARSAL FAIL facts`
 all offline: Bifrost's pricing data lives in the database, so a restore must bring `config.db` back, never start fresh. Expect `REHEARSAL OK app=bifrost backup=<ts> …` and exit 0; `REHEARSAL FAIL <step>: …` is exit 1, and exit 2
 means it could not run. The pod, ConfigMap and NetworkPolicy are deleted on exit.
 
+### After a cluster rebuild: `bifrost-realm-vk`
+
+LiteLLM's hosted lanes egress through Bifrost with the `realm-llm` virtual key, from Secret `bifrost-realm-vk`
+(ns `weyland`, key `BIFROST_REALM_VK`; not in git, listed in [cluster-bootstrap.md](../cluster-bootstrap.md)). The key
+itself lives in Bifrost's `config.db`, so restore that first (above), then copy it into the Secret. It is never printed
+(checked 2026-12-14: the live Secret holds exactly `realm-llm`'s value):
+
+[rogueone]
+```
+V="$(kubectl -n weyland exec deploy/weyland-guard -c weyland-guard -- python -c 'import os,json,urllib.request as u; h={"X-Bifrost-Setup-Token":os.environ.get("BIFROST_SETUP_TOKEN","")}; r=json.load(u.urlopen(u.Request("http://bifrost.weyland.svc.cluster.local:8080/api/governance/virtual-keys",headers=h))); print([k["value"] for k in r["virtual_keys"] if k["name"]=="realm-llm"][0], end="")')" && [ -n "$V" ] && kubectl -n weyland create secret generic bifrost-realm-vk --from-literal=BIFROST_REALM_VK="$V" --dry-run=client -o yaml | kubectl apply -f - ; unset V
+```
+
+Then `kubectl -n weyland rollout restart deploy/litellm` so LiteLLM reads it.
+
 ## MCP watchdog — `bifrost-mcp-watchdog` (B203, 2026-10-09)
 
 A Bifrost MCP client that drops keeps its tools advertised on `/mcp`; the failure only shows when an agent calls one

@@ -151,6 +151,35 @@ Four things the first runs found (2026-12-14):
 - Live GMS's NodePort (`datahub-gms-lan`, 30818) is `Local`: it answers only on the node GMS runs on (timberback,
   `192.168.1.233`).
 
+## Hand-made Secret `datahub-secret` (recreate after a cluster rebuild)
+
+GMS signs in to core Postgres as the `datahub` role with the password in `datahub-secret` (key `postgres-password`).
+It is not in git and not sealed (listed in [cluster-bootstrap.md](../cluster-bootstrap.md)). A restored dump brings
+the role back with its OLD password, which no file holds, so a rebuild sets a new one on the role and in the Secret
+together. The value is never printed:
+
+[rogueone]
+```
+DHPG="$(openssl rand -hex 24)" && kubectl -n weyland exec -i deploy/weyland-postgres -- sh -c "PGPASSWORD=\$POSTGRES_PASSWORD psql -v ON_ERROR_STOP=1 -U \${POSTGRES_USER:-postgres} -d postgres" <<< "ALTER ROLE datahub WITH LOGIN PASSWORD '$DHPG';" && kubectl -n data-mesh create secret generic datahub-secret --from-literal=postgres-password="$DHPG" --dry-run=client -o yaml | kubectl apply -f - ; unset DHPG
+```
+
+Then restart GMS so it reads the new password: `kubectl -n data-mesh rollout restart deploy/datahub-datahub-gms`.
+
+## Hand-made Secret `datahub-auth-secrets` (recreate after a cluster rebuild)
+
+GMS, the frontend and the actions pod share the system client secret and the token service's signing key and salt
+from `datahub-auth-secrets` (keys `system_client_secret`, `token_service_signing_key`, `token_service_salt`). The
+chart's `provisionSecrets` is off in `datahub-values.yaml`, because the chart regenerated the values on every
+render. So this Secret is made by hand, and a rebuild must make it again. Argo still lists an old copy as a hook of
+app `datahub`, but current git does not render it (found by the cluster rebuild rehearsal, 2026-12-14). New random
+values work, as long as all three pods read the same ones. Every DataHub personal access token was signed with the old
+key, though, so mint a new `DATAHUB_GMS_TOKEN` afterwards (see "GMS + token"). The values are never printed:
+
+[rogueone]
+```
+kubectl -n data-mesh create secret generic datahub-auth-secrets --from-literal=system_client_secret="$(openssl rand -hex 32)" --from-literal=token_service_signing_key="$(openssl rand -hex 32)" --from-literal=token_service_salt="$(openssl rand -hex 32)" && kubectl -n data-mesh rollout restart deploy/datahub-datahub-gms deploy/datahub-datahub-frontend deploy/datahub-acryl-datahub-actions
+```
+
 ## Ingestion watchdog (B197, 2026-09-28)
 
 `datahub-ingestion-watchdog` (CronJob, ns `weyland`, daily **05:55 NY**; script `scripts/datahub_ingestion_check.py`)

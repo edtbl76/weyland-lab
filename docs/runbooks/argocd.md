@@ -107,6 +107,47 @@ Rotate by running it again: the script reads the LAST `ARGOCD_STORE_PARK_TOKEN` 
 `argocd account get --account store-park` and `argocd account delete-token --account store-park <id>`. An expired or
 revoked token only costs speed: `up`/`down` print one `argo:` line and wait out Argo's ~3 min poll.
 
+## Cluster bootstrap audit and the `bootstrap-audit` account (B273, 2026-12-14)
+
+A rebuild from git brings back what Argo deploys. [cluster-bootstrap.md](../cluster-bootstrap.md) lists everything
+else on the cluster and how it comes back (k3s, the SealedSecrets key, Argo itself, Istio, the hand-made Secrets).
+`scripts/check-cluster-bootstrap.py` keeps that list true. It FAILs on:
+- any live object that is not Argo-tracked, owned, generated, or listed;
+- a listed `installed` object whose runbook does not name it;
+- a listed object that is gone.
+
+CI runs it on every pipeline (step `cluster-bootstrap` in `.woodpecker/platform.yml`).
+
+Its sources hold no Secret values: Prometheus (kube-state-metrics: names, namespaces, owners) and Argo's
+`/api/v1/applications`. It reads Argo with the **`bootstrap-audit`** account, which is API-token only (no UI login)
+and whose RBAC is `applications, get` on every app, nothing else. The account is in `argocd-values.yaml`, so apply the
+values with the `helm upgrade` above. Then generate its token straight into `scripts/.env` (never printed; needs a
+live admin CLI session; valid one year):
+
+[rogueone]
+```
+printf 'ARGOCD_AUDIT_TOKEN=%s\n' "$(argocd account generate-token --account bootstrap-audit --expires-in 8760h --grpc-web)" >> /home/edwardmangini/IdeaProjects/weyland/scripts/.env
+```
+
+Then give CI the same token as the Woodpecker secret `argocd_audit_token`:
+
+[rogueone]
+```
+cd /home/edwardmangini/IdeaProjects/weyland && set -a && . scripts/.env && set +a && woodpecker-cli repo secret add --repository edtbl76/weyland-lab --name argocd_audit_token --value "$ARGOCD_AUDIT_TOKEN" --event push --event cron --event manual
+```
+
+Run it on demand from rogueone (the LAN NodePorts of Prometheus and Argo):
+
+[rogueone]
+```
+cd /home/edwardmangini/IdeaProjects/weyland && set -a && . scripts/.env && set +a && python3 scripts/check-cluster-bootstrap.py --prometheus http://192.168.1.243:30909 --argocd http://192.168.1.243:30880 --list docs/cluster-bootstrap.md
+```
+
+`OK` prints the counts (2026-12-14: 1,004 objects; 582 tracked, 116 owned, 219 generated, 84 installed, 3 orphan).
+On `FAIL`, each unexplained object is named: adopt it into Argo, or add its row with a runbook step. `NOT A PASS`
+(exit 2) means a source did not answer, and that is never a pass. Rotate the token with `generate-token` again and
+`repo secret update` with the same arguments.
+
 ## Operate (other)
 - Admin password: `kubectl -n argocd get secret argocd-initial-admin-secret -o jsonpath='{.data.password}' | base64 -d`
 - Onboard: drop an Application in `k8s/argocd/applications/`, push → `weyland-root` creates it (`argocd app get weyland-root --refresh` to pull now).

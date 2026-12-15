@@ -48,6 +48,26 @@ docker build -t registry.weyland.lab/mcp-server-datahub:<tag> /home/edwardmangin
 Then bump the tag in `k8s/mcp-servers/datahub-mcp.yaml` and push. The image must be in the registry BEFORE the
 manifest reaches Argo.
 
+## Hand-made Secrets (recreate after a cluster rebuild)
+
+Two of the fleet's Secrets are not in git (listed in [cluster-bootstrap.md](../cluster-bootstrap.md)). Each value
+goes straight into its Secret and is never printed.
+
+- **`grafana-mcp-token`** (ns `weyland`, key `token`): a Grafana service account token with role Viewer. Create the
+  service account and its token in Grafana (Administration > Service accounts), then paste it at the hidden prompt:
+
+  [rogueone]
+  ```
+  read -rsp 'Grafana SA token: ' T && kubectl -n weyland create secret generic grafana-mcp-token --from-literal=token="$T" && unset T
+  ```
+- **`weyland-operator-mcp`** (ns `weyland`, key `client-secret`): the operator's Keycloak client secret, an output of
+  the Keycloak OpenTofu stack (the Deployment reads it `optional: true`, so the operator runs without it, unrouted):
+
+  [rogueone]
+  ```
+  kubectl -n weyland create secret generic weyland-operator-mcp --from-literal=client-secret="$(cd /home/edwardmangini/IdeaProjects/weyland/nodes/mother/lab/weyland-platform/tofu/keycloak && tofu output -raw mcp_operator_client_secret)"
+  ```
+
 ## Connectivity notes
 - **trino-mcp** → Trino directly (`trino.data-mesh.svc.cluster.local:8443`) as its own `mcp` login over HTTPS (B233,
   2026-10-23; the `trino-mcp` Secret, the lab CA via `SSL_CERT_FILE` — [trino.md § Authentication](trino.md#authentication-b233-2026-10-23)).

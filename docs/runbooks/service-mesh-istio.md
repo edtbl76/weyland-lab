@@ -24,6 +24,11 @@ istioctl version                                     # control plane version app
 `istio-install.yaml` = minimal profile + `meshConfig.extensionProviders` (the `tempo` zipkin provider — see
 Tracing). `verify-install` was **removed** in 1.30 — use `istioctl version` / pod status instead.
 
+What the install makes, outside Argo (listed in [cluster-bootstrap.md](../cluster-bootstrap.md)): the `istio-system`
+namespace, `istiod` (Deployment and Services `istiod`, `istiod-revision-tag-default`) and its ConfigMaps `istio`,
+`istio-sidecar-injector` and `values`. istiod then writes `istio-ca-root-cert` into every namespace and makes its own
+CA (`istio-ca-secret`); a rebuilt mesh has a new CA, and every workload's identity is reissued.
+
 ## Observability add-ons
 - **Tracing = Tempo** (part of the LGTM stack in ns `monitoring`, B48). No Istio tracing addon — Istio ships
   spans to **Tempo's zipkin receiver** and traces are read in **Grafana** (Tempo datasource) and via **Kiali**.

@@ -110,5 +110,9 @@ Routes survive a gateway restart (they are in etcd). Restarting etcd keeps them 
 
 ## Restore
 
+**After a cluster rebuild,** the dashboard's ConfigMap `apisix-dashboard-config` is not in Argo: it is made by
+`deploy-apisix.sh` from `dashboard/conf.yaml.template` (listed in [cluster-bootstrap.md](../cluster-bootstrap.md)).
+Re-run that script, which also re-creates `apisix-secret` and restores the routes.
+
 There is no `dr.md` row. The routes are reproducible from git with `apisix-routes.py restore`; recording that as the
 reproducible reason belongs to B240 (DR catalog gaps).

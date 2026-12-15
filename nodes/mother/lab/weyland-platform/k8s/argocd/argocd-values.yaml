@@ -13,12 +13,15 @@ configs:
   # the two apps that hold parked stores, nothing else, and it cannot log in to the UI.
   cm:
     accounts.store-park: apiKey
+    # B273: CI's cluster bootstrap audit reads every app's status.resources; API token only, `applications, get`
+    accounts.bootstrap-audit: apiKey
   rbac:
     policy.csv: |
       p, store-park, applications, get, default/data-mesh, allow
       p, store-park, applications, sync, default/data-mesh, allow
       p, store-park, applications, get, default/superset, allow
       p, store-park, applications, sync, default/superset, allow
+      p, bootstrap-audit, applications, get, */*, allow
 dex:
   enabled: false                 # no SSO yet (local admin); Keycloak/OIDC later (B1)
 # B184 (2026-11-05): Argo CD's built-in notifications controller → Slack #deploys, through the `weyland` Slack app's

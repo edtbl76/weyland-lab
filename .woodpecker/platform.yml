@@ -192,6 +192,21 @@ steps:
       - apk add --no-cache bash curl python3 >/dev/null
       - bash scripts/check-port-iac-coverage.sh
 
+  # ── 1b2b. DR — cluster bootstrap audit (B273 / EMA-380, 2026-12-14) ──────
+  # Every live object is rebuilt from git by Argo, or docs/cluster-bootstrap.md says how it comes back (its
+  # recreate step). Fails on a hand-made object nobody listed, a listed step whose runbook does not name the object,
+  # and a listed object that is gone. Reads Prometheus (kube-state-metrics: names, owners) and Argo's API with the
+  # read-only `bootstrap-audit` account (applications get): neither holds a Secret's value, and this step has no
+  # Kubernetes API access at all. Its own step because it holds its own secret. Runbook: docs/runbooks/argocd.md.
+  - name: cluster-bootstrap
+    image: alpine:3.24.4@sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0f5a48c71bf
+    environment:
+      ARGOCD_AUDIT_TOKEN:
+        from_secret: argocd_audit_token
+    commands:
+      - apk add --no-cache python3 >/dev/null
+      - python3 scripts/check-cluster-bootstrap.py --prometheus http://monitoring-kube-prometheus-prometheus.monitoring.svc.cluster.local:9090 --argocd http://argocd-server.argocd.svc.cluster.local --list docs/cluster-bootstrap.md
+
   # ── 1b3. DoD Pillar 5 — backlog/Linear reconciliation (B148 follow-on) ──────
   # SEPARATE from repo-guards for the same reason as the step above: it needs a credential, and
   # repo-guards is deliberately pure file analysis. Its own step rather than folded into

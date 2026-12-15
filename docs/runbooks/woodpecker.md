@@ -447,7 +447,7 @@ The newest `last_contact` rows are the live agents: each restart registers a new
 
 ## Toolchain caches (B88 #6)
 
-Toolchain cache PVCs: mother's two (`maven`, `trivy`) in `k8s/woodpecker/ci-caches.yaml` (RWO local-path, **hand-applied**), timberback's three `-tb` copies (cargo, go, npm) in `ci-caches-timberback.yaml` (Argo); unlike
+Toolchain cache PVCs: mother's two (`maven`, `trivy`) in `k8s/woodpecker/ci-caches.yaml` (RWO local-path, **hand-applied**: no Argo app includes the file, so a rebuild re-runs `kubectl apply -f /home/edwardmangini/IdeaProjects/weyland/nodes/mother/lab/weyland-platform/k8s/woodpecker/ci-caches.yaml`; listed in [cluster-bootstrap.md](../cluster-bootstrap.md)), timberback's three `-tb` copies (cargo, go, npm) in `ci-caches-timberback.yaml` (Argo); unlike
 `buildkitd-cache-tb`, which Argo manages in `buildkitd.yaml`) are mounted per-lane in `.woodpecker/*.yml` via the step-level `volumes: [<pvc>:<path>]` key, each
 with the matching cache env var: `ci-cache-cargo` → `CARGO_HOME=/cache/cargo` (+ a **literal** `PATH` incl.
 `/cache/cargo/bin`, so `command -v cargo-llvm-cov` finds the cached binary — never `$PATH` in YAML); `ci-cache-maven`
