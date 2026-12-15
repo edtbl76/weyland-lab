@@ -149,6 +149,40 @@ analysis, no secrets). It is a **hard gate**: any non-zero exit — drift, a bro
 fails the pipeline. (A warn-and-continue path for Port outages was added during the 2026-09-24 Port outage and
 **removed the same day**: fail-closed is the policy; an outage blocking CI is accepted.)
 
+## Restore (B273, docs/dr.md row "Port catalog config")
+
+Two different losses, two different restores.
+
+**The tofu state is lost** (the `tofu-state` bucket, or `port/terraform.tfstate` in it). Live Port is fine; tofu just
+no longer knows it owns anything. Every resource names its own import id in the code (blueprint and action:
+`identifier`; integration: `installation_id`; scorecard: `<blueprint>:<identifier>`), so the state is rebuilt from git
+by importing each one, on **rogueone**:
+
+```bash
+cd /home/edwardmangini/IdeaProjects/weyland/nodes/mother/lab/weyland-platform/tofu/port && set -a && . ./.env && set +a && tofu init -input=false && python3 /home/edwardmangini/IdeaProjects/weyland/scripts/lib/port-restore-rehearsal/import_ids.py . | while read -r a id; do tofu import -input=false "$a" "$id" || exit 1; done && tofu plan
+```
+
+Expect the plan to update **7 scorecards in place**: Port returns their rules in its own order, and the code lists
+them in another. The rules are the same; `tofu apply` only re-sends them, and order does not change a score. Any
+other change in that plan is real drift.
+
+**The rehearsal** proves that path without touching the real state. It copies `tofu/port/*.tf` to a scratch directory
+with an empty LOCAL backend (the MinIO credentials are unset), imports all 37 resources from live, and checks the
+plan against git (`scripts/lib/port-restore-rehearsal/plan_check.py`: no-op, or a scorecard whose rules only moved).
+Live Port is only read. About 30 seconds:
+
+```bash
+bash /home/edwardmangini/IdeaProjects/weyland/scripts/port-restore-rehearsal.sh          # REHEARSAL OK MATCH resources=37 reordered=7
+bash /home/edwardmangini/IdeaProjects/weyland/scripts/port-restore-rehearsal.sh --break  # must FAIL: DRIFT port_blueprint.cost update
+```
+
+Exit 0 OK, 1 FAIL, 2 NOT A PASS (no credentials, a resource with no import id, a failed import). Tests:
+`scripts/tests/port-restore-rehearsal.bats`, `test_port_import_ids.py`, `test_port_plan_check.py`.
+
+**The catalog itself is lost** (a new Port org). Install the 4 integrations first, so the blueprints that six codified
+relations point at exist (the rebuild order above), then `tofu apply` with a fresh state. Entities come back from
+their sources: the integrations resync, the webhooks re-push, and the MCP-built ones are re-emitted from the docs.
+
 ## OpenTofu port-provider gotchas
 
 Codifying the blueprints hit the port-labs provider's central trap — read this before running `tofu` in
