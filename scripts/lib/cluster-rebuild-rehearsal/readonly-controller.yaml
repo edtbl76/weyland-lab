@@ -1,0 +1,10 @@
+# Cluster rebuild rehearsal only (B273 / EMA-380): layered over the live argocd-values.yaml. The rehearsal's Argo may
+# read and diff everything, and create nothing but its own Applications: every app renders from git and is compared,
+# and every sync is refused (SyncError), so nothing is deployed into the throwaway kind cluster.
+controller:
+  clusterRoleRules:
+    enabled: true
+    rules:
+      - { apiGroups: ["*"], resources: ["*"], verbs: [get, list, watch] }
+      - { apiGroups: [argoproj.io], resources: [applications, applicationsets, appprojects], verbs: ["*"] }
+      - { apiGroups: [""], resources: [events], verbs: [create, patch] }

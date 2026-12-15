@@ -121,8 +121,9 @@ CI runs it on every pipeline (step `cluster-bootstrap` in `.woodpecker/platform.
 Its sources hold no Secret values: Prometheus (kube-state-metrics: names, namespaces, owners) and Argo's
 `/api/v1/applications`. It reads Argo with the **`bootstrap-audit`** account, which is API-token only (no UI login)
 and whose RBAC is `applications, get` on every app, nothing else. The account is in `argocd-values.yaml`, so apply the
-values with the `helm upgrade` above. Then generate its token straight into `scripts/.env` (never printed; needs a
-live admin CLI session; valid one year):
+values with the `helm upgrade` above. Then generate its token straight into `scripts/.env` (never printed; valid one
+year). It needs a live admin CLI session first: run the `argocd login mother:30880 ...` command under "What it is"
+(`generate-token` fails without one, 2026-12-15):
 
 [rogueone]
 ```
@@ -147,6 +148,38 @@ cd /home/edwardmangini/IdeaProjects/weyland && set -a && . scripts/.env && set +
 On `FAIL`, each unexplained object is named: adopt it into Argo, or add its row with a runbook step. `NOT A PASS`
 (exit 2) means a source did not answer, and that is never a pass. Rotate the token with `generate-token` again and
 `repo secret update` with the same arguments.
+
+## Cluster rebuild rehearsal — does git alone rebuild every app? (B273, 2026-12-14)
+
+[rogueone]
+```
+bash /home/edwardmangini/IdeaProjects/weyland/scripts/cluster-rebuild-rehearsal.sh
+```
+
+A throwaway kind cluster on rogueone runs the pinned node image `kindest/node:v1.35.8` (mother's Kubernetes minor
+version), with its own kubeconfig. Steps:
+1. Argo is installed exactly as above (chart 9.6.0, `argocd-values.yaml`), plus
+   `scripts/lib/cluster-rebuild-rehearsal/readonly-controller.yaml`. Its controller may read and diff everything, and
+   create nothing but Applications: every app renders from git, every sync is refused (`SyncError`), and nothing is
+   deployed.
+2. `root-app.yaml` from git creates every child app.
+3. `compare.py` checks the result against live's Applications. Live is only read, with your kubeconfig.
+
+It passes when every live app is there, each was compared without an error, and each renders exactly live's resource
+list. Two things are not compared, because a render-only Argo cannot show them:
+- Helm hooks, which appear only after a sync runs them. The bootstrap audit above covers them instead.
+- The namespace of a cluster-scoped kind whose CRD the kind cluster lacks.
+
+`--break` points the root app at a path that does not exist, and the run must FAIL. The kind cluster is deleted on
+every exit. If one is left over, the next run refuses: `kind delete cluster --name weyland-rebuild-rehearsal`. kind
+is v0.33.0 in `~/.local/bin` (owner-approved 2026-12-15, checked against the release's sha256).
+
+**What the first run found (2026-12-14):**
+- **84 of 87 apps** matched at once.
+- **The other 3 differed only by hooks and a cluster-scoped kind**, which led to the two rules above.
+- **`datahub-auth-secrets` would be missing after a rebuild.** Live Argo lists it only as an old hook, and current git
+  does not render it, so it is now an `installed` row with its step in [datahub.md](datahub.md). The bootstrap audit
+  no longer counts hooks as tracked, so it catches this kind of leftover.
 
 ## Operate (other)
 - Admin password: `kubectl -n argocd get secret argocd-initial-admin-secret -o jsonpath='{.data.password}' | base64 -d`
