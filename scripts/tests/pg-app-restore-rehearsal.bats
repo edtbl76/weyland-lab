@@ -13,19 +13,26 @@ setup() {
 #!/bin/sh
 case "$*" in
   *"exec -i deploy/nessie"*) cat > "$STUB_DIR/live-at-stdin"; echo "$*" > "$STUB_DIR/live-at-args"; printf '%s\n' "${STUB_LIVE_AT-facts: auth=ok in_history=yes tables=127 table_keys=k}";;
-  *" exec "*) cat > "$STUB_DIR/exec-stdin"; printf '%s\n' "${STUB_RESTORED-facts: auth=ok keys=3 key_aliases=a vks=3 accepted=3 vk_access=v}";;
+  *" exec "*) cat > "$STUB_DIR/exec-stdin"; n=$(cat "$STUB_DIR/polls" 2>/dev/null || echo 0); echo $((n + 1)) > "$STUB_DIR/polls"
+      if [ -n "${STUB_FIRST:-}" ] && [ "$n" = 0 ]; then printf '%s\n' "$STUB_FIRST"; exit 0; fi
+      printf '%s\n' "${STUB_RESTORED-facts: auth=ok keys=3 key_aliases=a vks=3 accepted=3 vk_access=v}";;
   *"get secret keycloak-secret"*) printf 'kc-admin-not-real\nkc-pass-not-real\n';;
   *"get secret unleash-secret"*) printf '%s' "${STUB_UNLEASH-*:*.unleash-admin-not-real}";;
   *"get secret dagster-sentry"*) printf 'http://dsnkey1notreal@glitchtip.weyland.svc.cluster.local:8000/2';;
   *"get secret tool-server-sentry"*) printf 'http://dsnkey2notreal@glitchtip.weyland.svc.cluster.local:8000/1';;
   *"create secret"*) cat > "$STUB_DIR/run-secret"; echo "$*" > "$STUB_DIR/run-secret-args";;
   *"get secret minio-creds"*) printf 'root-user-not-real\nroot-pass-not-real\n';;
+  *"get secret datahub-auth-secrets"*) printf '%s' 'dh-system-secret-not-real';;
   *"get secret lakefs-creds"*) printf 'AKIA-lakefs-not-real\nlakefs-secret-not-real\n';;
   *"get pv"*) printf '%s' "${STUB_PV-/var/lib/rancher/k3s/storage/pvc-1_data-mesh_data-mesh-backup}";;
   *"get svc minio-replica"*) printf '%s' "${STUB_REPLICA_IP-10.43.134.157}";;
   *"get secret"*) printf '%s' "${STUB_SEALED-sealed-not-real}";;
   *imageID*) printf '%s' "${STUB_IMAGE-ghcr.io/berriai/litellm@sha256:aaaa}";;
   *"status.phase"*) printf '%s' "${STUB_PHASE:-Running}";;
+  *'restore-indices")].state.terminated.exitCode'*) printf '%s' "${STUB_RI_EXIT-0}";;
+  *"exitCode"*) printf '%s' "${STUB_FAILED_CONTAINERS-}";;
+  *" logs "*" -c restore-indices"*) printf 'ERROR c.l.d.u.restoreindices.SendMAEStep - Error iterating futures\n';;
+  *" logs "*" -c system-update"*) printf 'ERROR c.l.d.u.UpgradeCli - SystemUpdateBlocking failed: could not reach kafka\n';;
   *" logs "*) printf '%b' "${STUB_PGLOG-dump: weyland-all-20261212.sql.gz (2026-12-13 04:33 UTC)\nrestore errors: 0\n}";;
   *"apply -f -"*) cat >> "$STUB_DIR/applied.yaml";;
   *) cat >/dev/null 2>&1 </dev/null;;
@@ -546,6 +553,82 @@ LK_OK='facts: auth=ok repos=3 repo_names=r branches=3 branch_names=b objects_rea
   [ "$status" -eq 1 ]
   grep -q '{ name: LAKEFS_AUTH_ENCRYPT_SECRET_KEY, value: rehearsal-wrong-key }' "$T/applied.yaml"
   [[ "$output" == *"REHEARSAL FAIL auth"* ]]
+}
+
+DH_LOG='dump: weyland-all-20261214.sql.gz (x)\nrestore errors: 0\ncounts: n_dataset=13286 n_chart=7656 n_schemaField=3858 n_glossaryTerm=618 n_container=166 n_tag=81 n_dashboard=72 n_application=30 n_glossaryNode=25 n_dataJob=15 n_mlModel=15 n_dataProduct=14 n_domain=7\n'
+DH_OK='facts: auth=ok n_dataset=13286 n_chart=7656 n_schemaField=3858 n_glossaryTerm=618 n_container=166 n_tag=81 n_dashboard=72 n_application=30 n_glossaryNode=25 n_dataJob=15 n_mlModel=15 n_dataProduct=14 n_domain=7 n_mlModelGroup=3 n_corpuser=2 n_dataFlow=1 n_document=1 n_corpGroup=1 searched=10 found=10'
+
+@test "datahub: the index RestoreIndices rebuilt counts every type the restored rows hold, and finds its datasets by name" {
+  STUB_IMAGE='docker.io/acryldata/datahub-gms@sha256:6767' STUB_PGLOG="$DH_LOG" STUB_RESTORED="$DH_OK" run bash "$SCRIPT" datahub
+  [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+  [[ "$output" == *"REHEARSAL OK app=datahub"*"n_dataset=13286"*"found=10"* ]]
+  grep -q 'namespace: data-mesh' "$T/applied.yaml"
+  grep -q 'image: docker.io/acryldata/datahub-gms@sha256:6767' "$T/applied.yaml"
+  # empty companions (live's images, by digest) and the system update before GMS starts; RestoreIndices AFTER it:
+  # it sends every aspect through Kafka, serialized by the schema registry GMS itself serves (2026-12-14, the 2nd run)
+  grep -q 'image: docker.io/opensearchproject/opensearch@sha256:4ee82ecb35d837a6186c81aaa64c8a5bce71aa956edbd87f1f684ab56af52c44' "$T/applied.yaml"
+  grep -q 'image: docker.redpanda.com/redpandadata/redpanda@sha256:82a69763bef8d8b55ea5a520fa1b38f993908ef68946819ca1aed43541824c48' "$T/applied.yaml"
+  grep -q 'args: \[-u, SystemUpdateBlocking\]' "$T/applied.yaml"
+  grep -qF 'until curl -sf http://127.0.0.1:8080/health; do sleep 5; done; exec /datahub/datahub-upgrade/scripts/start.sh -u RestoreIndices' "$T/applied.yaml"
+  [ "$(awk '/^  containers:/{c=1} c && /name: restore-indices/{print "in containers"}' "$T/applied.yaml")" = "in containers" ]
+  # the live upgrade Job scales down and patches LIVE Deployments through the API: none of that here
+  run grep -c 'DATAHUB_UPGRADE_K8' "$T/applied.yaml"
+  [ "$output" = 0 ]
+  [ "$(cat "$T/exec-stdin")" = dh-system-secret-not-real ]
+  run grep -c 'not-real' "$T/applied.yaml"
+  [ "$output" = 0 ]
+  grep -q 'SECRET_SERVICE_ENCRYPTION_KEY, valueFrom: { secretKeyRef: { name: datahub-encryption-secrets, key: encryption_key_secret } }' "$T/applied.yaml"
+}
+
+@test "datahub: GMS still indexing what RestoreIndices sent is waited out, not judged" {
+  STUB_IMAGE='docker.io/acryldata/datahub-gms@sha256:6767' STUB_PGLOG="$DH_LOG" STUB_RESTORED="$DH_OK" \
+    STUB_FIRST="${DH_OK/n_dataset=13286/n_dataset=4100}" run bash "$SCRIPT" datahub
+  [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+  [ "$(cat "$T/polls")" = 2 ]
+  # RestoreIndices restates ~314k rows as change events and GMS's one consumer indexes ~80 a second (2026-12-14):
+  # about 70 minutes, so DataHub's pod lives 3 hours; every other app keeps 45 minutes
+  grep -q 'activeDeadlineSeconds: 10800' "$T/applied.yaml"
+  [[ "$output" == *"indexing: n_dataset=4100 of 13286"* ]]
+}
+
+@test "every other app's pod keeps the 45-minute deadline" {
+  run bash "$SCRIPT" litellm
+  grep -q 'activeDeadlineSeconds: 2700' "$T/applied.yaml"
+}
+
+@test "datahub: RestoreIndices exiting non-zero is a FAIL with its error lines" {
+  STUB_IMAGE='docker.io/acryldata/datahub-gms@sha256:6767' STUB_PGLOG="$DH_LOG" STUB_RESTORED="$DH_OK" STUB_RI_EXIT=1 \
+    run bash "$SCRIPT" datahub
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"restore-indices| ERROR c.l.d.u.restoreindices.SendMAEStep - Error iterating futures"* ]]
+  [[ "$output" == *"REHEARSAL FAIL restore: restore-indices exited 1"* ]]
+}
+
+@test "datahub: a dataset the rebuilt index cannot find by its own name is a FAIL" {
+  STUB_IMAGE='docker.io/acryldata/datahub-gms@sha256:6767' STUB_PGLOG="$DH_LOG" \
+    STUB_RESTORED="${DH_OK/found=10/found=9}" run bash "$SCRIPT" datahub
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"REHEARSAL FAIL facts: found=9 of searched=10"* ]]
+}
+
+@test "datahub --break skips RestoreIndices: the index is empty, so the counts FAIL against the rows" {
+  STUB_IMAGE='docker.io/acryldata/datahub-gms@sha256:6767' STUB_PGLOG="$DH_LOG" \
+    STUB_RESTORED='facts: auth=ok n_dataset=0 n_chart=0 n_schemaField=0 n_glossaryTerm=0 n_container=0 n_tag=0 n_dashboard=0 n_application=0 n_glossaryNode=0 n_dataJob=0 n_mlModel=0 n_dataProduct=0 n_domain=0 searched=0 found=0' \
+    run bash "$SCRIPT" datahub --break
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"REHEARSAL FAIL facts: n_dataset restored=0 dump=13286"* ]]
+  run grep -c 'RestoreIndices' "$T/applied.yaml"
+  [ "$output" = 0 ]
+  grep -q 'SystemUpdateBlocking' "$T/applied.yaml"
+}
+
+@test "a pod that fails names each container that exited non-zero, with its log tail" {
+  STUB_IMAGE='docker.io/acryldata/datahub-gms@sha256:6767' STUB_PGLOG="$DH_LOG" STUB_PHASE=Failed \
+    STUB_FAILED_CONTAINERS='system-update=1 ' run bash "$SCRIPT" datahub
+  [ "$status" -eq 2 ]
+  [[ "$output" == *"system-update exited 1"* ]]
+  [[ "$output" == *"system-update| ERROR c.l.d.u.UpgradeCli - SystemUpdateBlocking failed: could not reach kafka"* ]]
+  [[ "$output" == *"NOT A PASS: the rehearsal pod is not running (phase 'Failed')"* ]]
 }
 
 @test "an unknown app or argument is a usage error, exit 2" {

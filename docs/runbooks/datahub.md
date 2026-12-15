@@ -109,6 +109,48 @@ values, out of git).
 - **Global "browse all Data Contracts"** GraphQL nulls every hit — a DataHub resolver bug, not our data; the
   per-dataset Validations tab works. Don't chase it ([[datahub-datacontract-browse-broken]]).
 
+## Backup and restore — application-level rehearsal (B273, first run 2026-12-14)
+
+DataHub's source of truth is the `datahub` database in core Postgres, in the nightly `pg_dumpall` ([dr.md](../dr.md)
+rows "Postgres — weyland core" and "DataHub metadata"). Its search and graph index is rebuilt from that database by
+the `RestoreIndices` upgrade. This proves the whole documented restore works:
+
+[rogueone]
+```
+bash /home/edwardmangini/IdeaProjects/weyland/scripts/pg-app-restore-rehearsal.sh datahub
+```
+
+One throwaway pod on mother in namespace `data-mesh`, with no network:
+- a Postgres sidecar restores `datahub` from the newest dump;
+- an EMPTY OpenSearch and an EMPTY Redpanda run beside it (live's images, by digest);
+- the upgrade image (live's system-update Job's, by digest) runs `SystemUpdateBlocking`, which creates the indices and
+  topics;
+- live's GMS starts on all of it, and `RestoreIndices` runs beside GMS once GMS answers.
+
+The script waits for `RestoreIndices` to exit 0, then for the index to settle. It passes when:
+- the index counts every entity type the restored rows hold (entities whose `status` is not removed; on live this
+  equals live's index exactly);
+- each of 10 datasets sampled from the index is found by searching its own name.
+
+`--break` skips `RestoreIndices`: the database is restored but the index stays empty, and the run must FAIL.
+
+**Result, 2026-12-14:** PASS in 63 minutes. `RestoreIndices` sent 314,408 rows and exited 0. The index counted all
+18 types exactly as the restored rows hold them (13,286 datasets, 7,656 charts, 3,858 schema fields, 618 glossary
+terms, ...), and 10 of 10 sampled datasets were found by name. `--break` FAILed in 6 minutes with an empty index.
+
+Four things the first runs found (2026-12-14):
+- **`RestoreIndices` needs GMS running.** It restates every aspect as a change event through Kafka, serialized by the
+  schema registry GMS itself serves, and GMS's consumer writes the index. Run before GMS, it fails ("Connection
+  refused" on `/schema-registry`). Run it as the runbook's one-off Job AFTER GMS is up.
+- **The rebuild takes about 70 minutes.** It sends the ~314k rows in about 3 minutes. GMS's single consumer then
+  indexes about 80 a second, in URN order (applications and charts first, datasets later). Until it is done, search
+  is incomplete. Plan a DataHub restore around that time.
+- **Never run the live system-update Job's environment against a copy.** Its `DATAHUB_UPGRADE_K8_*` settings scale
+  down and patch LIVE Deployments through the Kubernetes API. The rehearsal sets its own environment, and its pod has
+  no token and no route to the API.
+- Live GMS's NodePort (`datahub-gms-lan`, 30818) is `Local`: it answers only on the node GMS runs on (timberback,
+  `192.168.1.233`).
+
 ## Ingestion watchdog (B197, 2026-09-28)
 
 `datahub-ingestion-watchdog` (CronJob, ns `weyland`, daily **05:55 NY**; script `scripts/datahub_ingestion_check.py`)

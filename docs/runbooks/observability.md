@@ -542,6 +542,9 @@ through the UI in June and existed only in `grafana.db`, which has no backup:
 They were exported to git with their uids kept (`k8s/monitoring/istio-mesh-dashboards.yaml`,
 `pve-exporter-dashboard.yaml`). A dashboard made in the UI is lost on a rebuild until it is exported to git like these.
 
+**Re-run, 2026-12-14** (after the export synced): REHEARSAL OK, 50 of 50 dashboards and 5 of 5 datasources, all
+healthy. `--break`: FAIL on the TimescaleDB datasource's health check.
+
 ## Operational reference
 ```
 # pod status

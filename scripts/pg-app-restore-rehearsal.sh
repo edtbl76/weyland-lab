@@ -52,6 +52,10 @@ SUPERSET_CONFIG="$REPO_ROOT/scripts/lib/pg-restore-sidecar/superset_config.py"
 PY_IMAGE='python:3.12.16-alpine3.24@sha256:c5ba3deef00c7758561a0f03c26f44f10589263d40e732b8748e0d1f38f6dd89'
 PG_IMAGE='postgres:17-alpine'   # = scripts/pg-restore-drill.sh's
 PG_UID=70
+# DataHub's empty companions: live's OpenSearch and Redpanda, and the upgrade image live's system-update Job ran
+OPENSEARCH_IMAGE='docker.io/opensearchproject/opensearch@sha256:4ee82ecb35d837a6186c81aaa64c8a5bce71aa956edbd87f1f684ab56af52c44'
+REDPANDA_IMAGE='docker.redpanda.com/redpandadata/redpanda@sha256:82a69763bef8d8b55ea5a520fa1b38f993908ef68946819ca1aed43541824c48'
+DATAHUB_UPGRADE_IMAGE='docker.io/acryldata/datahub-upgrade@sha256:6e6b9f09165007004c20e9387e6ca1a171d1425fd76ae807b217c5dc7883ff02'
 RCLONE_IMAGE='rclone/rclone:1.76.1@sha256:62dae32d3bf7a5d665b6bdb184ae8a154f94a4ef3481de0172d9f25768166134'
 NESSIE_ROOT=2e1cfa82b035c26cbbbdae632cea070514eb8b773f616aaeaf668e2f0be8f10d   # Nessie's "no ancestor" commit
 # = the live weyland-postgres image: the weyland database needs its `vector` extension (Debian: postgres is uid 999)
@@ -64,7 +68,7 @@ NS=weyland
 NAME=pg-app-restore-rehearsal
 OLLAMA_FRONT_DOOR=192.168.1.230
 
-usage() { echo "usage: $0 <litellm|mlflow|keycloak|unleash|glitchtip|langfuse|superset|lightdash|weyland|nessie|lakefs> [--break]" >&2; exit 2; }
+usage() { echo "usage: $0 <litellm|mlflow|keycloak|unleash|glitchtip|langfuse|superset|lightdash|weyland|nessie|lakefs|datahub> [--break]" >&2; exit 2; }
 die() { echo "NOT A PASS: $*" >&2; exit 2; }
 fail() { echo "REHEARSAL FAIL $*"; exit 1; }
 
@@ -88,6 +92,7 @@ NO_EGRESS_PROXY="
 # The app connects as `postgres` with trust auth: the sidecar's Postgres listens on 127.0.0.1 inside the pod only.
 APP_MEMORY=3Gi; APP_COMMAND=""; APP_VOLUMES=""; APP_MOUNTS=""; BREAK_SQL=""; COUNT_SQL=""; FROM_DUMP=""; SEALED=""; EGRESS=""
 SIDECARS=""; APP_ENVFROM=""; EQUAL=""; RUN_SECRET=0; PREP_SQL=""
+EXTRA_CONTAINERS=""; WAIT_CONTAINER=""; SETTLE_POLLS=1; POD_DEADLINE=2700   # a container to finish, then facts polled until they settle
 DUMPS_HOST=/mnt/minio/backups; DUMP_FORMAT=""; REPLICA=0; LIVE_AT=0; replica_ip=""
 VALKEY="
     - name: valkey
@@ -436,6 +441,103 @@ case "$APP" in
         - { name: LAKEFS_STATS_ENABLED, value: 'false' }"
     EQUAL='objects_readable=repos'
     ;;
+  datahub)
+    # The documented restore (docs/dr.md row "DataHub metadata"), never exercised before 2026-12-14: the `datahub`
+    # database from the core dump, then the search index rebuilt by `RestoreIndices`. Beside it, an EMPTY OpenSearch and
+    # an EMPTY Redpanda (live's images, by digest); then the upgrade image runs SystemUpdateBlocking (indices, topics)
+    # and RestoreIndices, as init containers, before live's GMS starts. The live system-update Job's environment is NOT
+    # copied: its DATAHUB_UPGRADE_K8_* settings scale down and patch LIVE Deployments through the API (this pod has no
+    # token and no route there anyway). Counts per type are checked against the restored rows (live's catalog keeps
+    # changing after the dump; the same formula equals live's index on live, 2026-12-14).
+    NS=data-mesh; DB=datahub; PORT=8080; APP_MEMORY=3Gi
+    LIVE_SELECTOR='app.kubernetes.io/name=datahub-gms'; LIVE_CONTAINER=datahub-gms; LIVE_URL=""
+    common="
+        - { name: EBEAN_DATASOURCE_USERNAME, value: postgres }
+        - { name: EBEAN_DATASOURCE_PASSWORD, value: trust }
+        - { name: EBEAN_DATASOURCE_HOST, value: '127.0.0.1:5432' }
+        - { name: EBEAN_DATASOURCE_URL, value: 'jdbc:postgresql://127.0.0.1:5432/datahub' }
+        - { name: EBEAN_DATASOURCE_DRIVER, value: org.postgresql.Driver }
+        - { name: KAFKA_BOOTSTRAP_SERVER, value: '127.0.0.1:9092' }
+        - { name: KAFKA_SCHEMAREGISTRY_URL, value: 'http://127.0.0.1:8080/schema-registry/api/' }
+        - { name: SCHEMA_REGISTRY_TYPE, value: INTERNAL }
+        - { name: ELASTICSEARCH_HOST, value: 127.0.0.1 }
+        - { name: ELASTICSEARCH_PORT, value: '9200' }
+        - { name: ELASTICSEARCH_USE_SSL, value: 'false' }
+        - { name: ELASTICSEARCH_SHIM_ENGINE_TYPE, value: AUTO_DETECT }
+        - { name: ELASTICSEARCH_SHIM_AUTO_DETECT, value: 'true' }
+        - { name: GRAPH_SERVICE_IMPL, value: elasticsearch }
+        - { name: ENTITY_REGISTRY_CONFIG_PATH, value: /datahub/datahub-gms/resources/entity-registry.yml }
+        - { name: METADATA_SERVICE_AUTH_ENABLED, value: 'true' }
+        - { name: DATAHUB_SYSTEM_CLIENT_ID, value: __datahub_system }
+        - { name: DATAHUB_SYSTEM_CLIENT_SECRET, valueFrom: { secretKeyRef: { name: datahub-auth-secrets, key: system_client_secret } } }
+        - { name: DATAHUB_TOKEN_SERVICE_SIGNING_KEY, valueFrom: { secretKeyRef: { name: datahub-auth-secrets, key: token_service_signing_key } } }
+        - { name: DATAHUB_TOKEN_SERVICE_SALT, valueFrom: { secretKeyRef: { name: datahub-auth-secrets, key: token_service_salt } } }
+        - { name: ENTITY_VERSIONING_ENABLED, value: 'false' }
+        - { name: DATAHUB_REVISION, value: '1' }"
+    upgrade_env="${common}
+        - { name: DATAHUB_GMS_HOST, value: 127.0.0.1 }
+        - { name: DATAHUB_GMS_PORT, value: '8080' }
+        - { name: DATAHUB_PRECREATE_TOPICS, value: 'true' }
+        - { name: USE_CONFLUENT_SCHEMA_REGISTRY, value: 'false' }
+        - { name: DATAHUB_SQL_SETUP_ENABLED, value: 'false' }"
+    # RestoreIndices sends every aspect through Kafka, serialized by the schema registry GMS itself serves, and GMS's
+    # consumer writes the index: so it runs BESIDE GMS, once GMS answers (as an init container it failed: connection
+    # refused on /schema-registry, 2026-12-14). The script waits for it to exit 0, then for the index to settle.
+    EXTRA_CONTAINERS="
+    - name: restore-indices
+      image: ${DATAHUB_UPGRADE_IMAGE}
+      command: [sh, -c]
+      args: ['until curl -sf http://127.0.0.1:8080/health; do sleep 5; done; exec /datahub/datahub-upgrade/scripts/start.sh -u RestoreIndices']
+      env:${upgrade_env}
+      resources: { requests: { memory: 1Gi }, limits: { memory: 2Gi } }"
+    # it sends ~314k rows in 3 minutes, and GMS's one consumer indexes ~80 a second: about 70 minutes (2026-12-14)
+    WAIT_CONTAINER='restore-indices'; SETTLE_POLLS=480; POD_DEADLINE=10800
+    if [ "$BREAK" = 1 ]; then   # the fail-closed proof: the database is restored, the index never rebuilt
+      EXTRA_CONTAINERS=""; WAIT_CONTAINER=""; SETTLE_POLLS=3
+    fi
+    SIDECARS="
+    - name: opensearch
+      image: ${OPENSEARCH_IMAGE}
+      restartPolicy: Always
+      env:
+        - { name: discovery.type, value: single-node }
+        - { name: network.host, value: 127.0.0.1 }
+        - { name: DISABLE_SECURITY_PLUGIN, value: 'true' }
+        - { name: DISABLE_INSTALL_DEMO_CONFIG, value: 'true' }
+        - { name: OPENSEARCH_JAVA_OPTS, value: '-Xms1g -Xmx1g' }
+      startupProbe: { exec: { command: [sh, -c, 'curl -sf http://127.0.0.1:9200/_cluster/health'] }, periodSeconds: 5, failureThreshold: 120 }
+      resources: { requests: { memory: 1536Mi }, limits: { memory: 2Gi } }
+    - name: redpanda
+      image: ${REDPANDA_IMAGE}
+      restartPolicy: Always
+      args: [redpanda, start, --mode=dev-container, --smp=1, --overprovisioned, --memory=1G, --reserve-memory=0M,
+             --check=false, '--kafka-addr=PLAINTEXT://127.0.0.1:9092', '--advertise-kafka-addr=PLAINTEXT://127.0.0.1:9092',
+             '--rpc-addr=127.0.0.1:33145', '--advertise-rpc-addr=127.0.0.1:33145']
+      startupProbe: { exec: { command: [sh, -c, 'h=\$(rpk cluster health -X admin.hosts=127.0.0.1:9644); case \"\$h\" in *Healthy:*true*) exit 0;; esac; exit 1'] }, periodSeconds: 5, failureThreshold: 120 }
+      resources: { requests: { memory: 1Gi }, limits: { memory: 1536Mi } }
+    - name: system-update
+      image: ${DATAHUB_UPGRADE_IMAGE}
+      args: [-u, SystemUpdateBlocking]
+      env:${upgrade_env}
+      resources: { requests: { memory: 1Gi }, limits: { memory: 2Gi } }"
+    APP_ARGS='[]'
+    APP_ENV="${common}
+        - { name: SECRET_SERVICE_ENCRYPTION_KEY, valueFrom: { secretKeyRef: { name: datahub-encryption-secrets, key: encryption_key_secret } } }
+        - { name: MCE_CONSUMER_ENABLED, value: 'true' }
+        - { name: MAE_CONSUMER_ENABLED, value: 'true' }
+        - { name: PE_CONSUMER_ENABLED, value: 'true' }
+        - { name: UI_INGESTION_ENABLED, value: 'false' }
+        - { name: REST_API_AUTHORIZATION_ENABLED, value: 'true' }
+        - { name: SKIP_ELASTICSEARCH_CHECK, value: 'false' }"
+    # per type: the restored entities whose status is not removed (on live this equals live's index, 2026-12-14)
+    COUNT_SQL="WITH u AS (SELECT DISTINCT urn, split_part(urn, ':', 3) AS t FROM metadata_aspect_v2 WHERE version = 0),
+      r AS (SELECT urn FROM metadata_aspect_v2 WHERE version = 0 AND aspect = 'status'
+            AND (metadata::json->>'removed')::boolean)
+      SELECT string_agg('n_' || t || '=' || n, ' ' ORDER BY t) FROM (SELECT t, count(*) AS n FROM u
+      WHERE urn NOT IN (SELECT urn FROM r) GROUP BY t) c"
+    FROM_DUMP='n_dataset n_chart n_schemaField n_glossaryTerm n_container n_tag n_dashboard n_application n_glossaryNode n_dataJob n_mlModel n_dataProduct n_domain'
+    EQUAL='found=searched'
+    ;;
   *) usage ;;
 esac
 
@@ -485,6 +587,10 @@ case "$APP" in
     creds="$(printf 'rehearsal-admin\n%s\n' "$run_pw")"
     ;;
   lightdash) creds="$run_pw" ;;
+  datahub)
+    creds="$(kubectl -n "$NS" get secret datahub-auth-secrets -o go-template='{{.data.system_client_secret | base64decode}}' 2>/dev/null || true)"
+    [ -n "$creds" ] || die "could not read the system client secret from Secret datahub-auth-secrets"
+    ;;
   lakefs)
     creds="$(kubectl -n "$NS" get secret lakefs-creds -o go-template='{{.data.LAKEFS_ACCESS_KEY_ID | base64decode}}{{"\n"}}{{.data.LAKEFS_SECRET_ACCESS_KEY | base64decode}}{{"\n"}}' 2>/dev/null || true)"
     [ "$(grep -c . <<<"$creds")" -eq 2 ] || die "could not read the lakeFS key from Secret lakefs-creds"
@@ -562,7 +668,7 @@ metadata:
 spec:
   nodeName: mother
   restartPolicy: Never
-  activeDeadlineSeconds: 2700
+  activeDeadlineSeconds: ${POD_DEADLINE}
   terminationGracePeriodSeconds: 5   # the checker sleeps as PID 1 and ignores SIGTERM
   automountServiceAccountToken: false
   enableServiceLinks: false
@@ -598,10 +704,10 @@ spec:
     - name: checker
       image: ${PY_IMAGE}
       securityContext: { runAsUser: 65534, runAsGroup: 65534, allowPrivilegeEscalation: false }
-      command: [sleep, "2400"]
+      command: [sleep, "$((POD_DEADLINE - 300))"]
       resources: { requests: { memory: 32Mi }, limits: { memory: 128Mi } }
       volumeMounts:
-        - { name: rehearsal, mountPath: /rehearsal, readOnly: true }
+        - { name: rehearsal, mountPath: /rehearsal, readOnly: true }${EXTRA_CONTAINERS}
 YAML
 
 echo "→ rehearsing $APP on the newest dump (restores the $DB database first; several minutes)…"
@@ -622,10 +728,53 @@ fi
 if [ -n "$BREAK_SQL" ]; then
   grep -q '^--break: ran ' <<<"$pglog" || die "--break did not run ($(grep -m1 '^--break:' <<<"$pglog" || echo 'no --break line'))"
 fi
+if [ "$phase" != Running ]; then   # name every container that exited non-zero, with its log tail, before the pod goes
+  exits="$(kubectl -n "$NS" get pod "$NAME" -o jsonpath='{range .status.initContainerStatuses[*]}{.name}={.state.terminated.exitCode} {end}{range .status.containerStatuses[*]}{.name}={.state.terminated.exitCode} {end}' 2>/dev/null || true)"
+  for pair in $exits; do
+    c="${pair%%=*}"; code="${pair#*=}"
+    [ -n "$code" ] && [ "$code" != 0 ] || continue
+    echo "  ${c} exited ${code}" >&2
+    # its error lines first (a JVM's last lines are its shutdown), then its last 5
+    kubectl -n "$NS" logs "$NAME" -c "$c" 2>/dev/null > "/tmp/rehearsal-$$-$c.log" || true
+    { grep -E 'ERROR|Exception|FAIL' "/tmp/rehearsal-$$-$c.log" | head -15; tail -5 "/tmp/rehearsal-$$-$c.log"; } \
+      | cut -c1-400 | sed "s/^/  ${c}| /" >&2 || true
+    rm -f "/tmp/rehearsal-$$-$c.log"
+  done
+fi
 [ "$phase" = Running ] || die "the rehearsal pod is not running (phase '${phase:-unknown}')"
 
-restored="$(feed | kubectl -n "$NS" exec -i "$NAME" -c checker -- \
-  python /rehearsal/facts.py "$APP" "http://127.0.0.1:${PORT}" --wait 600 2>/dev/null | grep -m1 '^facts: ' || true)"
+if [ -n "$WAIT_CONTAINER" ]; then   # e.g. DataHub's RestoreIndices: it must finish, and cleanly
+  code=""
+  for _ in $(seq 1 240); do
+    code="$(kubectl -n "$NS" get pod "$NAME" -o jsonpath="{.status.containerStatuses[?(@.name==\"${WAIT_CONTAINER}\")].state.terminated.exitCode}" 2>/dev/null || true)"
+    [ -n "$code" ] && break
+    sleep 10
+  done
+  [ -n "$code" ] || die "${WAIT_CONTAINER} did not finish in 40 minutes"
+  if [ "$code" != 0 ]; then
+    kubectl -n "$NS" logs "$NAME" -c "$WAIT_CONTAINER" 2>/dev/null | grep -E 'ERROR|Exception|FAIL' | head -15 \
+      | cut -c1-400 | sed "s/^/  ${WAIT_CONTAINER}| /" || true
+    fail "restore: ${WAIT_CONTAINER} exited ${code}"
+  fi
+fi
+settled() {   # every count the dump holds is served (a consumer may still be catching up)
+  local key want
+  for key in $FROM_DUMP; do
+    want="$(tr ' ' '\n' <<<"$(sed -n 's/^counts: //p' <<<"$pglog" | head -1)" | sed -n "s/^${key}=//p")"
+    [ "$(tr ' ' '\n' <<<"${1#facts: }" | sed -n "s/^${key}=//p")" = "$want" ] || return 1
+  done
+}
+restored=""
+for poll in $(seq 1 "$SETTLE_POLLS"); do
+  restored="$(feed | kubectl -n "$NS" exec -i "$NAME" -c checker -- \
+    python /rehearsal/facts.py "$APP" "http://127.0.0.1:${PORT}" --wait 600 2>/dev/null | grep -m1 '^facts: ' || true)"
+  [ "$SETTLE_POLLS" -gt 1 ] && [[ "$restored" == "facts: auth=ok "* ]] && ! settled "$restored" || break
+  if [ $((poll % 20)) = 1 ]; then   # progress, every 5 minutes, on the first count the dump holds
+    first="${FROM_DUMP%% *}"
+    echo "indexing: ${first}=$(tr ' ' '\n' <<<"${restored#facts: }" | sed -n "s/^${first}=//p") of $(sed -n 's/^counts: //p' <<<"$pglog" | head -1 | tr ' ' '\n' | sed -n "s/^${first}=//p")"
+  fi
+  sleep 15
+done
 if [ -n "$LIVE_URL" ]; then echo "live:     ${live#facts: }"
 elif [ "$LIVE_AT" = 0 ]; then echo "live:     not asked (compared with the restored rows)"; fi
 echo "restored: ${restored#facts: }"

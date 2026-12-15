@@ -587,6 +587,49 @@ def lakefs(api: _Api) -> dict:
             "branches": len(branches), "branch_names": _digest(branches), "objects_readable": readable}
 
 
+# the index's entity types, by the GraphQL name its facet reports and the urn prefix the restored rows use
+DATAHUB_TYPES = {"DATASET": "dataset", "CHART": "chart", "SCHEMA_FIELD": "schemaField", "GLOSSARY_TERM": "glossaryTerm",
+                 "CONTAINER": "container", "TAG": "tag", "DASHBOARD": "dashboard", "APPLICATION": "application",
+                 "GLOSSARY_NODE": "glossaryNode", "DATA_JOB": "dataJob", "MLMODEL": "mlModel",
+                 "DATA_PRODUCT": "dataProduct", "DOMAIN": "domain", "MLMODEL_GROUP": "mlModelGroup",
+                 "CORP_USER": "corpuser", "DATA_FLOW": "dataFlow", "DOCUMENT": "document", "CORP_GROUP": "corpGroup"}
+DATAHUB_SAMPLE = 10  # datasets taken from the rebuilt index, each searched for by its own name
+DATAHUB_SEARCH = ("query search($input: SearchAcrossEntitiesInput!) { searchAcrossEntities(input: $input) { total "
+                  "facets { field aggregations { value count } } searchResults { entity { urn "
+                  "... on Dataset { name } } } } }")
+
+
+def _datahub_search(api: _Api, headers: dict, **inp) -> dict:
+    body = json.dumps({"query": DATAHUB_SEARCH, "variables": {"input": {"start": 0, **inp}}}).encode()
+    try:
+        found = api.post("/api/graphql", body, JSON, headers=headers) or {}
+    except urllib.error.HTTPError as exc:
+        if exc.code in (401, 403):
+            raise AuthRefused(exc.code) from None
+        raise
+    if found.get("errors"):
+        raise RuntimeError(f"graphql_{found['errors'][0].get('message', 'error')[:60].replace(' ', '_')}")
+    return found["data"]["searchAcrossEntities"]
+
+
+def datahub(api: _Api) -> dict:
+    """lines: the system client's secret (Secret datahub-auth-secrets; GMS takes `Basic __datahub_system:<secret>`).
+    The search index rebuilt by RestoreIndices: every entity type's count (checked against the restored rows), and a
+    sample of datasets from the index, each of which must be found by searching its own name."""
+    headers = {"Authorization": f"Basic __datahub_system:{api.lines[0]}"}
+    every = _datahub_search(api, headers, query="*", count=0)
+    by_type = {a["value"]: a["count"] for f in every.get("facets") or [] if f["field"] == "_entityType"
+               for a in f["aggregations"]}
+    out = {f"n_{prefix}": by_type.get(kind, 0) for kind, prefix in DATAHUB_TYPES.items()}
+    sample = _datahub_search(api, headers, query="*", count=DATAHUB_SAMPLE, types=["DATASET"])
+    hits = [r["entity"] for r in sample.get("searchResults") or [] if r["entity"].get("name")]
+    found = 0
+    for hit in hits:
+        named = _datahub_search(api, headers, query=hit["name"], count=20, types=["DATASET"])
+        found += any(r["entity"]["urn"] == hit["urn"] for r in named.get("searchResults") or [])
+    return {**out, "searched": len(hits), "found": found}
+
+
 APPS = {
     # app: (health path, the call that proves the credential, collector, auth header, header value prefix)
     "woodpecker": ("/healthz", "/api/user", woodpecker, "Authorization", BEARER),
@@ -604,6 +647,7 @@ APPS = {
     "weyland": ("/ready", None, weyland, "X-Unused", ""),  # /ready: the embedding model and the pgvector index
     "nessie": ("/api/v2/config", None, nessie, "X-Unused", ""),  # no auth; S3 lines only for the restored side
     "lakefs": ("/_health", None, lakefs, "Authorization", BASIC),  # signs in itself (Basic key:secret)
+    "datahub": ("/health", None, datahub, "X-Unused", ""),  # GMS; the system client signs each request itself
 }
 OPTIONAL_CREDENTIAL = {"nessie"}  # its --at (live) check takes none
 NO_CREDENTIAL = {"mlflow", "weyland"}  # no auth on either (their NodePorts admit rogueone only)

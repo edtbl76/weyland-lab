@@ -622,3 +622,81 @@ def test_lakefs_key_the_restored_db_cannot_decrypt_is_auth_fail():
     finally:
         srv.shutdown()
     assert out.strip() == "facts: auth=fail:401"
+
+
+# ── DataHub GMS ───────────────────────────────────────────────────────────────────────────────────────────────────────
+# Shapes from live GMS v1.6.0 (2026-12-14): /api/graphql with `Authorization: Basic __datahub_system:<secret>` (raw, not
+# base64); searchAcrossEntities facets `_entityType` count every indexed entity per type.
+DH_SECRET = "dh-system-secret-not-real"
+DH_DATASETS = [("urn:li:dataset:(urn:li:dataPlatform:trino,lake.sales.orders,PROD)", "orders"),
+               ("urn:li:dataset:(urn:li:dataPlatform:trino,lake.music.tracks,PROD)", "tracks")]
+
+
+def _datahub(counts=None, unfindable=(), secret=DH_SECRET, seen=None):
+    counts = {"DATASET": 13286, "CHART": 7656, "GLOSSARY_TERM": 618} if counts is None else counts
+    seen = [] if seen is None else seen
+
+    def post(path, headers, body):
+        if headers.get("Authorization") != f"Basic __datahub_system:{secret}":
+            return 401, {"message": "Unauthorized"}
+        if path != "/api/graphql":
+            return 404, None
+        q = json.loads(body)
+        inp = q["variables"]["input"]
+        seen.append(inp)
+        if inp["query"] == "*" and inp.get("count") == 0:
+            aggs = [{"value": k, "count": v} for k, v in counts.items()]
+            return 200, {"data": {"searchAcrossEntities": {"total": min(sum(counts.values()), 10000),
+                                                           "facets": [{"field": "_entityType", "aggregations": aggs}]}}}
+        if inp["query"] == "*":  # the sample: datasets from the rebuilt index
+            hits = [{"entity": {"urn": u, "name": n}} for u, n in DH_DATASETS] if counts.get("DATASET") else []
+            return 200, {"data": {"searchAcrossEntities": {"total": len(hits), "searchResults": hits}}}
+        hits = [{"entity": {"urn": u, "name": n}} for u, n in DH_DATASETS if n == inp["query"] and n not in unfindable]
+        return 200, {"data": {"searchAcrossEntities": {"total": len(hits), "searchResults": hits}}}
+
+    return _serve(lambda *_: (404, None), post, health="/health")
+
+
+def test_datahub_index_counts_per_type_and_sampled_datasets_are_found_by_name():
+    seen = []
+    srv, url = _datahub(seen=seen)
+    try:
+        code, out = _run("datahub", url, [DH_SECRET])
+    finally:
+        srv.shutdown()
+    assert code == 0
+    kv = _kv(out)
+    assert kv["n_dataset"] == "13286" and kv["n_chart"] == "7656" and kv["n_glossaryTerm"] == "618"
+    assert kv["n_dashboard"] == "0"          # a known type the index does not hold is 0, never missing
+    assert kv["searched"] == "2" and kv["found"] == "2"
+    assert {"orders", "tracks"} <= {i["query"] for i in seen}
+    assert DH_SECRET not in out
+
+
+def test_datahub_dataset_its_own_name_does_not_find_is_a_fact():
+    srv, url = _datahub(unfindable=("tracks",))
+    try:
+        _, out = _run("datahub", url, [DH_SECRET])
+    finally:
+        srv.shutdown()
+    kv = _kv(out)
+    assert (kv["searched"], kv["found"]) == ("2", "1")
+
+
+def test_datahub_empty_index_counts_zero_and_samples_nothing():
+    srv, url = _datahub(counts={})
+    try:
+        _, out = _run("datahub", url, [DH_SECRET])
+    finally:
+        srv.shutdown()
+    kv = _kv(out)
+    assert kv["n_dataset"] == "0" and kv["searched"] == "0"
+
+
+def test_datahub_wrong_system_secret_is_auth_fail():
+    srv, url = _datahub(secret="other")
+    try:
+        _, out = _run("datahub", url, [DH_SECRET])
+    finally:
+        srv.shutdown()
+    assert out.strip() == "facts: auth=fail:401"
