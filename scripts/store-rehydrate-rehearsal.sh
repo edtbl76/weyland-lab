@@ -21,7 +21,7 @@ NS=weyland
 NAME=store-rehydrate-rehearsal
 POD_DEADLINE=10800               # 3 hours: health's BRFSS alone is ~6 million MySQL rows
 POLL="${REHEARSAL_POLL_SECONDS:-15}"
-STORES="mysql timescaledb mongodb cockroachdb"
+STORES="mysql timescaledb mongodb cockroachdb cassandra"
 
 usage() { echo "usage: $0 <${STORES// /|}> [--break]" >&2; exit 2; }
 die() { echo "NOT A PASS: $*"; exit 2; }
@@ -142,6 +142,30 @@ case "$STORE" in
         - { name: COCKROACH_PORT, value: \"26257\" }
         - { name: COCKROACH_USER, value: root }"
     ;;
+  cassandra)   # k8s/data-mesh/cassandra.yaml: single node, live's 3G heap (the 17M-row Last.fm load needs it)
+    STORE_NS=data-mesh; STORE_SELECTOR=app=cassandra; STORE_CONTAINER=cassandra
+    STORE_FILES=""
+    STORE_SPEC="
+      env:
+        - { name: CASSANDRA_CLUSTER_NAME, value: weyland }
+        - { name: CASSANDRA_ENDPOINT_SNITCH, value: SimpleSnitch }
+        - { name: CASSANDRA_LISTEN_ADDRESS, value: 127.0.0.1 }
+        - { name: CASSANDRA_RPC_ADDRESS, value: 127.0.0.1 }
+        - { name: CASSANDRA_SEEDS, value: 127.0.0.1 }
+        - { name: MAX_HEAP_SIZE, value: 3G }
+        - { name: HEAP_NEWSIZE, value: 600M }
+      startupProbe:   # a CQL answer: nodetool reports UN before the native port takes queries
+        exec: { command: [sh, -c, 'cqlsh 127.0.0.1 -e \"SELECT release_version FROM system.local\"'] }
+        periodSeconds: 10
+        timeoutSeconds: 30
+        failureThreshold: 60
+      resources: { requests: { memory: 3Gi, cpu: 250m }, limits: { memory: 6Gi } }
+      volumeMounts:
+        - { name: data, mountPath: /var/lib/cassandra }"
+    LOADER_ENV="
+        - { name: CASSANDRA_HOSTS, value: 127.0.0.1 }
+        - { name: CASSANDRA_PORT, value: \"9042\" }"
+    ;;
 esac
 
 # ── live: images, plan, counts ────────────────────────────────────────────────────────────────────────────────────────
@@ -249,7 +273,7 @@ while [ "$waited" -le "$POD_DEADLINE" ]; do
   [ -n "$code" ] && break
   case "$phase" in Succeeded|Failed) break ;; esac
   if [ "$POLL" -gt 0 ] && [ $((waited % 300)) -lt "$POLL" ] && [ "$waited" -gt 0 ]; then   # every 5 minutes
-    echo "loading: $(kubectl -n "$NS" logs "$NAME" -c loader 2>/dev/null | grep -E ' rows$' | tail -1 | sed 's/.* - //' || true)"
+    echo "loading: $(kubectl -n "$NS" logs "$NAME" -c loader 2>/dev/null | grep -E ' rows(…)?$' | tail -1 | sed 's/.* - //' || true)"
   fi
   sleep "$POLL"; waited=$((waited + POLL + 1))
 done

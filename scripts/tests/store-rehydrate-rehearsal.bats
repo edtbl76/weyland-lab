@@ -17,6 +17,8 @@ case "$*" in
       printf 'assets: datasets_finance_timescaledb_load\ndatasets: fred_macro\n';;
   *"exec -i deploy/dagster-user-code"*" plan mongodb"*)
       printf 'assets: datasets_finance_mongodb_load\ndatasets: company_meta\n';;
+  *"exec -i deploy/dagster-user-code"*" plan cassandra"*)
+      printf 'assets: datasets_music_cassandra_load\ndatasets: lastfm\n';;
   *"exec -i deploy/dagster-user-code"*" plan cockroachdb"*)
       printf 'assets: datasets_health_cockroachdb_load\ndatasets: nhis\n';;
   *"exec -i deploy/dagster-user-code"*" plan "*)
@@ -29,6 +31,7 @@ case "$*" in
   *"get pod -l app=mysql"*) echo "${STUB_STORE_IMAGE-docker-pullable://mysql@sha256:aaaa}";;
   *"get pod -l app=timescaledb"*) echo "docker-pullable://timescale/timescaledb-ha@sha256:cccc";;
   *"get pod -l app=mongodb"*) echo "docker-pullable://mongo@sha256:dddd";;
+  *"get pod -l app=cassandra"*) echo "docker-pullable://cassandra@sha256:ffff";;
   *"get pod -l app=cockroachdb"*) echo "docker-pullable://cockroachdb/cockroach@sha256:eeee";;
   *"get pod -l app=dagster-user-code"*) echo "registry.weyland.lab/weyland-dagster-user-code@sha256:bbbb";;
   *"get configmap mysql-bootstrap"*) echo "GRANT ALL ON *.* TO 'weyland'@'%';";;
@@ -206,6 +209,19 @@ counts: company_meta.company_meta=49 nhis=0' STUB_COMPARE_OUT='DIFF nhis rebuilt
   ! grep -q "'40s'; SET" "$T/manifest"   # one -e per SET: two in one -e is a transaction, which CockroachDB refuses
   grep -q "SELECT 1" "$T/manifest"   # ready = a real SQL answer
   grep -q "name: COCKROACH_HOST, value: 127.0.0.1" "$T/manifest"
+}
+
+@test "cassandra: the empty copy listens on 127.0.0.1 only with live's heap, ready on a real CQL query" {
+  STUB_POD_ASSETS=datasets_music_cassandra_load run bash "$SCRIPT" cassandra
+  [ "$status" -eq 0 ]
+  grep -q "image: cassandra@sha256:ffff" "$T/manifest"
+  grep -q "name: CASSANDRA_LISTEN_ADDRESS, value: 127.0.0.1" "$T/manifest"
+  grep -q "name: CASSANDRA_RPC_ADDRESS, value: 127.0.0.1" "$T/manifest"
+  grep -q "name: CASSANDRA_SEEDS, value: 127.0.0.1" "$T/manifest"
+  grep -q "name: MAX_HEAP_SIZE, value: 3G" "$T/manifest"   # live's: the 17M-row Last.fm load needs it
+  grep -q "mountPath: /var/lib/cassandra" "$T/manifest"
+  grep -q "cqlsh 127.0.0.1" "$T/manifest"   # ready = a CQL answer, not nodetool
+  grep -q "name: CASSANDRA_HOSTS, value: 127.0.0.1" "$T/manifest"
 }
 
 @test "an unknown store prints usage" {

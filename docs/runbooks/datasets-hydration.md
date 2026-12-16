@@ -329,6 +329,7 @@ succeeds. The loader's full log stays at `~/.cache/weyland/store-rehydrate-rehea
 | TimescaleDB | 2026-12-16: finance + health, 10 tables, 663,930 rows, every table equal to live; `--break` FAILs. Found first: live's PGDATA was not on its volume, so every restart wiped the store ([timescaledb.md](timescaledb.md) § Gotchas 5); fixed, live rehydrated, then compared | 4 min load | proven |
 | MongoDB | 2026-12-16: finance + health, 11 collections, 4,704,201 docs (Open Food Facts 4,532,765), every collection equal to live; `--break` FAILs | not recorded (the --break run overwrote its log; fixed) | proven |
 | CockroachDB | 2026-12-16: finance + health, 11 tables in 4 databases, 6,953,257 rows (BRFSS 6.8M), every table equal to live; `--break` FAILs. Found first: live's B123 disk-stall guard never applied (§ CockroachDB, disk-stall guard gotcha); fixed | 10 min load | proven |
+| Cassandra | 2026-12-16: finance + health + music, 12 tables in 3 keyspaces, 15,008,158 rows (Last.fm 13,850,094), every table equal to live; `--break` FAILs | 41 min load | proven |
 
 The MySQL sidecar takes live's `mysql-bootstrap` grant through `/docker-entrypoint-initdb.d`, not `--init-file`: on
 an empty data directory the init file runs before the `weyland` user exists (error 1410), and `mysqladmin ping`
@@ -348,6 +349,11 @@ The CockroachDB sidecar runs live's `start-single-node --insecure` with both the
 (the UI has no login of its own), and live's disk-stall guard in `postStart`, one `-e` per `SET`. Counts read
 `pg_database` first (listing a missing database's tables raises `InvalidCatalogName`) and then every `public` table
 of each dataset's database.
+
+The Cassandra sidecar runs live's 3G heap with listen, RPC and seed addresses on 127.0.0.1; its probe is a CQL query
+(`nodetool status` reports `UN` before the native port answers). Counts are per token range, 256 per table, each a
+`COUNT(*)` between two tokens of the table's own partition key: one `COUNT(*)` over Last.fm's 17M rows outlasts
+Cassandra's read timeout (live counts in 44 s this way).
 
 ## Store roadmap (the grid's Tier-2 targets)
 

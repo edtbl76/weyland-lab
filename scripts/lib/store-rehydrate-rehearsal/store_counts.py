@@ -169,8 +169,58 @@ def _cockroachdb_live_counts(datasets):
         conn.close()
 
 
+def token_ranges(splits):
+    """`splits` contiguous (lo, hi] ranges over the whole Murmur3 ring, the first one closed at its low end."""
+    lo_ring, hi_ring = -2**63, 2**63 - 1
+    step = (hi_ring - lo_ring) // splits
+    bounds = [lo_ring + i * step for i in range(splits)] + [hi_ring]
+    return list(zip(bounds, bounds[1:]))
+
+
+def _cassandra_table_rows(session, ks, table, splits):
+    pk = sorted((r.position, r.column_name) for r in session.execute(
+        "SELECT column_name, kind, position FROM system_schema.columns WHERE keyspace_name=%s AND table_name=%s",
+        (ks, table)) if r.kind == "partition_key")
+    key = ", ".join(f'"{c}"' for _, c in pk)
+    total = 0
+    for i, (lo, hi) in enumerate(token_ranges(splits)):
+        op = ">=" if i == 0 else ">"
+        total += int(session.execute(f'SELECT COUNT(*) FROM "{ks}"."{table}" WHERE token({key}) {op} %s '
+                                     f"AND token({key}) <= %s", (lo, hi)).one()[0])
+    return total
+
+
+def cassandra_counts(datasets, session, splits=256):
+    """{ks.table: rows} for each dataset's tables (<dataset> or <dataset>_<file>, store_common.file_table) in the
+    datasets_<domain> keyspaces; none found = {dataset: 0}. Counted per token range: one COUNT(*) over Last.fm's 17M
+    rows outlasts Cassandra's read timeout, a 256th of it does not (live, 2026-12-16: 13.85M rows in 36 s)."""
+    tables = [(r.keyspace_name, r.table_name) for r in session.execute(
+        "SELECT keyspace_name, table_name FROM system_schema.tables") if r.keyspace_name.startswith("datasets_")]
+    out = {}
+    for ds in datasets:
+        mine = sorted((k, t) for k, t in tables if t == ds or t.startswith(ds + "_"))
+        if not mine:
+            out[ds] = 0
+        for k, t in mine:
+            out[f"{k}.{t}"] = _cassandra_table_rows(session, k, t, splits)
+    return out
+
+
+def _cassandra_live_counts(datasets):
+    from cassandra.cluster import Cluster
+    # the address store_cassandra._cassandra_cluster uses, which this pod cannot import
+    cluster = Cluster(os.environ.get("CASSANDRA_HOSTS", "cassandra.data-mesh.svc.cluster.local").split(","),
+                      port=int(os.environ.get("CASSANDRA_PORT", "9042")))
+    try:
+        session = cluster.connect()
+        session.default_timeout = 300
+        return cassandra_counts(datasets, session)
+    finally:
+        cluster.shutdown()
+
+
 COUNTERS = {"mysql": _mysql_live_counts, "timescaledb": _timescaledb_live_counts, "mongodb": _mongodb_live_counts,
-            "cockroachdb": _cockroachdb_live_counts}
+            "cockroachdb": _cockroachdb_live_counts, "cassandra": _cassandra_live_counts}
 
 
 def format_counts(counts):

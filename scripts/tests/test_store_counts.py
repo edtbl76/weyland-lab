@@ -200,6 +200,55 @@ def test_cockroachdb_has_a_live_counter():
     assert "cockroachdb" in sc.COUNTERS
 
 
+class FakeCassandra:
+    """Cassandra: a keyspace datasets_<domain> per domain, a table per silver file named <dataset> or <dataset>_<file>
+    (store_common.file_table), each with its own partition key (lastfm: user_id, who_gho_*: spatialdim; observed
+    2026-12-16). A plain COUNT(*) over 17M rows times out, so rows are counted per token range; each table here is the
+    tokens of its rows, and a range query answers how many fall inside it."""
+
+    def __init__(self, tables):
+        self.tables, self.queries = tables, []   # {(ks, table): (partition key columns, [row tokens])}
+
+    def execute(self, sql, params=None):
+        self.queries.append(sql)
+        if "system_schema.tables" in sql:
+            return [SimpleNamespace(keyspace_name=k, table_name=t) for k, t in sorted(self.tables)]
+        if "system_schema.columns" in sql:
+            pk = self.tables[params][0]
+            return [SimpleNamespace(column_name=c, kind="partition_key", position=i) for i, c in reversed(list(enumerate(pk)))] + [
+                SimpleNamespace(column_name="row_id", kind="clustering", position=0)]
+        ks, table = sql.split("FROM ")[1].split(" ")[0].replace('"', "").split(".")
+        pk, tokens = self.tables[(ks, table)]
+        assert f"token({', '.join(chr(34) + c + chr(34) for c in pk)})" in sql
+        lo, hi = params
+        inside = [t for t in tokens if (t >= lo if " >= " in sql else t > lo) and t <= hi]
+        return SimpleNamespace(one=lambda: (len(inside),))
+
+
+def test_cassandra_counts_every_row_once_across_the_whole_token_ring():
+    ends = [-2**63, -1, 0, 1, 2**63 - 1]
+    s = FakeCassandra({("datasets_music", "lastfm"): (["user_id"], ends + [5, 2**62]),
+                       ("datasets_health", "who_gho_adult_obesity"): (["spatialdim"], [3]),
+                       ("datasets_health", "big_five_big5_data"): (["country", "year"], ends),
+                       ("system", "who_gho"): (["x"], [1])})
+    assert sc.cassandra_counts(["lastfm", "who_gho", "big_five"], s, splits=4) == {
+        "datasets_music.lastfm": 7, "datasets_health.who_gho_adult_obesity": 1, "datasets_health.big_five_big5_data": 5}
+
+
+def test_cassandra_counts_a_dataset_with_no_tables_as_zero():
+    assert sc.cassandra_counts(["price_daily"], FakeCassandra({}), splits=4) == {"price_daily": 0}
+
+
+def test_cassandra_token_ranges_tile_the_ring():
+    ranges = sc.token_ranges(256)
+    assert ranges[0][0] == -2**63 and ranges[-1][1] == 2**63 - 1 and len(ranges) == 256
+    assert all(a[1] == b[0] for a, b in zip(ranges, ranges[1:]))
+
+
+def test_cassandra_has_a_live_counter():
+    assert "cassandra" in sc.COUNTERS
+
+
 @pytest.mark.parametrize("store", sorted(sc.COUNTERS))
 def test_counters_do_not_import_the_loader_package(store):
     """The rehearsal pod runs `python3 /rehearsal/store_counts.py counts`, where weyland_pipeline is NOT importable
