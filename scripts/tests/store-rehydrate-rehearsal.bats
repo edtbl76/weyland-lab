@@ -17,6 +17,8 @@ case "$*" in
       printf 'assets: datasets_finance_timescaledb_load\ndatasets: fred_macro\n';;
   *"exec -i deploy/dagster-user-code"*" plan mongodb"*)
       printf 'assets: datasets_finance_mongodb_load\ndatasets: company_meta\n';;
+  *"exec -i deploy/dagster-user-code"*" plan cockroachdb"*)
+      printf 'assets: datasets_health_cockroachdb_load\ndatasets: nhis\n';;
   *"exec -i deploy/dagster-user-code"*" plan "*)
       [ -n "${STUB_PLAN_FAILS:-}" ] && { echo "no loader loads into mysql" >&2; exit 2; }
       printf 'assets: datasets_finance_mysql_load,datasets_health_mysql_load\ndatasets: company_meta nhis\n';;
@@ -27,6 +29,7 @@ case "$*" in
   *"get pod -l app=mysql"*) echo "${STUB_STORE_IMAGE-docker-pullable://mysql@sha256:aaaa}";;
   *"get pod -l app=timescaledb"*) echo "docker-pullable://timescale/timescaledb-ha@sha256:cccc";;
   *"get pod -l app=mongodb"*) echo "docker-pullable://mongo@sha256:dddd";;
+  *"get pod -l app=cockroachdb"*) echo "docker-pullable://cockroachdb/cockroach@sha256:eeee";;
   *"get pod -l app=dagster-user-code"*) echo "registry.weyland.lab/weyland-dagster-user-code@sha256:bbbb";;
   *"get configmap mysql-bootstrap"*) echo "GRANT ALL ON *.* TO 'weyland'@'%';";;
   *"apply -f -"*) cat > "$STUB_DIR/manifest";;
@@ -189,6 +192,20 @@ counts: company_meta.company_meta=49 nhis=0' STUB_COMPARE_OUT='DIFF nhis rebuilt
   grep -q "authenticationDatabase admin" "$T/manifest"   # an unauthenticated ping answers before the user exists
   grep -q "name: MONGO_HOST, value: 127.0.0.1" "$T/manifest"
   grep -q "key: MONGO_PASSWORD" "$T/manifest"
+}
+
+@test "cockroachdb: the empty copy listens on 127.0.0.1 only, keeps live's disk-stall guard, and the loader points at it" {
+  STUB_POD_ASSETS=datasets_health_cockroachdb_load run bash "$SCRIPT" cockroachdb
+  [ "$status" -eq 0 ]
+  grep -q "image: cockroachdb/cockroach@sha256:eeee" "$T/manifest"
+  grep -q "start-single-node" "$T/manifest"
+  grep -q "listen-addr=127.0.0.1" "$T/manifest"
+  grep -q "http-addr=127.0.0.1" "$T/manifest"   # the Admin UI has no login of its own
+  grep -q "mountPath: /cockroach/cockroach-data" "$T/manifest"
+  grep -q "storage.max_sync_duration = '40s'" "$T/manifest"   # without it a hydrate under I/O load crashes (B123)
+  ! grep -q "'40s'; SET" "$T/manifest"   # one -e per SET: two in one -e is a transaction, which CockroachDB refuses
+  grep -q "SELECT 1" "$T/manifest"   # ready = a real SQL answer
+  grep -q "name: COCKROACH_HOST, value: 127.0.0.1" "$T/manifest"
 }
 
 @test "an unknown store prints usage" {

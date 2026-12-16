@@ -134,6 +134,13 @@ constraint) — a `mysqld-exporter` is the follow-up. Same 7-point gate applies 
   file via `to_sql`, memory-safe temp-file read (BRFSS ~3M). **Dialect gotcha:** Cockroach is pg-*wire* but the
   plain SQLAlchemy postgres dialect **AssertionErrors parsing its version string** (`CockroachDB CCL v24…`) →
   use the **`cockroachdb://` dialect** (`sqlalchemy-cockroachdb`), not `postgresql+psycopg2://`.
+- **Disk-stall guard gotcha (B123, fixed B273 2026-12-16):** the postStart hook sets
+  `storage.max_sync_duration = '40s'` + `.fatal.enabled` on every start, because cluster settings live in the store
+  and a rebuilt store comes up at the crash-prone 20s default. It must pass **one `-e` per `SET`**: two statements in
+  one `-e` run as one transaction, which `SET CLUSTER SETTING` refuses, and the hook's best-effort `exit 0` hides
+  that. Until B273 it failed on every start (live kept 40s only from the 2026-08-07 manual set). After any roll:
+  `kubectl -n data-mesh exec deploy/cockroachdb -- cockroach sql --insecure -e "SHOW CLUSTER SETTING storage.max_sync_duration"`
+  must print `00:00:40`.
 - **Cataloged:** DataHub native source (platform `cockroachdb`), like the MusicBrainz/Mongo native sources.
 - **Gate:** Loaded ✅ · Runnable ✅ · Gated ✅ · Monitored ✅ (`CockroachdbDown`) · Cataloged ✅ · Documented ✅ · Pushed ▢.
 
@@ -321,6 +328,7 @@ succeeds. The loader's full log stays at `~/.cache/weyland/store-rehydrate-rehea
 | MySQL | 2026-12-15: finance + health, 34 tables, 7,338,681 rows, every table equal to live; `--break` FAILs | 5 min load | proven |
 | TimescaleDB | 2026-12-16: finance + health, 10 tables, 663,930 rows, every table equal to live; `--break` FAILs. Found first: live's PGDATA was not on its volume, so every restart wiped the store ([timescaledb.md](timescaledb.md) § Gotchas 5); fixed, live rehydrated, then compared | 4 min load | proven |
 | MongoDB | 2026-12-16: finance + health, 11 collections, 4,704,201 docs (Open Food Facts 4,532,765), every collection equal to live; `--break` FAILs | not recorded (the --break run overwrote its log; fixed) | proven |
+| CockroachDB | 2026-12-16: finance + health, 11 tables in 4 databases, 6,953,257 rows (BRFSS 6.8M), every table equal to live; `--break` FAILs. Found first: live's B123 disk-stall guard never applied (§ CockroachDB, disk-stall guard gotcha); fixed | 10 min load | proven |
 
 The MySQL sidecar takes live's `mysql-bootstrap` grant through `/docker-entrypoint-initdb.d`, not `--init-file`: on
 an empty data directory the init file runs before the `weyland` user exists (error 1410), and `mysqladmin ping`
@@ -335,6 +343,11 @@ The MongoDB sidecar's probe is an authenticated `listDatabases` (a bare ping ans
 Counts cover the `datasets_<domain>` databases only, never `aidlc_kb`. The counters connect with each store's own
 client library: the rehearsal pod runs `store_counts.py` from `/rehearsal`, where `weyland_pipeline` is not importable
 (the first MongoDB run loaded every collection, then could not count; a test now pins it).
+
+The CockroachDB sidecar runs live's `start-single-node --insecure` with both the SQL and the Admin UI on 127.0.0.1
+(the UI has no login of its own), and live's disk-stall guard in `postStart`, one `-e` per `SET`. Counts read
+`pg_database` first (listing a missing database's tables raises `InvalidCatalogName`) and then every `public` table
+of each dataset's database.
 
 ## Store roadmap (the grid's Tier-2 targets)
 

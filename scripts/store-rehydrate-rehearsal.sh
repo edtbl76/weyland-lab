@@ -21,7 +21,7 @@ NS=weyland
 NAME=store-rehydrate-rehearsal
 POD_DEADLINE=10800               # 3 hours: health's BRFSS alone is ~6 million MySQL rows
 POLL="${REHEARSAL_POLL_SECONDS:-15}"
-STORES="mysql timescaledb mongodb"
+STORES="mysql timescaledb mongodb cockroachdb"
 
 usage() { echo "usage: $0 <${STORES// /|}> [--break]" >&2; exit 2; }
 die() { echo "NOT A PASS: $*"; exit 2; }
@@ -111,6 +111,36 @@ case "$STORE" in
         - { name: MONGO_PORT, value: \"27017\" }
         - { name: MONGO_USER, value: weyland }
         - { name: MONGO_PASSWORD, valueFrom: { secretKeyRef: { name: datamesh-store-creds, key: MONGO_PASSWORD } } }"
+    ;;
+  cockroachdb)   # k8s/data-mesh/cockroachdb.yaml: insecure single node (root, no password); the Admin UI has no login
+                 # of its own, so it too listens on 127.0.0.1 only
+    STORE_NS=data-mesh; STORE_SELECTOR=app=cockroachdb; STORE_CONTAINER=cockroachdb
+    STORE_FILES=""
+    STORE_SPEC="
+      args: [start-single-node, --insecure, --store=/cockroach/cockroach-data, --listen-addr=127.0.0.1:26257,
+             --http-addr=127.0.0.1:8080]
+      lifecycle:
+        postStart:   # live's B123 disk-stall guard: the 20s default crashed a hydrate under I/O load (2026-08-07).
+                     # One -e per SET: both in one -e is a transaction, which SET CLUSTER SETTING refuses (B273)
+          exec:
+            command:
+              - /bin/sh
+              - -c
+              - >-
+                for i in \$(seq 1 40); do cockroach sql --insecure --host=127.0.0.1
+                -e \"SET CLUSTER SETTING storage.max_sync_duration = '40s'\"
+                -e \"SET CLUSTER SETTING storage.max_sync_duration.fatal.enabled = true\" && exit 0; sleep 5; done; exit 0
+      startupProbe:   # a real SQL answer, not the HTTP health endpoint
+        exec: { command: [sh, -c, 'cockroach sql --insecure --host=127.0.0.1 -e \"SELECT 1\"'] }
+        periodSeconds: 5
+        failureThreshold: 120
+      resources: { requests: { memory: 1Gi, cpu: 250m }, limits: { memory: 4Gi } }
+      volumeMounts:
+        - { name: data, mountPath: /cockroach/cockroach-data }"
+    LOADER_ENV="
+        - { name: COCKROACH_HOST, value: 127.0.0.1 }
+        - { name: COCKROACH_PORT, value: \"26257\" }
+        - { name: COCKROACH_USER, value: root }"
     ;;
 esac
 

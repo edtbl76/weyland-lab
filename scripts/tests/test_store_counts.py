@@ -157,6 +157,49 @@ def test_mongodb_has_a_live_counter():
     assert "mongodb" in sc.COUNTERS
 
 
+class FakeCrdbCursor:
+    """CockroachDB: a database per dataset, a table per silver file in its `public` schema, beside defaultdb,
+    postgres, system (observed 2026-12-16); the table list of a database that does not exist raises
+    InvalidCatalogName, so pg_database is read first."""
+
+    def __init__(self, dbs):
+        self.dbs, self.result = dbs, None
+
+    def execute(self, sql, params=None):
+        if "pg_database" in sql:
+            self.result = [(d,) for d in sorted(self.dbs) + ["defaultdb", "postgres", "system"]]
+        elif "information_schema.tables" in sql:
+            db = sql.split('FROM "')[1].split('"')[0]
+            assert "table_schema = 'public'" in sql and db in self.dbs
+            self.result = [(t,) for t in sorted(self.dbs[db])]
+        else:
+            db, schema, t = (p.strip('"') for p in sql.split("FROM ")[1].split("."))
+            assert schema == "public"
+            self.result = [(self.dbs[db][t],)]
+
+    def fetchall(self):
+        return self.result
+
+    def fetchone(self):
+        return self.result[0]
+
+
+def test_cockroachdb_counts_every_table_of_every_dataset_database():
+    cur = FakeCrdbCursor({"nhis": {"nhis_adult_2020_adult20": 31568, "nhis_adult_2021_adult21": 29482},
+                          "company_meta": {"company_meta": 49}, "brfss": {"brfss_2020": 9}})
+    assert sc.cockroachdb_counts(["company_meta", "nhis"], cur) == {
+        "company_meta.company_meta": 49, "nhis.nhis_adult_2020_adult20": 31568, "nhis.nhis_adult_2021_adult21": 29482}
+
+
+def test_cockroachdb_counts_a_missing_or_empty_database_as_zero():
+    cur = FakeCrdbCursor({"brfss": {}})
+    assert sc.cockroachdb_counts(["brfss", "nhis"], cur) == {"brfss": 0, "nhis": 0}
+
+
+def test_cockroachdb_has_a_live_counter():
+    assert "cockroachdb" in sc.COUNTERS
+
+
 @pytest.mark.parametrize("store", sorted(sc.COUNTERS))
 def test_counters_do_not_import_the_loader_package(store):
     """The rehearsal pod runs `python3 /rehearsal/store_counts.py counts`, where weyland_pipeline is NOT importable

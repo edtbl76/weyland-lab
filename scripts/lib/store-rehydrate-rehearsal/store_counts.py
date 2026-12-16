@@ -136,7 +136,41 @@ def _mongodb_live_counts(datasets):
         client.close()
 
 
-COUNTERS = {"mysql": _mysql_live_counts, "timescaledb": _timescaledb_live_counts, "mongodb": _mongodb_live_counts}
+def cockroachdb_counts(datasets, cur):
+    """{db.table: rows} for every table of every dataset database (store_sql: a database per dataset); a database
+    that is missing or holds no tables counts as {db: 0}. pg_database first: listing a missing one's tables raises."""
+    cur.execute("SELECT datname FROM pg_database")
+    present = {r[0] for r in cur.fetchall()}
+    out = {}
+    for db in datasets:
+        tables = []
+        if db in present:
+            cur.execute(f'SELECT table_name FROM "{db}".information_schema.tables '
+                        "WHERE table_schema = 'public' AND table_type = 'BASE TABLE'")
+            tables = [r[0] for r in cur.fetchall()]
+        if not tables:
+            out[db] = 0
+        for t in tables:
+            cur.execute(f'SELECT COUNT(*) FROM "{db}"."public"."{t}"')
+            out[f"{db}.{t}"] = int(cur.fetchone()[0])
+    return out
+
+
+def _cockroachdb_live_counts(datasets):
+    import psycopg2
+    # insecure single node: root, no password, no TLS (store_sql._cockroach_engine_factory)
+    conn = psycopg2.connect(host=os.environ.get("COCKROACH_HOST", "cockroachdb.data-mesh.svc.cluster.local"),
+                            port=int(os.environ.get("COCKROACH_PORT", "26257")),
+                            user=os.environ.get("COCKROACH_USER", "root"), dbname="defaultdb", sslmode="disable")
+    conn.autocommit = True
+    try:
+        return cockroachdb_counts(datasets, conn.cursor())
+    finally:
+        conn.close()
+
+
+COUNTERS = {"mysql": _mysql_live_counts, "timescaledb": _timescaledb_live_counts, "mongodb": _mongodb_live_counts,
+            "cockroachdb": _cockroachdb_live_counts}
 
 
 def format_counts(counts):
