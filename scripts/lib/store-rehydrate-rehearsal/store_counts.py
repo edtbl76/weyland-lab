@@ -107,7 +107,36 @@ def _timescaledb_live_counts(datasets):
         conn.close()
 
 
-COUNTERS = {"mysql": _mysql_live_counts, "timescaledb": _timescaledb_live_counts}
+def mongodb_counts(datasets, client):
+    """{db.collection: docs} for each dataset's collections (<dataset> or <dataset>_<file>, store_common.file_table) in
+    the per-domain databases datasets_<domain>; never another database (aidlc_kb, admin); none found = {dataset: 0}."""
+    dbs = [d for d in client.list_database_names() if d.startswith("datasets_")]
+    colls = {d: client[d].list_collection_names() for d in dbs}
+    out = {}
+    for ds in datasets:
+        mine = [(d, c) for d in dbs for c in colls[d] if c == ds or c.startswith(ds + "_")]
+        if not mine:
+            out[ds] = 0
+        for d, c in mine:
+            out[f"{d}.{c}"] = int(client[d][c].count_documents({}))
+    return out
+
+
+def _mongodb_live_counts(datasets):
+    import urllib.parse
+    from pymongo import MongoClient
+    # the same address and sign-in as store_docs._mongo_client, which this pod cannot import
+    user = urllib.parse.quote_plus(os.environ.get("MONGO_USER", "weyland"))
+    pw = urllib.parse.quote_plus(os.environ["MONGO_PASSWORD"])
+    host = os.environ.get("MONGO_HOST", "mongodb.data-mesh.svc.cluster.local")
+    client = MongoClient(f"mongodb://{user}:{pw}@{host}:{os.environ.get('MONGO_PORT', '27017')}/?authSource=admin")
+    try:
+        return mongodb_counts(datasets, client)
+    finally:
+        client.close()
+
+
+COUNTERS = {"mysql": _mysql_live_counts, "timescaledb": _timescaledb_live_counts, "mongodb": _mongodb_live_counts}
 
 
 def format_counts(counts):

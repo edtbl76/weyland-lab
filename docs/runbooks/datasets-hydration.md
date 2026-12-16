@@ -313,13 +313,14 @@ live's own code names (`store_counts.py plan`, asked in the live pod), with the 
 A NetworkPolicy lets the pod reach lakeFS and DNS only. Then every table of those datasets is counted with `COUNT(*)`,
 in the pod and, read-only, in the live user-code pod against live; PASS when every table matches and the load
 succeeded. The counts decide, not the run's status: a loader records a failed table as `ERROR: ...` and still
-succeeds. The loader's full log stays at `~/.cache/weyland/store-rehydrate-rehearsal/<store>.log`. Exit 0 OK,
+succeeds. The loader's full log stays at `~/.cache/weyland/store-rehydrate-rehearsal/<store>.log` (`<store>-break.log` for `--break`). Exit 0 OK,
 1 FAIL, 2 NOT A PASS. Tests: `scripts/tests/store-rehydrate-rehearsal.bats`, `test_store_counts.py`.
 
 | Store | Rebuilt | Time | Result |
 |---|---|---|---|
 | MySQL | 2026-12-15: finance + health, 34 tables, 7,338,681 rows, every table equal to live; `--break` FAILs | 5 min load | proven |
-| TimescaleDB | 2026-12-15: finance + health, 10 tables, 663,930 rows into the empty copy, but NOT A PASS: live held no dataset tables (its PGDATA was not on its volume, so the 2026-12-08 restart wiped them; [timescaledb.md](timescaledb.md) § Gotchas 5) | 4 min load | pending live's rehydrate |
+| TimescaleDB | 2026-12-16: finance + health, 10 tables, 663,930 rows, every table equal to live; `--break` FAILs. Found first: live's PGDATA was not on its volume, so every restart wiped the store ([timescaledb.md](timescaledb.md) § Gotchas 5); fixed, live rehydrated, then compared | 4 min load | proven |
+| MongoDB | 2026-12-16: finance + health, 11 collections, 4,704,201 docs (Open Food Facts 4,532,765), every collection equal to live; `--break` FAILs | not recorded (the --break run overwrote its log; fixed) | proven |
 
 The MySQL sidecar takes live's `mysql-bootstrap` grant through `/docker-entrypoint-initdb.d`, not `--init-file`: on
 an empty data directory the init file runs before the `weyland` user exists (error 1410), and `mysqladmin ping`
@@ -329,6 +330,11 @@ The TimescaleDB sidecar sets `PGDATA` under its volume, as live now does: the `t
 directory is not the volume. Its probe is a real login over TCP, which initdb's temporary server (socket only) cannot
 answer. Counts cover the tables named `<dataset>` or `<dataset>_<file>` only, never the metric tables
 (`eval_scores_ts`, ...) beside them in the one `timeseries` database.
+
+The MongoDB sidecar's probe is an authenticated `listDatabases` (a bare ping answers before the init user exists).
+Counts cover the `datasets_<domain>` databases only, never `aidlc_kb`. The counters connect with each store's own
+client library: the rehearsal pod runs `store_counts.py` from `/rehearsal`, where `weyland_pipeline` is not importable
+(the first MongoDB run loaded every collection, then could not count; a test now pins it).
 
 ## Store roadmap (the grid's Tier-2 targets)
 

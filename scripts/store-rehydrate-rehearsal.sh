@@ -21,7 +21,7 @@ NS=weyland
 NAME=store-rehydrate-rehearsal
 POD_DEADLINE=10800               # 3 hours: health's BRFSS alone is ~6 million MySQL rows
 POLL="${REHEARSAL_POLL_SECONDS:-15}"
-STORES="mysql timescaledb"
+STORES="mysql timescaledb mongodb"
 
 usage() { echo "usage: $0 <${STORES// /|}> [--break]" >&2; exit 2; }
 die() { echo "NOT A PASS: $*"; exit 2; }
@@ -90,6 +90,27 @@ case "$STORE" in
         - { name: TIMESCALEDB_HOST, value: 127.0.0.1 }
         - { name: TIMESCALEDB_PORT, value: \"5432\" }
         - { name: TIMESCALEDB_PASSWORD, valueFrom: { secretKeyRef: { name: datamesh-store-creds, key: TIMESCALEDB_PASSWORD } } }"
+    ;;
+  mongodb)   # k8s/data-mesh/mongodb.yaml; the loader signs in as weyland against admin (store_docs._mongo_client)
+    STORE_NS=data-mesh; STORE_SELECTOR=app=mongodb; STORE_CONTAINER=mongodb
+    STORE_FILES=""
+    STORE_SPEC="
+      env:
+        - { name: MONGO_INITDB_ROOT_USERNAME, value: weyland }
+        - { name: MONGO_INITDB_ROOT_PASSWORD, valueFrom: { secretKeyRef: { name: datamesh-store-creds, key: MONGO_PASSWORD } } }
+      args: [--bind_ip, 127.0.0.1]
+      startupProbe:   # an authenticated command: a bare ping answers while the init server has no user yet
+        exec: { command: [sh, -c, 'mongosh --quiet --host 127.0.0.1 -u weyland -p \"\$MONGO_INITDB_ROOT_PASSWORD\" --authenticationDatabase admin --eval \"db.adminCommand({listDatabases: 1}).ok\"'] }
+        periodSeconds: 5
+        failureThreshold: 120
+      resources: { requests: { memory: 512Mi, cpu: 100m }, limits: { memory: 4Gi } }
+      volumeMounts:
+        - { name: data, mountPath: /data/db }"
+    LOADER_ENV="
+        - { name: MONGO_HOST, value: 127.0.0.1 }
+        - { name: MONGO_PORT, value: \"27017\" }
+        - { name: MONGO_USER, value: weyland }
+        - { name: MONGO_PASSWORD, valueFrom: { secretKeyRef: { name: datamesh-store-creds, key: MONGO_PASSWORD } } }"
     ;;
 esac
 
@@ -206,14 +227,16 @@ done
 
 kubectl -n "$NS" logs "$NAME" -c loader > "$WORK/rebuilt" 2>/dev/null || true
 KEEP="${XDG_CACHE_HOME:-$HOME/.cache}/weyland/store-rehydrate-rehearsal"   # the pod goes; its log stays
-mkdir -p "$KEEP" && cp "$WORK/rebuilt" "$KEEP/$STORE.log"
+LOG="$KEEP/$STORE.log"
+[ "$BREAK" = 1 ] && LOG="$KEEP/$STORE-break.log"   # a --break run never overwrites the proof run's log
+mkdir -p "$KEEP" && cp "$WORK/rebuilt" "$LOG"
 ran="$(sed -n 's/^assets: //p' "$WORK/rebuilt" | head -1)"   # what the pod received, not what the manifest said
 [ "$ran" = "$assets" ] || die "the loader ran '${ran}', not live's plan '${assets}'"
 loaded="$(sed -n 's/^materialize: //p' "$WORK/rebuilt" | tail -1)"
 # a table the loader recorded as an error is logged by Dagster as "... - ERROR - ... - <store> <table>: <error>"
 grep -E ' - ERROR - |^(ERROR|Error)' "$WORK/rebuilt" | head -10 | sed -E 's/^.* - ERROR - ([^ ]+ - ){3}//' \
   | cut -c1-300 | sed 's/^/  loader| /' || true
-echo "load:     ${loaded:-no result} (loader exit ${code}); full log: $KEEP/$STORE.log"
+echo "load:     ${loaded:-no result} (loader exit ${code}); full log: $LOG"
 
 rc=0
 verdict="$(python3 "$LIB/store_counts.py" compare "$WORK/live" "$WORK/rebuilt")" || rc=$?

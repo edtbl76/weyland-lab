@@ -15,6 +15,8 @@ echo "kubectl $*" >> "$STUB_DIR/calls"
 case "$*" in
   *"exec -i deploy/dagster-user-code"*" plan timescaledb"*)
       printf 'assets: datasets_finance_timescaledb_load\ndatasets: fred_macro\n';;
+  *"exec -i deploy/dagster-user-code"*" plan mongodb"*)
+      printf 'assets: datasets_finance_mongodb_load\ndatasets: company_meta\n';;
   *"exec -i deploy/dagster-user-code"*" plan "*)
       [ -n "${STUB_PLAN_FAILS:-}" ] && { echo "no loader loads into mysql" >&2; exit 2; }
       printf 'assets: datasets_finance_mysql_load,datasets_health_mysql_load\ndatasets: company_meta nhis\n';;
@@ -24,6 +26,7 @@ case "$*" in
       echo "counts: company_meta.company_meta=49 nhis.adult=31568";;
   *"get pod -l app=mysql"*) echo "${STUB_STORE_IMAGE-docker-pullable://mysql@sha256:aaaa}";;
   *"get pod -l app=timescaledb"*) echo "docker-pullable://timescale/timescaledb-ha@sha256:cccc";;
+  *"get pod -l app=mongodb"*) echo "docker-pullable://mongo@sha256:dddd";;
   *"get pod -l app=dagster-user-code"*) echo "registry.weyland.lab/weyland-dagster-user-code@sha256:bbbb";;
   *"get configmap mysql-bootstrap"*) echo "GRANT ALL ON *.* TO 'weyland'@'%';";;
   *"apply -f -"*) cat > "$STUB_DIR/manifest";;
@@ -148,6 +151,16 @@ counts: company_meta.company_meta=49 nhis=0' STUB_COMPARE_OUT='DIFF nhis rebuilt
   [[ "$output" == *"$T/cache/weyland/store-rehydrate-rehearsal/mysql.log"* ]]
 }
 
+@test "a --break run keeps its own log, never over the proof run's" {
+  export XDG_CACHE_HOME="$T/cache"
+  run bash "$SCRIPT" mysql
+  cp "$T/cache/weyland/store-rehydrate-rehearsal/mysql.log" "$T/proof"
+  STUB_COMPARE_RC=1 run bash "$SCRIPT" mysql --break
+  [ -s "$T/cache/weyland/store-rehydrate-rehearsal/mysql-break.log" ]
+  cmp -s "$T/proof" "$T/cache/weyland/store-rehydrate-rehearsal/mysql.log"
+  [[ "$output" == *"mysql-break.log"* ]]
+}
+
 @test "a loader that ran other assets than live's plan is NOT A PASS" {
   STUB_POD_ASSETS='datasets_finance_mysql_load' run bash "$SCRIPT" mysql
   [ "$status" -eq 2 ]
@@ -165,6 +178,17 @@ counts: company_meta.company_meta=49 nhis=0' STUB_COMPARE_OUT='DIFF nhis rebuilt
   grep -q "name: TIMESCALEDB_HOST, value: 127.0.0.1" "$T/manifest"
   grep -q "SELECT 1" "$T/manifest"   # ready = a real login, not pg_isready
   ! grep -q "initdb.d" "$T/manifest"
+}
+
+@test "mongodb: the empty copy listens on 127.0.0.1 only, is ready on a real login, and the loader points at it" {
+  STUB_POD_ASSETS=datasets_finance_mongodb_load run bash "$SCRIPT" mongodb
+  [ "$status" -eq 0 ]
+  grep -q "image: mongo@sha256:dddd" "$T/manifest"
+  grep -q "bind_ip, 127.0.0.1" "$T/manifest"
+  grep -q "mountPath: /data/db" "$T/manifest"
+  grep -q "authenticationDatabase admin" "$T/manifest"   # an unauthenticated ping answers before the user exists
+  grep -q "name: MONGO_HOST, value: 127.0.0.1" "$T/manifest"
+  grep -q "key: MONGO_PASSWORD" "$T/manifest"
 }
 
 @test "an unknown store prints usage" {

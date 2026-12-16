@@ -115,6 +115,57 @@ def test_timescaledb_has_a_live_counter():
     assert "timescaledb" in sc.COUNTERS
 
 
+class FakeMongo:
+    """MongoDB: a database datasets_<domain> per domain, a collection per silver file named <dataset> or
+    <dataset>_<file> (store_common.file_table); admin, aidlc_kb, config, local beside them (observed 2026-12-15)."""
+
+    def __init__(self, dbs):
+        self.dbs = dbs
+
+    def list_database_names(self):
+        return sorted(self.dbs)
+
+    def __getitem__(self, db):
+        return FakeMongoDb(self.dbs[db])
+
+
+class FakeMongoDb:
+    def __init__(self, colls):
+        self.colls = colls
+
+    def list_collection_names(self):
+        return sorted(self.colls)
+
+    def __getitem__(self, coll):
+        n = self.colls[coll]
+        return SimpleNamespace(count_documents=lambda query: n if query == {} else None)
+
+
+def test_mongodb_counts_each_datasets_collections_in_the_domain_databases():
+    client = FakeMongo({"admin": {}, "aidlc_kb": {"who_gho": 7},
+                        "datasets_finance": {"company_meta": 49},
+                        "datasets_health": {"who_gho_life_expectancy": 5, "open_food_facts": 3, "who_ghost": 1}})
+    assert sc.mongodb_counts(["company_meta", "who_gho"], client) == {
+        "datasets_finance.company_meta": 49, "datasets_health.who_gho_life_expectancy": 5}
+
+
+def test_mongodb_counts_a_dataset_with_no_collections_as_zero():
+    assert sc.mongodb_counts(["open_food_facts"], FakeMongo({"datasets_health": {}})) == {"open_food_facts": 0}
+
+
+def test_mongodb_has_a_live_counter():
+    assert "mongodb" in sc.COUNTERS
+
+
+@pytest.mark.parametrize("store", sorted(sc.COUNTERS))
+def test_counters_do_not_import_the_loader_package(store):
+    """The rehearsal pod runs `python3 /rehearsal/store_counts.py counts`, where weyland_pipeline is NOT importable
+    (only the live pod's `python3 -` from /app finds it): the first MongoDB run (2026-12-16) loaded every collection
+    and then failed to count with ModuleNotFoundError. Counters connect with the store's own client library."""
+    import inspect
+    assert "weyland_pipeline" not in inspect.getsource(sc.COUNTERS[store])
+
+
 def test_format_and_parse_round_trip():
     line = sc.format_counts({"b.t": 2, "a.t": 1})
     assert line == "counts: a.t=1 b.t=2"
