@@ -21,7 +21,7 @@ NS=weyland
 NAME=store-rehydrate-rehearsal
 POD_DEADLINE=10800               # 3 hours: health's BRFSS alone is ~6 million MySQL rows
 POLL="${REHEARSAL_POLL_SECONDS:-15}"
-STORES="mysql"
+STORES="mysql timescaledb"
 
 usage() { echo "usage: $0 <${STORES// /|}> [--break]" >&2; exit 2; }
 die() { echo "NOT A PASS: $*"; exit 2; }
@@ -66,9 +66,32 @@ case "$STORE" in
         - { name: MYSQL_PORT, value: \"3306\" }
         - { name: MYSQL_USER, value: weyland }
         - { name: MYSQL_PASSWORD, valueFrom: { secretKeyRef: { name: datamesh-store-creds, key: MYSQL_PASSWORD } } }"
+    [ -n "${STORE_FILES#*=}" ] || die "could not read the live $STORE configuration the sidecar needs"
+    ;;
+  timescaledb)   # k8s/data-mesh/timescaledb.yaml. PGDATA is set: the image's default (/home/postgres/pgdata/data) is
+                 # NOT the volume, so a copy without it would hold its data in the container (live did, until B273)
+    STORE_NS=data-mesh; STORE_SELECTOR=app=timescaledb; STORE_CONTAINER=timescaledb
+    STORE_FILES=""
+    STORE_SPEC="
+      env:
+        - { name: POSTGRES_USER, value: weyland }
+        - { name: POSTGRES_DB, value: timeseries }
+        - { name: POSTGRES_PASSWORD, valueFrom: { secretKeyRef: { name: datamesh-store-creds, key: TIMESCALEDB_PASSWORD } } }
+        - { name: PGDATA, value: /var/lib/postgresql/data/pgdata }
+      args: [-c, max_connections=200, -c, listen_addresses=127.0.0.1]
+      startupProbe:   # a real login over TCP: initdb's temporary server answers only on the socket
+        exec: { command: [sh, -c, 'PGPASSWORD=\"\$POSTGRES_PASSWORD\" psql -h 127.0.0.1 -U weyland -d timeseries -Atc \"SELECT 1\"'] }
+        periodSeconds: 5
+        failureThreshold: 120
+      resources: { requests: { memory: 512Mi, cpu: 100m }, limits: { memory: 2Gi } }
+      volumeMounts:
+        - { name: data, mountPath: /var/lib/postgresql/data }"
+    LOADER_ENV="
+        - { name: TIMESCALEDB_HOST, value: 127.0.0.1 }
+        - { name: TIMESCALEDB_PORT, value: \"5432\" }
+        - { name: TIMESCALEDB_PASSWORD, valueFrom: { secretKeyRef: { name: datamesh-store-creds, key: TIMESCALEDB_PASSWORD } } }"
     ;;
 esac
-[ -n "${STORE_FILES#*=}" ] || die "could not read the live $STORE configuration the sidecar needs"
 
 # ── live: images, plan, counts ────────────────────────────────────────────────────────────────────────────────────────
 digest() {   # <ns> <selector> <container>: the running image, pinned; non-zero (printing what it got) when unpinnable
@@ -107,9 +130,13 @@ WORK="$(mktemp -d)"
 kubectl -n "$NS" wait --for=delete pod/"$NAME" --timeout=120s >/dev/null 2>&1 || true
 
 printf '%s\n' "$live" > "$WORK/live"
-printf '%s\n' "${STORE_FILES#*=}" > "$WORK/${STORE_FILES%%=*}"
+store_file=()   # a file the store's sidecar mounts (MySQL's bootstrap grant), when its profile names one
+if [ -n "$STORE_FILES" ]; then
+  printf '%s\n' "${STORE_FILES#*=}" > "$WORK/${STORE_FILES%%=*}"
+  store_file=(--from-file="${STORE_FILES%%=*}=$WORK/${STORE_FILES%%=*}")
+fi
 kubectl -n "$NS" create configmap "$NAME" --from-file=store_counts.py="$LIB/store_counts.py" \
-  --from-file=run.sh="$LIB/run.sh" --from-file="${STORE_FILES%%=*}=$WORK/${STORE_FILES%%=*}" >/dev/null
+  --from-file=run.sh="$LIB/run.sh" "${store_file[@]}" >/dev/null
 
 kubectl -n "$NS" apply -f - >/dev/null <<YAML
 apiVersion: networking.k8s.io/v1

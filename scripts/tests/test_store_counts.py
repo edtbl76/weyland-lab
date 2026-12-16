@@ -79,6 +79,42 @@ def test_mysql_counts_a_missing_database_as_no_tables():
     assert sc.mysql_counts(["nhis"], cur) == {"nhis": 0}
 
 
+class FakePgCursor:
+    """TimescaleDB is one flat database: every dataset's tables sit in `public` beside the metric tables
+    (eval_scores_ts, ...), named <dataset> or <dataset>_<file> by store_common.file_table (observed 2026-12-15)."""
+
+    def __init__(self, rows):
+        self.rows, self.result = rows, None
+
+    def execute(self, sql, params=None):
+        if "information_schema.tables" in sql:
+            self.result = [(t,) for t in sorted(self.rows)]
+        else:
+            self.result = [(self.rows[sql.split("FROM ")[1].strip('"')],)]
+
+    def fetchall(self):
+        return self.result
+
+    def fetchone(self):
+        return self.result[0]
+
+
+def test_timescaledb_counts_each_datasets_tables_and_nothing_else():
+    cur = FakePgCursor({"who_gho_life_expectancy": 5, "who_gho": 2, "fred_macro": 9, "eval_scores_ts": 40,
+                        "who_ghost": 1})
+    assert sc.timescaledb_counts(["fred_macro", "who_gho"], cur) == {
+        "fred_macro": 9, "who_gho": 2, "who_gho_life_expectancy": 5}
+
+
+def test_timescaledb_counts_a_dataset_with_no_tables_as_zero():
+    cur = FakePgCursor({"eval_scores_ts": 40})
+    assert sc.timescaledb_counts(["price_daily"], cur) == {"price_daily": 0}
+
+
+def test_timescaledb_has_a_live_counter():
+    assert "timescaledb" in sc.COUNTERS
+
+
 def test_format_and_parse_round_trip():
     line = sc.format_counts({"b.t": 2, "a.t": 1})
     assert line == "counts: a.t=1 b.t=2"

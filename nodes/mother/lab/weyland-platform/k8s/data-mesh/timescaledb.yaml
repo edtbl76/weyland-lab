@@ -50,6 +50,12 @@ spec:
           envFrom:
             - secretRef:
                 name: timescaledb-secret
+          env:
+            # The -ha image's default PGDATA is /home/postgres/pgdata/data, which is NOT the volume below: until
+            # 2026-12-15 (B273) every pod restart wiped the store. A subdirectory, as the entrypoint creates and
+            # chmods PGDATA itself (the volume root is not postgres-owned). Proven by store-rehydrate-rehearsal.sh.
+            - name: PGDATA
+              value: /var/lib/postgresql/data/pgdata
           args: ["-c", "max_connections=200"]
           readinessProbe:
             exec:

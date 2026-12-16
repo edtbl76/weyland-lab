@@ -13,6 +13,8 @@ setup() {
 #!/bin/sh
 echo "kubectl $*" >> "$STUB_DIR/calls"
 case "$*" in
+  *"exec -i deploy/dagster-user-code"*" plan timescaledb"*)
+      printf 'assets: datasets_finance_timescaledb_load\ndatasets: fred_macro\n';;
   *"exec -i deploy/dagster-user-code"*" plan "*)
       [ -n "${STUB_PLAN_FAILS:-}" ] && { echo "no loader loads into mysql" >&2; exit 2; }
       printf 'assets: datasets_finance_mysql_load,datasets_health_mysql_load\ndatasets: company_meta nhis\n';;
@@ -21,6 +23,7 @@ case "$*" in
       [ -n "${STUB_LIVE_COUNTS_FAIL:-}" ] && { echo "count failed: OperationalError" >&2; exit 2; }
       echo "counts: company_meta.company_meta=49 nhis.adult=31568";;
   *"get pod -l app=mysql"*) echo "${STUB_STORE_IMAGE-docker-pullable://mysql@sha256:aaaa}";;
+  *"get pod -l app=timescaledb"*) echo "docker-pullable://timescale/timescaledb-ha@sha256:cccc";;
   *"get pod -l app=dagster-user-code"*) echo "registry.weyland.lab/weyland-dagster-user-code@sha256:bbbb";;
   *"get configmap mysql-bootstrap"*) echo "GRANT ALL ON *.* TO 'weyland'@'%';";;
   *"apply -f -"*) cat > "$STUB_DIR/manifest";;
@@ -150,6 +153,18 @@ counts: company_meta.company_meta=49 nhis=0' STUB_COMPARE_OUT='DIFF nhis rebuilt
   [ "$status" -eq 2 ]
   [[ "$output" == *"NOT A PASS"*"datasets_finance_mysql_load"* ]]
   [[ "$output" != *"REHEARSAL OK"* ]]
+}
+
+@test "timescaledb: the empty copy keeps PGDATA on its own volume and listens on 127.0.0.1 only" {
+  STUB_POD_ASSETS=datasets_finance_timescaledb_load run bash "$SCRIPT" timescaledb
+  [ "$status" -eq 0 ]
+  grep -q "image: timescale/timescaledb-ha@sha256:cccc" "$T/manifest"
+  grep -q "name: PGDATA, value: /var/lib/postgresql/data/pgdata" "$T/manifest"   # the image's default is NOT the volume
+  grep -q "mountPath: /var/lib/postgresql/data" "$T/manifest"
+  grep -q "listen_addresses=127.0.0.1" "$T/manifest"
+  grep -q "name: TIMESCALEDB_HOST, value: 127.0.0.1" "$T/manifest"
+  grep -q "SELECT 1" "$T/manifest"   # ready = a real login, not pg_isready
+  ! grep -q "initdb.d" "$T/manifest"
 }
 
 @test "an unknown store prints usage" {

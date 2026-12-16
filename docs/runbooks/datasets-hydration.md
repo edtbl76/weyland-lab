@@ -304,6 +304,7 @@ A hydrated store is restored by re-running its loaders, so the proof is a rebuil
 ```bash
 bash /home/edwardmangini/IdeaProjects/weyland/scripts/store-rehydrate-rehearsal.sh mysql          # REHEARSAL OK mysql MATCH tables=34 rows=7338681
 bash /home/edwardmangini/IdeaProjects/weyland/scripts/store-rehydrate-rehearsal.sh mysql --break  # must FAIL: silver from a branch that does not exist
+bash /home/edwardmangini/IdeaProjects/weyland/scripts/store-rehydrate-rehearsal.sh timescaledb    # likewise; any store in the table below
 ```
 
 One throwaway pod on mother in namespace `weyland`: the live store image (by digest) runs EMPTY as a sidecar on
@@ -318,10 +319,16 @@ succeeds. The loader's full log stays at `~/.cache/weyland/store-rehydrate-rehea
 | Store | Rebuilt | Time | Result |
 |---|---|---|---|
 | MySQL | 2026-12-15: finance + health, 34 tables, 7,338,681 rows, every table equal to live; `--break` FAILs | 5 min load | proven |
+| TimescaleDB | 2026-12-15: finance + health, 10 tables, 663,930 rows into the empty copy, but NOT A PASS: live held no dataset tables (its PGDATA was not on its volume, so the 2026-12-08 restart wiped them; [timescaledb.md](timescaledb.md) § Gotchas 5) | 4 min load | pending live's rehydrate |
 
 The MySQL sidecar takes live's `mysql-bootstrap` grant through `/docker-entrypoint-initdb.d`, not `--init-file`: on
 an empty data directory the init file runs before the `weyland` user exists (error 1410), and `mysqladmin ping`
 reports the server alive while it still refuses that user, so the sidecar's probe is a real login.
+
+The TimescaleDB sidecar sets `PGDATA` under its volume, as live now does: the `timescaledb-ha` image's default data
+directory is not the volume. Its probe is a real login over TCP, which initdb's temporary server (socket only) cannot
+answer. Counts cover the tables named `<dataset>` or `<dataset>_<file>` only, never the metric tables
+(`eval_scores_ts`, ...) beside them in the one `timeseries` database.
 
 ## Store roadmap (the grid's Tier-2 targets)
 

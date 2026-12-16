@@ -67,6 +67,18 @@ SELECT create_hypertable('datahub_ingestion_runs','time', if_not_exists => TRUE)
 
 4. **`max_connections=200`** set via args — Postgres default (100) exhausted by DataHub profiling running parallel connections across all DBs. TimescaleDB starts with 200 for headroom.
 
+5. **PGDATA must be on the volume** (B273, 2026-12-15). The `timescaledb-ha` image's default PGDATA is
+   `/home/postgres/pgdata/data`, which is not where the PVC is mounted (`/var/lib/postgresql/data`). From June to
+   2026-12-15 the PVC sat empty and every pod restart wiped the store: the 2026-12-08 restart took every hydrated
+   dataset table. The Deployment now sets `PGDATA=/var/lib/postgresql/data/pgdata` (a subdirectory: the entrypoint
+   creates and chmods it, and the volume root is not postgres-owned). Check: `show data_directory` must print that
+   path. The metric tables (`timescaledb_write.py`) recreate themselves; the dataset tables come back by
+   materializing `datasets_finance_timescaledb_load` and `datasets_health_timescaledb_load` (each in its domain's
+   hydrate job, so the run shows in Dagster; ~minutes each):
+   ```
+   kubectl exec -n weyland deploy/dagster-user-code -- python3 -c "import json,urllib.request;q='mutation(\$p:ExecutionParams'+chr(33)+'){launchRun(executionParams:\$p){__typename ... on LaunchRunSuccess{run{runId status}} ... on PythonError{message}}}';[print(d,json.load(urllib.request.urlopen(urllib.request.Request('http://dagster-webserver.weyland.svc.cluster.local:3000/graphql',data=json.dumps({'query':q,'variables':{'p':{'selector':{'repositoryLocationName':'weyland_pipeline','repositoryName':'__repository__','jobName':'weyland_datasets_'+d+'_hydrate_job','assetSelection':[{'path':['datasets_'+d+'_timescaledb_load']}]},'runConfigData':{}}}}).encode(),headers={'Content-Type':'application/json'})))['data']['launchRun']) for d in ['finance','health']]"
+   ```
+
 ---
 
 ## Monitoring

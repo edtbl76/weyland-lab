@@ -78,7 +78,36 @@ def _mysql_live_counts(datasets):
     return out
 
 
-COUNTERS = {"mysql": _mysql_live_counts}
+def timescaledb_counts(datasets, cur):
+    """{table: rows} for each dataset's tables in TimescaleDB's one flat database: <dataset> or <dataset>_<file>
+    (store_common.file_table), never the metric tables beside them; a dataset with no tables counts as {dataset: 0}."""
+    cur.execute("SELECT table_name FROM information_schema.tables WHERE table_schema = 'public'")
+    tables = [r[0] for r in cur.fetchall()]
+    out = {}
+    for ds in datasets:
+        mine = [t for t in tables if t == ds or t.startswith(ds + "_")]
+        if not mine:
+            out[ds] = 0
+        for t in mine:
+            cur.execute(f'SELECT COUNT(*) FROM "{t}"')
+            out[t] = int(cur.fetchone()[0])
+    return out
+
+
+def _timescaledb_live_counts(datasets):
+    import psycopg2
+    conn = psycopg2.connect(host=os.environ.get("TIMESCALEDB_HOST", "timescaledb.data-mesh.svc.cluster.local"),
+                            port=int(os.environ.get("TIMESCALEDB_PORT", "5432")),
+                            dbname=os.environ.get("TIMESCALEDB_DB", "timeseries"),
+                            user=os.environ.get("TIMESCALEDB_USER", "weyland"),
+                            password=os.environ["TIMESCALEDB_PASSWORD"])
+    try:
+        return timescaledb_counts(datasets, conn.cursor())
+    finally:
+        conn.close()
+
+
+COUNTERS = {"mysql": _mysql_live_counts, "timescaledb": _timescaledb_live_counts}
 
 
 def format_counts(counts):
