@@ -249,6 +249,83 @@ def test_cassandra_has_a_live_counter():
     assert "cassandra" in sc.COUNTERS
 
 
+class FakeClickHouse:
+    """ClickHouse: a database datasets_<domain> per domain, a MergeTree table per silver file named <dataset> or
+    <dataset>_<file> (store_common.file_table), beside default and system (observed 2026-12-16)."""
+
+    def __init__(self, tables):
+        self.tables = tables   # {(db, table): rows}
+
+    def query(self, sql):
+        assert "system.tables" in sql
+        return SimpleNamespace(result_rows=sorted(self.tables))
+
+    def command(self, sql):
+        db, table = sql.split("FROM ")[1].replace("`", "").split(".")
+        return self.tables[(db, table)]
+
+
+def test_clickhouse_counts_each_datasets_tables_in_the_domain_databases():
+    ch = FakeClickHouse({("datasets_music", "lp_musiccaps_mc_test"): 2858, ("datasets_music", "lp_musiccaps_mtt_test"): 5329,
+                         ("datasets_finance", "company_meta"): 49, ("default", "company_meta"): 3,
+                         ("system", "lp_musiccaps_mc"): 1})
+    assert sc.clickhouse_counts(["company_meta", "lp_musiccaps_mc"], ch) == {
+        "datasets_finance.company_meta": 49, "datasets_music.lp_musiccaps_mc_test": 2858}
+
+
+def test_clickhouse_counts_a_dataset_with_no_tables_as_zero():
+    assert sc.clickhouse_counts(["fred_macro"], FakeClickHouse({})) == {"fred_macro": 0}
+
+
+def test_clickhouse_has_a_live_counter():
+    assert "clickhouse" in sc.COUNTERS
+
+
+GRAPH = {"lastfm": {"nodes": [{"label": "User", "key": "user_id"}, {"label": "Artist", "key": "name"}],
+                    "edges": [{"rel": "PLAYS", "src": ("User", "user_id", "u"), "dst": ("Artist", "name", "a")}]},
+         "audioset": {"nodes": [{"label": "Clip", "key": "ytid"}],
+                      "edges": [{"rel": "HAS_LABEL", "src": ("Clip", "ytid", "ytid"), "dst": ("Label", "name", "l"),
+                                 "dst_list": True}]}}
+
+
+def test_neo4j_scope_is_every_label_and_relationship_the_live_specs_name():
+    """Live Neo4j also holds graphs these loaders never build (Chunk, Document, Stage, ...; observed 2026-12-16), so
+    the count covers exactly what the specs make: node labels, edge endpoint labels (a list edge MERGEs its :Label
+    nodes) and relationship types."""
+    cfgs = [SimpleNamespace(domain="music", neo4j_allow=GRAPH), SimpleNamespace(domain="kindle", neo4j_allow={})]
+    assert sc.scope("neo4j", cfgs, [_store("neo4j", "neo4j_allow")]) == [
+        "label:Artist", "label:Clip", "label:Label", "label:User", "rel:HAS_LABEL", "rel:PLAYS"]
+
+
+def test_scope_of_a_table_store_is_its_datasets():
+    assert sc.scope("mysql", CFGS, STORES) == ["brfss", "company_meta", "nhis"]
+
+
+class FakeNeo4j:
+    def __init__(self, labels, rels):
+        self.labels, self.rels = labels, rels
+
+    def run(self, cypher):
+        name = cypher.split("`")[1]
+        n = (self.rels if cypher.startswith("MATCH ()-[") else self.labels).get(name, 0)
+        return SimpleNamespace(single=lambda: {"n": n})
+
+
+def test_neo4j_counts_each_label_and_relationship_in_scope_only():
+    s = FakeNeo4j({"User": 5, "Artist": 2, "Chunk": 99}, {"PLAYS": 7, "NEXT": 9})
+    assert sc.neo4j_counts(["label:Artist", "label:User", "rel:PLAYS", "rel:BY"], s) == {
+        "label:Artist": 2, "label:User": 5, "rel:PLAYS": 7, "rel:BY": 0}
+
+
+def test_neo4j_counts_refuse_a_token_that_is_not_a_label_or_relationship():
+    with pytest.raises(ValueError):
+        sc.neo4j_counts(["lastfm"], FakeNeo4j({}, {}))
+
+
+def test_neo4j_has_a_live_counter():
+    assert "neo4j" in sc.COUNTERS
+
+
 @pytest.mark.parametrize("store", sorted(sc.COUNTERS))
 def test_counters_do_not_import_the_loader_package(store):
     """The rehearsal pod runs `python3 /rehearsal/store_counts.py counts`, where weyland_pipeline is NOT importable

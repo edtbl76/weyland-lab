@@ -64,8 +64,11 @@ MUSIC_CFG = DomainConfig(
                        "props": []}],
         },
         # bipartite listen graph — (:User)-[:PLAYS {play_count}]->(:Artist); the count is an EDGE property.
-        # Full ~17M PLAYS (no cap) — needs the 4h run timeout + 2G neo4j pagecache to complete.
+        # Full ~17M PLAYS (no cap) — needs the 4h run timeout + 2G neo4j pagecache to complete. clear_labels omits
+        # the SHARED :Artist: lastfm loads after fma_tracks, so clearing it wiped every (:Track)-[:BY]->(:Artist)
+        # (B273, 2026-12-16); DETACH DELETE :User clears PLAYS. Rules: tests/test_neo4j_specs.py.
         "lastfm": {
+            "clear_labels": ["User"],
             "nodes": [
                 {"label": "User", "key": "user_id", "props": ["gender", "age", "country"]},
                 {"label": "Artist", "key": "name", "col": "artist_name", "props": []},
@@ -77,8 +80,10 @@ MUSIC_CFG = DomainConfig(
         },
         # audio-event graph — (:Clip)-[:HAS_LABEL]->(:Label). human_labels is a stringified list
         # ("['Speech', 'Inside, small room']"), so dst_list parses it in Python (ast.literal_eval — keeps
-        # commas inside a label) and UNWINDs one edge per label (dst MERGE'd per element).
+        # commas inside a label) and UNWINDs one edge per label (dst MERGE'd per element). :Label is cleared too:
+        # only audioset makes it, and left alone it kept 1,695 orphans from an old comma-splitting parser (B273).
         "audioset": {
+            "clear_labels": ["Clip", "Label"],
             "nodes": [{"label": "Clip", "key": "video_id"}],
             "edges": [{"rel": "HAS_LABEL",
                        "src": ("Clip", "video_id", "video_id"),

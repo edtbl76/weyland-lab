@@ -21,7 +21,7 @@ NS=weyland
 NAME=store-rehydrate-rehearsal
 POD_DEADLINE=10800               # 3 hours: health's BRFSS alone is ~6 million MySQL rows
 POLL="${REHEARSAL_POLL_SECONDS:-15}"
-STORES="mysql timescaledb mongodb cockroachdb cassandra"
+STORES="mysql timescaledb mongodb cockroachdb cassandra clickhouse neo4j"
 
 usage() { echo "usage: $0 <${STORES// /|}> [--break]" >&2; exit 2; }
 die() { echo "NOT A PASS: $*"; exit 2; }
@@ -165,6 +165,53 @@ case "$STORE" in
     LOADER_ENV="
         - { name: CASSANDRA_HOSTS, value: 127.0.0.1 }
         - { name: CASSANDRA_PORT, value: \"9042\" }"
+    ;;
+  clickhouse)   # k8s/data-mesh/clickhouse.yaml. The SERVER reads silver from lakeFS (s3() table function), so this
+                # sidecar makes the lakeFS calls. Live's users file is a data-mesh Secret (password, networks, default
+                # profile and quota only); the image's entrypoint writes the same for CLICKHOUSE_PASSWORD
+    STORE_NS=data-mesh; STORE_SELECTOR=app=clickhouse; STORE_CONTAINER=clickhouse
+    STORE_FILES=""
+    STORE_SPEC="
+      env:
+        - { name: CLICKHOUSE_PASSWORD, valueFrom: { secretKeyRef: { name: datamesh-store-creds, key: CLICKHOUSE_PASSWORD } } }
+      args: [--, --listen_host=127.0.0.1]
+      startupProbe:   # a signed-in query: /ping answers before the user exists
+        exec: { command: [sh, -c, 'clickhouse-client --host 127.0.0.1 --password \"\$CLICKHOUSE_PASSWORD\" -q \"SELECT 1\"'] }
+        periodSeconds: 5
+        failureThreshold: 120
+      resources: { requests: { memory: 2Gi, cpu: 250m }, limits: { memory: 8Gi } }
+      volumeMounts:
+        - { name: data, mountPath: /var/lib/clickhouse }"
+    LOADER_ENV="
+        - { name: CLICKHOUSE_HOST, value: 127.0.0.1 }
+        - { name: CLICKHOUSE_PORT, value: \"8123\" }
+        - { name: CLICKHOUSE_USER, value: default }
+        - { name: CLICKHOUSE_PASSWORD, valueFrom: { secretKeyRef: { name: datamesh-store-creds, key: CLICKHOUSE_PASSWORD } } }"
+    ;;
+  neo4j)   # k8s/neo4j.yaml, live's memory. NOT live's NEO4J_PLUGINS (APOC, GDS): the image downloads them at start and
+           # this pod reaches lakeFS only; the loaders are plain Cypher. Counts cover the specs' labels and relationship
+           # types (store_counts.scope), never the other graphs live holds
+    STORE_NS=weyland; STORE_SELECTOR=app=neo4j; STORE_CONTAINER=neo4j
+    STORE_FILES=""
+    STORE_SPEC="
+      env:
+        - { name: NEO4J_AUTH, valueFrom: { secretKeyRef: { name: neo4j-secret, key: auth } } }
+        - { name: NEO4J_server_default__listen__address, value: 127.0.0.1 }
+        - { name: NEO4J_server_memory_heap_initial__size, value: 1G }
+        - { name: NEO4J_server_memory_heap_max__size, value: 2G }
+        - { name: NEO4J_server_memory_pagecache_size, value: 2G }
+      startupProbe:   # a signed-in query: the Bolt port opens before auth is ready
+        exec: { command: [sh, -c, 'cypher-shell -a bolt://127.0.0.1:7687 -u neo4j -p \"\${NEO4J_AUTH#neo4j/}\" \"RETURN 1\"'] }
+        periodSeconds: 5
+        timeoutSeconds: 30
+        failureThreshold: 120
+      resources: { requests: { memory: 1Gi, cpu: 250m }, limits: { memory: 5Gi } }
+      volumeMounts:
+        - { name: data, mountPath: /data }"
+    LOADER_ENV="
+        - { name: NEO4J_URI, value: bolt://127.0.0.1:7687 }
+        - { name: NEO4J_USER, value: neo4j }
+        - { name: NEO4J_PASSWORD, valueFrom: { secretKeyRef: { name: neo4j-secret, key: password } } }"
     ;;
 esac
 

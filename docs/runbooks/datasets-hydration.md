@@ -205,7 +205,10 @@ constraint) — a `mysqld-exporter` is the follow-up. Same 7-point gate applies 
   connection through the Istio sidecar half-closes mid-load → driver hangs forever (both pods idle, no txn); fix
   = the DestinationRule keepalive + per-batch auto-retried `execute_write` (do NOT pull neo4j from the mesh). ④
   **shared labels** — `:Artist`/`:Genre` span datasets → `clear_labels` omits them so a fma_tracks reload can't
-  wipe lastfm's PLAYS. ⑤ **multi-value cols** — `dst_list` (audioset human_labels) / `dst_list_key` (fma_tracks
+  wipe lastfm's PLAYS, and (B273, 2026-12-16) lastfm clears only `:User`, since it loads AFTER fma_tracks and
+  clearing `:Artist` wiped every `BY` edge. A label only one spec makes is cleared by it (audioset clears `:Label`,
+  which once kept 1,695 orphans from an old comma-splitting parser). Three rules hold every spec to this:
+  `services/weyland-dagster/tests/test_neo4j_specs.py`. ⑤ **multi-value cols** — `dst_list` (audioset human_labels) / `dst_list_key` (fma_tracks
   track_genres list-of-dicts → genre_id, int-coerced to match the tree).
 - **Load ONE dataset** (without re-clearing lastfm's 13.85M): call `loaders._load_dataset_to_neo4j(...)` directly
   in the dagster-user-code pod — materializing the whole asset re-does every dataset.
@@ -314,6 +317,20 @@ bash /home/edwardmangini/IdeaProjects/weyland/scripts/store-rehydrate-rehearsal.
 bash /home/edwardmangini/IdeaProjects/weyland/scripts/store-rehydrate-rehearsal.sh timescaledb    # likewise; any store in the table below
 ```
 
+Re-load one store on LIVE (its `datasets_<domain>_<store>_load` asset in each named domain's hydrate job, so each run
+shows in Dagster), here Neo4j's two domains:
+
+```
+kubectl exec -n weyland deploy/dagster-user-code -- python3 -c "import json,sys,urllib.request;q='mutation(\$p:ExecutionParams'+chr(33)+'){launchRun(executionParams:\$p){__typename ... on LaunchRunSuccess{run{runId status}} ... on PythonError{message}}}';s=sys.argv[1];[print(d,json.load(urllib.request.urlopen(urllib.request.Request('http://dagster-webserver.weyland.svc.cluster.local:3000/graphql',data=json.dumps({'query':q,'variables':{'p':{'selector':{'repositoryLocationName':'weyland_pipeline','repositoryName':'__repository__','jobName':'weyland_datasets_'+d+'_hydrate_job','assetSelection':[{'path':['datasets_'+d+'_'+s+'_load']}]},'runConfigData':{}}}}).encode(),headers={'Content-Type':'application/json'})))['data']['launchRun']) for d in sys.argv[2:]]" neo4j finance music
+```
+
+`store_counts.py plan <store>` names the domains (its `assets:` line).
+
+For Neo4j, `plan` names a SCOPE instead of datasets: every node label and relationship type the live GraphSpecs make
+(`label:<L>`, `rel:<R>`), because live Neo4j also holds graphs these loaders never build (RAG chunks, AIDLC stages).
+The sidecar runs without live's `NEO4J_PLUGINS`: the image downloads APOC and GDS at start, the pod reaches lakeFS
+only, and the loaders are plain Cypher.
+
 One throwaway pod on mother in namespace `weyland`: the live store image (by digest) runs EMPTY as a sidecar on
 127.0.0.1, and the live Dagster user-code image (by digest) materializes every `datasets_*_<store>_load` asset that
 live's own code names (`store_counts.py plan`, asked in the live pod), with the store address pointed at the sidecar.
@@ -330,6 +347,8 @@ succeeds. The loader's full log stays at `~/.cache/weyland/store-rehydrate-rehea
 | MongoDB | 2026-12-16: finance + health, 11 collections, 4,704,201 docs (Open Food Facts 4,532,765), every collection equal to live; `--break` FAILs | not recorded (the --break run overwrote its log; fixed) | proven |
 | CockroachDB | 2026-12-16: finance + health, 11 tables in 4 databases, 6,953,257 rows (BRFSS 6.8M), every table equal to live; `--break` FAILs. Found first: live's B123 disk-stall guard never applied (§ CockroachDB, disk-stall guard gotcha); fixed | 10 min load | proven |
 | Cassandra | 2026-12-16: finance + health + music, 12 tables in 3 keyspaces, 15,008,158 rows (Last.fm 13,850,094), every table equal to live; `--break` FAILs | 41 min load | proven |
+| ClickHouse | 2026-12-16: finance + health + music, 61 tables in 3 databases, 41,641,174 rows, every table equal to live; `--break` FAILs | 3 min load (the server ingests the parquet itself) | proven |
+| Neo4j | 2026-12-16 first run: every count equal to live but `:Label` (527 rebuilt, 2,222 live: 1,695 live orphans). The REBUILD was right: two loader defects (above, § Neo4j ④) fixed in the specs; live to be re-loaded and compared again. `--break` FAILs | 41 min load | fix pending |
 
 The MySQL sidecar takes live's `mysql-bootstrap` grant through `/docker-entrypoint-initdb.d`, not `--init-file`: on
 an empty data directory the init file runs before the `weyland` user exists (error 1410), and `mysqladmin ping`
@@ -354,6 +373,12 @@ The Cassandra sidecar runs live's 3G heap with listen, RPC and seed addresses on
 (`nodetool status` reports `UN` before the native port answers). Counts are per token range, 256 per table, each a
 `COUNT(*)` between two tokens of the table's own partition key: one `COUNT(*)` over Last.fm's 17M rows outlasts
 Cassandra's read timeout (live counts in 44 s this way).
+
+The ClickHouse SERVER reads silver from lakeFS (the `s3()` table function), so in the rehearsal the sidecar makes the
+lakeFS calls, which the pod's policy allows. Live's users file is a `data-mesh` Secret holding only the `default`
+user's password, networks, profile and quota; the sidecar gets the same from the image's entrypoint
+(`CLICKHOUSE_PASSWORD`, from the secret the loader already uses), so no secret is copied across namespaces. It runs
+`-- --listen_host=127.0.0.1` (checked: every listening socket on 127.0.0.1), and its probe is a signed-in query.
 
 ## Store roadmap (the grid's Tier-2 targets)
 

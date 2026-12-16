@@ -19,6 +19,10 @@ case "$*" in
       printf 'assets: datasets_finance_mongodb_load\ndatasets: company_meta\n';;
   *"exec -i deploy/dagster-user-code"*" plan cassandra"*)
       printf 'assets: datasets_music_cassandra_load\ndatasets: lastfm\n';;
+  *"exec -i deploy/dagster-user-code"*" plan clickhouse"*)
+      printf 'assets: datasets_music_clickhouse_load\ndatasets: fma_tracks\n';;
+  *"exec -i deploy/dagster-user-code"*" plan neo4j"*)
+      printf 'assets: datasets_music_neo4j_load\ndatasets: label:Artist rel:PLAYS\n';;
   *"exec -i deploy/dagster-user-code"*" plan cockroachdb"*)
       printf 'assets: datasets_health_cockroachdb_load\ndatasets: nhis\n';;
   *"exec -i deploy/dagster-user-code"*" plan "*)
@@ -32,6 +36,8 @@ case "$*" in
   *"get pod -l app=timescaledb"*) echo "docker-pullable://timescale/timescaledb-ha@sha256:cccc";;
   *"get pod -l app=mongodb"*) echo "docker-pullable://mongo@sha256:dddd";;
   *"get pod -l app=cassandra"*) echo "docker-pullable://cassandra@sha256:ffff";;
+  *"get pod -l app=clickhouse"*) echo "docker-pullable://clickhouse/clickhouse-server@sha256:abab";;
+  *"-n weyland get pod -l app=neo4j"*) echo "docker-pullable://neo4j@sha256:cdcd";;
   *"get pod -l app=cockroachdb"*) echo "docker-pullable://cockroachdb/cockroach@sha256:eeee";;
   *"get pod -l app=dagster-user-code"*) echo "registry.weyland.lab/weyland-dagster-user-code@sha256:bbbb";;
   *"get configmap mysql-bootstrap"*) echo "GRANT ALL ON *.* TO 'weyland'@'%';";;
@@ -222,6 +228,34 @@ counts: company_meta.company_meta=49 nhis=0' STUB_COMPARE_OUT='DIFF nhis rebuilt
   grep -q "mountPath: /var/lib/cassandra" "$T/manifest"
   grep -q "cqlsh 127.0.0.1" "$T/manifest"   # ready = a CQL answer, not nodetool
   grep -q "name: CASSANDRA_HOSTS, value: 127.0.0.1" "$T/manifest"
+}
+
+@test "clickhouse: the empty copy listens on 127.0.0.1 only, signs in with the loader's password, live's memory" {
+  STUB_POD_ASSETS=datasets_music_clickhouse_load run bash "$SCRIPT" clickhouse
+  [ "$status" -eq 0 ]
+  grep -q "image: clickhouse/clickhouse-server@sha256:abab" "$T/manifest"
+  grep -q "\-\-listen_host=127.0.0.1" "$T/manifest"
+  grep -q "mountPath: /var/lib/clickhouse" "$T/manifest"
+  grep -q "limits: { memory: 8Gi }" "$T/manifest"   # live's: 4Gi OOM'd the Open Food Facts ingest
+  grep -q "SELECT 1" "$T/manifest"   # ready = a signed-in query, not /ping
+  grep -q "name: CLICKHOUSE_HOST, value: 127.0.0.1" "$T/manifest"
+  [ "$(grep -c "key: CLICKHOUSE_PASSWORD" "$T/manifest")" -eq 2 ]   # the store and the loader, one secret
+  ! grep -q "clickhouse-users" "$T/manifest"   # live's users file is a data-mesh Secret: never copied across
+}
+
+@test "neo4j: the empty copy listens on 127.0.0.1 only, with live's memory and no plugin download" {
+  STUB_POD_ASSETS=datasets_music_neo4j_load run bash "$SCRIPT" neo4j
+  [ "$status" -eq 0 ]
+  grep -q "image: neo4j@sha256:cdcd" "$T/manifest"
+  grep -q "name: NEO4J_server_default__listen__address, value: 127.0.0.1" "$T/manifest"
+  grep -q "name: NEO4J_server_memory_pagecache_size, value: 2G" "$T/manifest"   # live's: holds the lastfm store hot
+  grep -q "name: NEO4J_server_memory_heap_max__size, value: 2G" "$T/manifest"
+  ! grep -q "NEO4J_PLUGINS" "$T/manifest"   # the pod reaches lakeFS only: a plugin download would fail the start
+  grep -q "mountPath: /data" "$T/manifest"
+  grep -q "RETURN 1" "$T/manifest"   # ready = a signed-in query, not an open port
+  grep -q "name: NEO4J_URI, value: bolt://127.0.0.1:7687" "$T/manifest"
+  grep -q "key: password" "$T/manifest"
+  grep -q "DATASETS, value: \"label:Artist rel:PLAYS\"" "$T/manifest"   # the graph's scope, from live's plan
 }
 
 @test "an unknown store prints usage" {

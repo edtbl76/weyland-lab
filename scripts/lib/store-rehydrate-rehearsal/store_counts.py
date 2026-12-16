@@ -7,6 +7,7 @@ address the environment names (MYSQL_HOST ...). `compare` runs anywhere. Counts 
 loader can record a table as "ERROR: ..." and still succeed, so the run's status proves nothing.
 
     store_counts.py plan <store>                 assets: a,b / datasets: x y     (exit 2: no loader for it)
+                                                 (Neo4j: datasets: label:<L> ... rel:<R> ..., see scope)
     store_counts.py counts <store> <dataset>...  counts: db.table=n ...          (exit 2: the store refused)
     store_counts.py compare <live> <rebuilt>     MATCH / DIFF lines              (0 match, 1 differ, 2 not a pass)
 """
@@ -28,6 +29,27 @@ def plan(store, cfgs, stores):
                 assets.append(f"datasets_{cfg.domain}_{s.asset}_load")
                 datasets.update(allow)
     return assets, sorted(datasets)
+
+
+def _graph_tokens(spec):
+    labels = {nd["label"] for nd in spec.get("nodes", [])}
+    for ed in spec.get("edges", []):
+        labels |= {ed["src"][0], ed["dst"][0]}
+    return {f"label:{x}" for x in labels} | {f"rel:{ed['rel']}" for ed in spec.get("edges", [])}
+
+
+def scope(store, cfgs, stores):
+    """What `counts` counts for `store`: its datasets, or for Neo4j (a graph per spec, beside graphs other pipelines
+    build) every node label and relationship type the live specs make, as label:<L> and rel:<R>."""
+    if store != "neo4j":
+        return plan(store, cfgs, stores)[1]
+    tokens = set()
+    for s in stores:
+        if s.asset == store:
+            for cfg in cfgs:
+                for spec in s.allow(cfg).values():
+                    tokens |= _graph_tokens(spec)
+    return sorted(tokens)
 
 
 def _loader_code():
@@ -219,8 +241,65 @@ def _cassandra_live_counts(datasets):
         cluster.shutdown()
 
 
+def clickhouse_counts(datasets, client):
+    """{db.table: rows} for each dataset's tables (<dataset> or <dataset>_<file>, store_common.file_table) in the
+    datasets_<domain> databases; never default or system; none found = {dataset: 0}."""
+    tables = [(d, t) for d, t in client.query("SELECT database, name FROM system.tables").result_rows
+              if d.startswith("datasets_")]
+    out = {}
+    for ds in datasets:
+        mine = sorted((d, t) for d, t in tables if t == ds or t.startswith(ds + "_"))
+        if not mine:
+            out[ds] = 0
+        for d, t in mine:
+            out[f"{d}.{t}"] = int(client.command(f"SELECT count() FROM `{d}`.`{t}`"))
+    return out
+
+
+def _clickhouse_live_counts(datasets):
+    import clickhouse_connect
+    # the address and sign-in store_docs._clickhouse_client uses, which this pod cannot import
+    client = clickhouse_connect.get_client(host=os.environ.get("CLICKHOUSE_HOST", "clickhouse.data-mesh.svc.cluster.local"),
+                                           port=int(os.environ.get("CLICKHOUSE_PORT", "8123")),
+                                           username=os.environ.get("CLICKHOUSE_USER", "default"),
+                                           password=os.environ["CLICKHOUSE_PASSWORD"])
+    try:
+        return clickhouse_counts(datasets, client)
+    finally:
+        client.close()
+
+
+def neo4j_counts(tokens, session):
+    """{label:<L>: nodes, rel:<R>: relationships} for each token `scope` named; an absent one counts 0."""
+    out = {}
+    for tok in tokens:
+        kind, _, name = tok.partition(":")
+        quoted = "`" + name.replace("`", "``") + "`"
+        if kind == "label" and name:
+            cypher = f"MATCH (n:{quoted}) RETURN count(n) AS n"
+        elif kind == "rel" and name:
+            cypher = f"MATCH ()-[r:{quoted}]->() RETURN count(r) AS n"
+        else:
+            raise ValueError(f"not a label:<L> or rel:<R> token: {tok!r}")
+        out[tok] = int(session.run(cypher).single()["n"])
+    return out
+
+
+def _neo4j_live_counts(tokens):
+    from neo4j import GraphDatabase
+    # the address and sign-in store_neo4j._neo4j_driver uses, which this pod cannot import
+    driver = GraphDatabase.driver(os.environ.get("NEO4J_URI", "bolt://neo4j.weyland.svc.cluster.local:7687"),
+                                  auth=(os.environ.get("NEO4J_USER", "neo4j"), os.environ["NEO4J_PASSWORD"]))
+    try:
+        with driver.session() as session:
+            return neo4j_counts(tokens, session)
+    finally:
+        driver.close()
+
+
 COUNTERS = {"mysql": _mysql_live_counts, "timescaledb": _timescaledb_live_counts, "mongodb": _mongodb_live_counts,
-            "cockroachdb": _cockroachdb_live_counts, "cassandra": _cassandra_live_counts}
+            "cockroachdb": _cockroachdb_live_counts, "cassandra": _cassandra_live_counts,
+            "clickhouse": _clickhouse_live_counts, "neo4j": _neo4j_live_counts}
 
 
 def format_counts(counts):
@@ -266,12 +345,13 @@ def main(argv):
     if cmd == "compare" and len(args) == 2:
         return _cli_compare(*args)
     if cmd == "plan" and len(args) == 1:
-        assets, datasets = plan(args[0], *_loader_code())
+        cfgs, stores = _loader_code()
+        assets, _ = plan(args[0], cfgs, stores)
         if not assets:
             print(f"no loader loads into {args[0]}", file=sys.stderr)
             return 2
         print("assets: " + ",".join(assets))
-        print("datasets: " + " ".join(datasets))
+        print("datasets: " + " ".join(scope(args[0], cfgs, stores)))   # what `counts` counts
         return 0
     if cmd == "counts" and len(args) >= 2 and args[0] in COUNTERS:
         try:
