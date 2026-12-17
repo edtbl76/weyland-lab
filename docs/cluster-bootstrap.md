@@ -24,6 +24,8 @@ dynamically provisioned `pvc-<uuid>` volume all count as generated.
 | `ConfigMap/*/istio-ca-crl` | generated | istiod writes it into every namespace |
 | `Secret/*/sh.helm.release.v1.*` | generated | Helm's record of a release; written by each Helm install or Argo-rendered chart |
 | `Service/woodpecker/wp-hsvc-*` | generated | Woodpecker, one per running pipeline |
+| `ConfigMap/weyland/store-rehydrate-rehearsal` | generated | `scripts/store-rehydrate-rehearsal.sh`, only while a store rehearsal runs; deleted on exit |
+| `NetworkPolicy/weyland/store-rehydrate-rehearsal` | generated | `scripts/store-rehydrate-rehearsal.sh`, only while a store rehearsal runs; deleted on exit |
 | `Secret/woodpecker/wp-*-step-secret` | generated | Woodpecker, one per pipeline step |
 | `PersistentVolumeClaim/woodpecker/wp-*-default` | generated | Woodpecker, one workspace per pipeline |
 | `PersistentVolumeClaim/jupyterhub/claim-*` | generated | JupyterHub's spawner, one per user (empty after a rebuild; notebooks are backed up per [dr.md](dr.md)) |

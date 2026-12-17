@@ -23,6 +23,8 @@ case "$*" in
       printf 'assets: datasets_music_clickhouse_load\ndatasets: fma_tracks\n';;
   *"exec -i deploy/dagster-user-code"*" plan neo4j"*)
       printf 'assets: datasets_music_neo4j_load\ndatasets: label:Artist rel:PLAYS\n';;
+  *"exec -i deploy/dagster-user-code"*" plan qdrant"*)
+      printf 'assets: datasets_music_qdrant_load\ndatasets: gtzan\nskipped: datasets_kindle_qdrant_load (no lakeFS repository kindle: nothing to restore)\n';;
   *"exec -i deploy/dagster-user-code"*" plan cockroachdb"*)
       printf 'assets: datasets_health_cockroachdb_load\ndatasets: nhis\n';;
   *"exec -i deploy/dagster-user-code"*" plan "*)
@@ -38,6 +40,7 @@ case "$*" in
   *"get pod -l app=cassandra"*) echo "docker-pullable://cassandra@sha256:ffff";;
   *"get pod -l app=clickhouse"*) echo "docker-pullable://clickhouse/clickhouse-server@sha256:abab";;
   *"-n weyland get pod -l app=neo4j"*) echo "docker-pullable://neo4j@sha256:cdcd";;
+  *"-n weyland get pod -l app=qdrant"*) echo "docker-pullable://qdrant/qdrant@sha256:efef";;
   *"get pod -l app=cockroachdb"*) echo "docker-pullable://cockroachdb/cockroach@sha256:eeee";;
   *"get pod -l app=dagster-user-code"*) echo "registry.weyland.lab/weyland-dagster-user-code@sha256:bbbb";;
   *"get configmap mysql-bootstrap"*) echo "GRANT ALL ON *.* TO 'weyland'@'%';";;
@@ -256,6 +259,25 @@ counts: company_meta.company_meta=49 nhis=0' STUB_COMPARE_OUT='DIFF nhis rebuilt
   grep -q "name: NEO4J_URI, value: bolt://127.0.0.1:7687" "$T/manifest"
   grep -q "key: password" "$T/manifest"
   grep -q "DATASETS, value: \"label:Artist rel:PLAYS\"" "$T/manifest"   # the graph's scope, from live's plan
+}
+
+@test "qdrant: the empty copy listens on 127.0.0.1 only and is ready when /readyz answers 200" {
+  STUB_POD_ASSETS=datasets_music_qdrant_load run bash "$SCRIPT" qdrant
+  [ "$status" -eq 0 ]
+  grep -q "image: qdrant/qdrant@sha256:efef" "$T/manifest"
+  grep -q "name: QDRANT__SERVICE__HOST, value: 127.0.0.1" "$T/manifest"
+  grep -q "mountPath: /qdrant/storage" "$T/manifest"
+  grep -q "/dev/tcp/127.0.0.1/6333" "$T/manifest"   # the image has no curl or wget; bash asks /readyz itself
+  grep -q "readyz" "$T/manifest"
+  grep -q "name: QDRANT_HOST, value: 127.0.0.1" "$T/manifest"
+}
+
+@test "a load live's plan skipped is named in the verdict, and the rest still decides it" {
+  STUB_POD_ASSETS=datasets_music_qdrant_load run bash "$SCRIPT" qdrant
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"skipped: datasets_kindle_qdrant_load (no lakeFS repository kindle: nothing to restore)"* ]]
+  [[ "$output" == *"REHEARSAL OK qdrant"* ]]
+  ! grep -q "kindle" "$T/manifest"   # the pod is never asked to load it
 }
 
 @test "an unknown store prints usage" {

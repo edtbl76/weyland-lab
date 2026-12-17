@@ -21,7 +21,7 @@ NS=weyland
 NAME=store-rehydrate-rehearsal
 POD_DEADLINE=10800               # 3 hours: health's BRFSS alone is ~6 million MySQL rows
 POLL="${REHEARSAL_POLL_SECONDS:-15}"
-STORES="mysql timescaledb mongodb cockroachdb cassandra clickhouse neo4j"
+STORES="mysql timescaledb mongodb cockroachdb cassandra clickhouse neo4j qdrant"
 
 usage() { echo "usage: $0 <${STORES// /|}> [--break]" >&2; exit 2; }
 die() { echo "NOT A PASS: $*"; exit 2; }
@@ -188,6 +188,24 @@ case "$STORE" in
         - { name: CLICKHOUSE_USER, value: default }
         - { name: CLICKHOUSE_PASSWORD, valueFrom: { secretKeyRef: { name: datamesh-store-creds, key: CLICKHOUSE_PASSWORD } } }"
     ;;
+  qdrant)   # k8s/qdrant.yaml: no auth, live's 1Gi. The loader embeds text with the bge-small model baked into its
+            # image (/app/bge_onnx_small), so nothing is downloaded
+    STORE_NS=weyland; STORE_SELECTOR=app=qdrant; STORE_CONTAINER=qdrant
+    STORE_FILES=""
+    STORE_SPEC="
+      env:
+        - { name: QDRANT__SERVICE__HOST, value: 127.0.0.1 }
+      startupProbe:   # the image has no curl or wget: bash asks /readyz and wants a 200
+        exec: { command: [bash, -c, 'exec 3<>/dev/tcp/127.0.0.1/6333 && printf \"GET /readyz HTTP/1.0\\r\\n\\r\\n\" >&3 && read -r line <&3 && [[ \$line == *\" 200 \"* ]]'] }
+        periodSeconds: 5
+        failureThreshold: 120
+      resources: { requests: { memory: 256Mi, cpu: 100m }, limits: { memory: 1Gi } }
+      volumeMounts:
+        - { name: data, mountPath: /qdrant/storage }"
+    LOADER_ENV="
+        - { name: QDRANT_HOST, value: 127.0.0.1 }
+        - { name: QDRANT_PORT, value: \"6333\" }"
+    ;;
   neo4j)   # k8s/neo4j.yaml, live's memory. NOT live's NEO4J_PLUGINS (APOC, GDS): the image downloads them at start and
            # this pod reaches lakeFS only; the loaders are plain Cypher. Counts cover the specs' labels and relationship
            # types (store_counts.scope), never the other graphs live holds
@@ -232,6 +250,7 @@ live_py() { kubectl -n "$NS" exec -i deploy/dagster-user-code -c dagster-user-co
 plan="$(live_py plan "$STORE")" || die "live's loader code gave no plan for $STORE: $(tail -1 <<<"$plan")"
 assets="$(sed -n 's/^assets: //p' <<<"$plan")"
 datasets="$(sed -n 's/^datasets: //p' <<<"$plan")"
+skipped="$(grep '^skipped: ' <<<"$plan" || true)"   # a domain with no lakeFS repository: nothing to restore, said out loud
 [ -n "$assets" ] && [ -n "$datasets" ] || die "live's plan for $STORE names no assets or datasets"
 # shellcheck disable=SC2086  # one argument per dataset
 live="$(live_py counts "$STORE" $datasets)" || die "could not count live $STORE: $(tail -1 <<<"$live")"
@@ -320,7 +339,7 @@ while [ "$waited" -le "$POD_DEADLINE" ]; do
   [ -n "$code" ] && break
   case "$phase" in Succeeded|Failed) break ;; esac
   if [ "$POLL" -gt 0 ] && [ $((waited % 300)) -lt "$POLL" ] && [ "$waited" -gt 0 ]; then   # every 5 minutes
-    echo "loading: $(kubectl -n "$NS" logs "$NAME" -c loader 2>/dev/null | grep -E ' rows(…)?$' | tail -1 | sed 's/.* - //' || true)"
+    echo "loading: $(kubectl -n "$NS" logs "$NAME" -c loader 2>/dev/null | grep -E ': [0-9,/]+ (rows|points)' | tail -1 | sed 's/.* - //' || true)"
   fi
   sleep "$POLL"; waited=$((waited + POLL + 1))
 done
@@ -339,6 +358,7 @@ grep -E ' - ERROR - |^(ERROR|Error)' "$WORK/rebuilt" | head -10 | sed -E 's/^.* 
   | cut -c1-300 | sed 's/^/  loader| /' || true
 echo "load:     ${loaded:-no result} (loader exit ${code}); full log: $LOG"
 
+[ -z "$skipped" ] || echo "$skipped"
 rc=0
 verdict="$(python3 "$LIB/store_counts.py" compare "$WORK/live" "$WORK/rebuilt")" || rc=$?
 case "$rc" in

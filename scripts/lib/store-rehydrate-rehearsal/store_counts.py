@@ -8,6 +8,7 @@ loader can record a table as "ERROR: ..." and still succeed, so the run's status
 
     store_counts.py plan <store>                 assets: a,b / datasets: x y     (exit 2: no loader for it)
                                                  (Neo4j: datasets: label:<L> ... rel:<R> ..., see scope)
+                                                 skipped: <asset> (...) per domain with no lakeFS repository
     store_counts.py counts <store> <dataset>...  counts: db.table=n ...          (exit 2: the store refused)
     store_counts.py compare <live> <rebuilt>     MATCH / DIFF lines              (0 match, 1 differ, 2 not a pass)
 """
@@ -50,6 +51,29 @@ def scope(store, cfgs, stores):
                 for spec in s.allow(cfg).values():
                     tokens |= _graph_tokens(spec)
     return sorted(tokens)
+
+
+def split_by_repo(cfgs, repos, store, stores):
+    """(domains whose lakeFS repository exists, `skipped` lines for the loads of the rest): a domain with no repository
+    has nothing to restore from, so its load is left out OUT LOUD, never silently (owner 2026-12-16, B165's kindle)."""
+    present = [c for c in cfgs if c.repo in set(repos)]
+    missing = [c for c in cfgs if c.repo not in set(repos)]
+    skipped = [f"{a} (no lakeFS repository {c.repo}: nothing to restore)"
+               for c in sorted(missing, key=lambda c: c.domain) for a in plan(store, [c], stores)[0]]
+    return present, skipped
+
+
+def _lakefs_repos():
+    """Every lakeFS repository's id, from the live pod's own lakeFS address and keys; raises when lakeFS will not say."""
+    import base64
+    import json
+    import urllib.request
+    endpoint = os.environ["LAKEFS_ENDPOINT"].rstrip("/")   # the pod's own; none set is no plan, never a guessed address
+    auth = base64.b64encode(f"{os.environ['LAKEFS_ACCESS_KEY_ID']}:{os.environ['LAKEFS_SECRET_ACCESS_KEY']}".encode())
+    req = urllib.request.Request(f"{endpoint}/api/v1/repositories?amount=1000",
+                                 headers={"Authorization": "Basic " + auth.decode()})
+    with urllib.request.urlopen(req, timeout=30) as resp:   # nosec B310: the configured lakeFS endpoint
+        return [r["id"] for r in json.load(resp)["results"]]
 
 
 def _loader_code():
@@ -297,7 +321,32 @@ def _neo4j_live_counts(tokens):
         driver.close()
 
 
-COUNTERS = {"mysql": _mysql_live_counts, "timescaledb": _timescaledb_live_counts, "mongodb": _mongodb_live_counts,
+def qdrant_counts(datasets, client):
+    """{collection: points} for each dataset's collection datasets_<domain>_<dataset> (loaders._run_qdrant), counted
+    exactly; never another collection (weyland_chunks); none found = {dataset: 0}."""
+    names = [c.name for c in client.get_collections().collections]
+    out = {}
+    for ds in datasets:
+        mine = sorted(n for n in names if n.startswith("datasets_") and n.split("_", 2)[2:] == [ds])
+        if not mine:
+            out[ds] = 0
+        for n in mine:
+            out[n] = int(client.count(n, exact=True).count)
+    return out
+
+
+def _qdrant_live_counts(datasets):
+    from qdrant_client import QdrantClient
+    # the address store_vectors._qdrant_client uses, which this pod cannot import
+    client = QdrantClient(host=os.environ.get("QDRANT_HOST", "qdrant.weyland.svc.cluster.local"),
+                          port=int(os.environ.get("QDRANT_PORT", "6333")), timeout=300)
+    try:
+        return qdrant_counts(datasets, client)
+    finally:
+        client.close()
+
+
+COUNTERS = {"qdrant": _qdrant_live_counts, "mysql": _mysql_live_counts, "timescaledb": _timescaledb_live_counts, "mongodb": _mongodb_live_counts,
             "cockroachdb": _cockroachdb_live_counts, "cassandra": _cassandra_live_counts,
             "clickhouse": _clickhouse_live_counts, "neo4j": _neo4j_live_counts}
 
@@ -346,12 +395,20 @@ def main(argv):
         return _cli_compare(*args)
     if cmd == "plan" and len(args) == 1:
         cfgs, stores = _loader_code()
+        try:
+            repos = _lakefs_repos()
+        except Exception as exc:   # no answer from lakeFS: not a plan
+            print(f"could not list lakeFS repositories: {type(exc).__name__}: {exc}", file=sys.stderr)
+            return 2
+        cfgs, skipped = split_by_repo(cfgs, repos, args[0], stores)
         assets, _ = plan(args[0], cfgs, stores)
         if not assets:
             print(f"no loader loads into {args[0]}", file=sys.stderr)
             return 2
         print("assets: " + ",".join(assets))
         print("datasets: " + " ".join(scope(args[0], cfgs, stores)))   # what `counts` counts
+        for line in skipped:
+            print("skipped: " + line)
         return 0
     if cmd == "counts" and len(args) >= 2 and args[0] in COUNTERS:
         try:

@@ -44,6 +44,28 @@ def test_plan_reads_dict_allowlists_by_key():
     assert datasets == ["big_five"]
 
 
+def test_a_domain_with_no_lakefs_repository_is_skipped_out_loud():
+    """B165's kindle domain ships loaders but its lakeFS repository was never created (2026-12-16): there is nothing to
+    restore, so the plan leaves it out and says so (owner: "Skip, out loud"). A domain whose repo exists is kept."""
+    cfgs = [SimpleNamespace(domain="health", repo="health", mysql_allow=frozenset({"nhis"})),
+            SimpleNamespace(domain="kindle", repo="kindle", mysql_allow=frozenset({"books"}))]
+    present, skipped = sc.split_by_repo(cfgs, ["finance", "health", "music"], "mysql", STORES)
+    assert [c.domain for c in present] == ["health"]
+    assert skipped == ["datasets_kindle_mysql_load (no lakeFS repository kindle: nothing to restore)"]
+
+
+def test_no_domain_is_skipped_when_every_repository_exists():
+    cfgs = [SimpleNamespace(domain="health", repo="health", mysql_allow=frozenset({"nhis"})),
+            SimpleNamespace(domain="kindle", repo="kindle", mysql_allow=frozenset({"books"}))]
+    present, skipped = sc.split_by_repo(cfgs, ["health", "kindle"], "mysql", STORES)
+    assert [c.domain for c in present] == ["health", "kindle"] and skipped == []
+
+
+def test_a_missing_repository_of_a_domain_with_no_loader_for_the_store_is_not_reported():
+    cfgs = [SimpleNamespace(domain="kindle", repo="kindle", mysql_allow=frozenset())]
+    assert sc.split_by_repo(cfgs, [], "mysql", STORES) == ([], [])
+
+
 def test_plan_for_an_unknown_store_is_empty():
     assert sc.plan("nosuch", CFGS, STORES) == ([], [])
 
@@ -324,6 +346,36 @@ def test_neo4j_counts_refuse_a_token_that_is_not_a_label_or_relationship():
 
 def test_neo4j_has_a_live_counter():
     assert "neo4j" in sc.COUNTERS
+
+
+class FakeQdrant:
+    """Qdrant: a collection datasets_<domain>_<dataset> per dataset, beside weyland_chunks (the RAG KB; observed
+    2026-12-16). Domain names hold no underscore, so the dataset is everything after the second one."""
+
+    def __init__(self, points):
+        self.points = points
+
+    def get_collections(self):
+        return SimpleNamespace(collections=[SimpleNamespace(name=n) for n in sorted(self.points)])
+
+    def count(self, name, exact=False):
+        assert exact, "an approximate count is no proof"
+        return SimpleNamespace(count=self.points[name])
+
+
+def test_qdrant_counts_each_datasets_collection_exactly_and_nothing_else():
+    q = FakeQdrant({"datasets_music_lp_musiccaps_mc": 5521, "datasets_music_lp_musiccaps_mtt": 25860,
+                    "datasets_health_big_five": 19719, "weyland_chunks": 10992})
+    assert sc.qdrant_counts(["big_five", "lp_musiccaps_mc"], q) == {
+        "datasets_health_big_five": 19719, "datasets_music_lp_musiccaps_mc": 5521}
+
+
+def test_qdrant_counts_a_dataset_with_no_collection_as_zero():
+    assert sc.qdrant_counts(["books"], FakeQdrant({"weyland_chunks": 3})) == {"books": 0}
+
+
+def test_qdrant_has_a_live_counter():
+    assert "qdrant" in sc.COUNTERS
 
 
 @pytest.mark.parametrize("store", sorted(sc.COUNTERS))

@@ -195,3 +195,17 @@ def test_a_resource_argo_lists_only_as_a_hook_is_not_tracked(tmp_path):
     code, out = _run(tmp_path, live=live, apps=apps)
     assert code == 1
     assert "  Secret/weyland/bifrost-auth" in out
+
+
+def test_the_real_list_explains_the_store_rehearsals_scratch_objects():
+    # CI #851/#852 (2026-12-16): a store rehearsal running during CI left this guard two unexplained objects. The
+    # rehearsal makes and deletes them itself (scripts/store-rehydrate-rehearsal.sh), so the real list must say so.
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("ccb", SCRIPT)
+    ccb = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(ccb)
+    rows = ccb.read_list(os.path.join(HERE, "..", "..", "docs", "cluster-bootstrap.md"))
+    seen = {"tracked": set(), "destinations": set(), "statefulsets": set()}
+    for kind in ("ConfigMap", "NetworkPolicy"):
+        cls, _row = ccb._classify((kind, "weyland", "store-rehydrate-rehearsal"), "", seen, rows)
+        assert cls == "generated", kind

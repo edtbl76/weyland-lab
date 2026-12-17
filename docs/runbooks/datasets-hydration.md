@@ -326,6 +326,14 @@ kubectl exec -n weyland deploy/dagster-user-code -- python3 -c "import json,sys,
 
 `store_counts.py plan <store>` names the domains (its `assets:` line).
 
+The loader container materializes live's load assets ONE AT A TIME, as live runs them (each domain's hydrate job is
+its own run): selected together, Dagster's executor ran all four Qdrant loads at once, and their embeddings killed the
+8Gi loader (exit 137). A domain with no lakeFS repository has nothing to restore from: `plan` leaves its loads out
+and says so (`skipped: datasets_kindle_qdrant_load (no lakeFS repository kindle: nothing to restore)` in the verdict;
+B165's kindle, parked, never landed). A domain whose repository exists and fails still FAILs. While a rehearsal runs,
+its ConfigMap and NetworkPolicy are `generated` rows of [../cluster-bootstrap.md](../cluster-bootstrap.md), so the
+`cluster-bootstrap` CI step does not flag them (CI #851/#852 did, before the rows).
+
 For Neo4j, `plan` names a SCOPE instead of datasets: every node label and relationship type the live GraphSpecs make
 (`label:<L>`, `rel:<R>`), because live Neo4j also holds graphs these loaders never build (RAG chunks, AIDLC stages).
 The sidecar runs without live's `NEO4J_PLUGINS`: the image downloads APOC and GDS at start, the pod reaches lakeFS
@@ -349,6 +357,7 @@ succeeds. The loader's full log stays at `~/.cache/weyland/store-rehydrate-rehea
 | Cassandra | 2026-12-16: finance + health + music, 12 tables in 3 keyspaces, 15,008,158 rows (Last.fm 13,850,094), every table equal to live; `--break` FAILs | 41 min load | proven |
 | ClickHouse | 2026-12-16: finance + health + music, 61 tables in 3 databases, 41,641,174 rows, every table equal to live; `--break` FAILs | 3 min load (the server ingests the parquet itself) | proven |
 | Neo4j | 2026-12-16 first run: every count equal to live but `:Label` (527 rebuilt, 2,222 live: 1,695 live orphans). The REBUILD was right: two loader defects (above, § Neo4j ④) fixed in the specs; live to be re-loaded and compared again. `--break` FAILs | 41 min load | fix pending |
+| Qdrant | 2026-12-16: finance + health + music, 11 collections, 1,046,648 points, every collection equal to live; kindle skipped (no lakeFS repository); `--break` FAILs. The first run was killed (exit 137): all four loads ran at once and their embeddings outgrew the loader | 33 min load | proven |
 
 The MySQL sidecar takes live's `mysql-bootstrap` grant through `/docker-entrypoint-initdb.d`, not `--init-file`: on
 an empty data directory the init file runs before the `weyland` user exists (error 1410), and `mysqladmin ping`
