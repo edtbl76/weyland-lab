@@ -21,7 +21,7 @@ NS=weyland
 NAME=store-rehydrate-rehearsal
 POD_DEADLINE=10800               # 3 hours: health's BRFSS alone is ~6 million MySQL rows
 POLL="${REHEARSAL_POLL_SECONDS:-15}"
-STORES="mysql timescaledb mongodb cockroachdb cassandra clickhouse neo4j qdrant"
+STORES="mysql timescaledb mongodb cockroachdb cassandra clickhouse neo4j qdrant weaviate"
 
 usage() { echo "usage: $0 <${STORES// /|}> [--break]" >&2; exit 2; }
 die() { echo "NOT A PASS: $*"; exit 2; }
@@ -205,6 +205,33 @@ case "$STORE" in
     LOADER_ENV="
         - { name: QDRANT_HOST, value: 127.0.0.1 }
         - { name: QDRANT_PORT, value: \"6333\" }"
+    ;;
+  weaviate)   # k8s/weaviate.yaml: anonymous access, no vectorizer (the loader embeds with the bge-small model baked into
+              # its image). The image's CMD binds 0.0.0.0, so the args name 127.0.0.1; gRPC (50051) takes no host and
+              # listens on every interface, which the NetworkPolicy's empty ingress closes
+    STORE_NS=weyland; STORE_SELECTOR=app=weaviate; STORE_CONTAINER=weaviate
+    STORE_FILES=""
+    STORE_SPEC="
+      args: [--host, 127.0.0.1, --port, \"8080\", --scheme, http]
+      env:
+        - { name: AUTHENTICATION_ANONYMOUS_ACCESS_ENABLED, value: \"true\" }
+        - { name: PERSISTENCE_DATA_PATH, value: /var/lib/weaviate }
+        - { name: DEFAULT_VECTORIZER_MODULE, value: none }
+        - { name: ENABLE_MODULES, value: \"\" }
+        - { name: CLUSTER_HOSTNAME, value: node1 }
+        - { name: GRPC_PORT, value: \"50051\" }
+        - { name: GOMEMLIMIT, value: 2700MiB }   # live's: without it the 3Gi copy was OOMKilled 7 times rebuilding
+      startupProbe:   # the image has wget, not curl or bash; wget fails on the 503 Weaviate answers while starting
+        exec: { command: [sh, -c, 'wget -q -O /dev/null http://127.0.0.1:8080/v1/.well-known/ready'] }
+        periodSeconds: 5
+        failureThreshold: 120
+      resources: { requests: { memory: 1Gi, cpu: 250m }, limits: { memory: 3Gi } }
+      volumeMounts:
+        - { name: data, mountPath: /var/lib/weaviate }"
+    LOADER_ENV="
+        - { name: WEAVIATE_HOST, value: 127.0.0.1 }
+        - { name: WEAVIATE_PORT, value: \"8080\" }
+        - { name: WEAVIATE_GRPC_PORT, value: \"50051\" }"
     ;;
   neo4j)   # k8s/neo4j.yaml, live's memory. NOT live's NEO4J_PLUGINS (APOC, GDS): the image downloads them at start and
            # this pod reaches lakeFS only; the loaders are plain Cypher. Counts cover the specs' labels and relationship

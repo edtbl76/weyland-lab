@@ -25,6 +25,8 @@ case "$*" in
       printf 'assets: datasets_music_neo4j_load\ndatasets: label:Artist rel:PLAYS\n';;
   *"exec -i deploy/dagster-user-code"*" plan qdrant"*)
       printf 'assets: datasets_music_qdrant_load\ndatasets: gtzan\nskipped: datasets_kindle_qdrant_load (no lakeFS repository kindle: nothing to restore)\n';;
+  *"exec -i deploy/dagster-user-code"*" plan weaviate"*)
+      printf 'assets: datasets_music_weaviate_load\ndatasets: gtzan\n';;
   *"exec -i deploy/dagster-user-code"*" plan cockroachdb"*)
       printf 'assets: datasets_health_cockroachdb_load\ndatasets: nhis\n';;
   *"exec -i deploy/dagster-user-code"*" plan "*)
@@ -41,6 +43,7 @@ case "$*" in
   *"get pod -l app=clickhouse"*) echo "docker-pullable://clickhouse/clickhouse-server@sha256:abab";;
   *"-n weyland get pod -l app=neo4j"*) echo "docker-pullable://neo4j@sha256:cdcd";;
   *"-n weyland get pod -l app=qdrant"*) echo "docker-pullable://qdrant/qdrant@sha256:efef";;
+  *"-n weyland get pod -l app=weaviate"*) echo "docker-pullable://semitechnologies/weaviate@sha256:abcd";;
   *"get pod -l app=cockroachdb"*) echo "docker-pullable://cockroachdb/cockroach@sha256:eeee";;
   *"get pod -l app=dagster-user-code"*) echo "registry.weyland.lab/weyland-dagster-user-code@sha256:bbbb";;
   *"get configmap mysql-bootstrap"*) echo "GRANT ALL ON *.* TO 'weyland'@'%';";;
@@ -270,6 +273,33 @@ counts: company_meta.company_meta=49 nhis=0' STUB_COMPARE_OUT='DIFF nhis rebuilt
   grep -q "/dev/tcp/127.0.0.1/6333" "$T/manifest"   # the image has no curl or wget; bash asks /readyz itself
   grep -q "readyz" "$T/manifest"
   grep -q "name: QDRANT_HOST, value: 127.0.0.1" "$T/manifest"
+}
+
+@test "weaviate: the empty copy serves HTTP on 127.0.0.1 only and is ready when /v1/.well-known/ready answers" {
+  STUB_POD_ASSETS=datasets_music_weaviate_load run bash "$SCRIPT" weaviate
+  [ "$status" -eq 0 ]
+  grep -q "image: semitechnologies/weaviate@sha256:abcd" "$T/manifest"
+  grep -q "args: \[--host, 127.0.0.1, --port, \"8080\", --scheme, http\]" "$T/manifest"   # the image's CMD binds 0.0.0.0
+  grep -q "name: PERSISTENCE_DATA_PATH, value: /var/lib/weaviate" "$T/manifest"
+  grep -q "name: DEFAULT_VECTORIZER_MODULE, value: none" "$T/manifest"   # the loader sends its own vectors
+  grep -q "mountPath: /var/lib/weaviate" "$T/manifest"
+  grep -q "wget -q -O /dev/null http://127.0.0.1:8080/v1/.well-known/ready" "$T/manifest"   # no curl or bash; 503 fails
+  grep -q "name: WEAVIATE_HOST, value: 127.0.0.1" "$T/manifest"
+  grep -q "DATASETS, value: \"gtzan\"" "$T/manifest"
+}
+
+@test "weaviate: live and the copy share one memory budget, and the Go heap is capped below it" {
+  # 2026-12-17: the copy, under live's 3Gi and no GOMEMLIMIT, was OOMKilled 7 times rebuilding; so would live be.
+  live="$BATS_TEST_DIRNAME/../../nodes/mother/lab/weyland-platform/k8s/weaviate.yaml"
+  gomem="$(grep -A1 'name: GOMEMLIMIT' "$live" | sed -n 's/.*value: "\{0,1\}\([0-9]*MiB\)"\{0,1\}.*/\1/p')"
+  limit="$(sed -n 's/.*limits: { memory: \([0-9]*Gi\) }.*/\1/p' "$live")"
+  [ -n "$limit" ]   # one at a time: `set -e` does not stop on a failed `&&` list
+  [ -n "$gomem" ]
+  [ "${gomem%MiB}" -lt $(( ${limit%Gi} * 1024 * 90 / 100 )) ]   # docs: 80-90% of the container's memory
+  STUB_POD_ASSETS=datasets_music_weaviate_load run bash "$SCRIPT" weaviate
+  [ "$status" -eq 0 ]
+  grep -q "name: GOMEMLIMIT, value: $gomem" "$T/manifest"
+  grep -q "limits: { memory: $limit }" "$T/manifest"
 }
 
 @test "a load live's plan skipped is named in the verdict, and the rest still decides it" {

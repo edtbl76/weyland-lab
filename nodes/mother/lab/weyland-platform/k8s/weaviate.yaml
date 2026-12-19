@@ -69,6 +69,11 @@ spec:
               value: "50051"
             - name: PROMETHEUS_MONITORING_ENABLED
               value: "true"
+            # B273: ~88% of the 3Gi limit (Weaviate's docs: 80-90%). Without it the Go runtime assumes the whole node
+            # and the container limit kills it instead of the GC working harder: a full rebuild from lakeFS under this
+            # limit was OOMKilled 7 times (2026-12-17 rehearsal). scripts/store-rehydrate-rehearsal.sh mirrors it
+            - name: GOMEMLIMIT
+              value: 2700MiB
           volumeMounts:
             - name: weaviate-storage
               mountPath: /var/lib/weaviate

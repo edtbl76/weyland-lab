@@ -346,7 +346,48 @@ def _qdrant_live_counts(datasets):
         client.close()
 
 
-COUNTERS = {"qdrant": _qdrant_live_counts, "mysql": _mysql_live_counts, "timescaledb": _timescaledb_live_counts, "mongodb": _mongodb_live_counts,
+def _weaviate_dataset_words(name):
+    """`DatasetsMusicLpMusiccapsMc` -> `LpMusiccapsMc`: what follows `Datasets` and the one-word domain; None for any
+    other class. A scan, not a regex, so no input can make it backtrack."""
+    rest = name[len("Datasets"):] if name.startswith("Datasets") else ""
+    if not rest[:1].isupper():
+        return None
+    i = 1
+    while i < len(rest) and (rest[i].islower() or rest[i].isdigit()):
+        i += 1
+    return rest[i:] or None
+
+
+def weaviate_counts(datasets, client):
+    """{class: objects} for each dataset's class Datasets<Domain><Dataset> (store_vectors._weaviate_class: each word
+    capitalized, the domain one word), counted by aggregate total_count; never another class (WeylandChunk,
+    WeylandDocument); none found = {dataset: 0}."""
+    names = list(client.collections.list_all())
+    out = {}
+    for ds in datasets:
+        tail = "".join(p.capitalize() for p in ds.split("_"))
+        mine = sorted(n for n in names if _weaviate_dataset_words(n) == tail)
+        if not mine:
+            out[ds] = 0
+        for n in mine:
+            out[n] = int(client.collections.get(n).aggregate.over_all(total_count=True).total_count)
+    return out
+
+
+def _weaviate_live_counts(datasets):
+    import weaviate
+    # the address store_vectors._weaviate_client uses, which this pod cannot import
+    host = os.environ.get("WEAVIATE_HOST", "weaviate.weyland.svc.cluster.local")
+    client = weaviate.connect_to_custom(
+        http_host=host, http_port=int(os.environ.get("WEAVIATE_PORT", "8080")), http_secure=False,
+        grpc_host=host, grpc_port=int(os.environ.get("WEAVIATE_GRPC_PORT", "50051")), grpc_secure=False)
+    try:
+        return weaviate_counts(datasets, client)
+    finally:
+        client.close()
+
+
+COUNTERS = {"qdrant": _qdrant_live_counts, "weaviate": _weaviate_live_counts, "mysql": _mysql_live_counts, "timescaledb": _timescaledb_live_counts, "mongodb": _mongodb_live_counts,
             "cockroachdb": _cockroachdb_live_counts, "cassandra": _cassandra_live_counts,
             "clickhouse": _clickhouse_live_counts, "neo4j": _neo4j_live_counts}
 

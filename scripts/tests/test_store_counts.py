@@ -378,6 +378,43 @@ def test_qdrant_has_a_live_counter():
     assert "qdrant" in sc.COUNTERS
 
 
+class FakeWeaviate:
+    """Weaviate client 4.22 (observed 2026-12-16): collections.list_all() is a dict keyed by class name, a class
+    Datasets<Domain><Dataset> per dataset (store_vectors._weaviate_class) beside WeylandChunk and WeylandDocument (the
+    RAG KB); a class's size is aggregate.over_all(total_count=True).total_count."""
+
+    def __init__(self, objects):
+        self.objects = objects
+        self.collections = SimpleNamespace(list_all=lambda: {n: object() for n in objects}, get=self._get)
+
+    def _get(self, name):
+        def over_all(total_count=False):
+            assert total_count, "no total_count asked is no count"
+            return SimpleNamespace(total_count=self.objects[name])
+        return SimpleNamespace(aggregate=SimpleNamespace(over_all=over_all))
+
+
+def test_weaviate_counts_each_datasets_class_and_nothing_else():
+    w = FakeWeaviate({"DatasetsMusicLpMusiccapsMc": 5521, "DatasetsMusicLpMusiccapsMtt": 25860,
+                      "DatasetsHealthBigFive": 19719, "WeylandChunk": 10992, "WeylandDocument": 400})
+    assert sc.weaviate_counts(["big_five", "lp_musiccaps_mc"], w) == {
+        "DatasetsHealthBigFive": 19719, "DatasetsMusicLpMusiccapsMc": 5521}
+
+
+def test_weaviate_never_matches_a_dataset_on_the_tail_of_a_longer_one():
+    """`mc` is not `lp_musiccaps_mc`: the class is the domain word, then exactly the dataset's words."""
+    w = FakeWeaviate({"DatasetsMusicLpMusiccapsMc": 5521})
+    assert sc.weaviate_counts(["mc"], w) == {"mc": 0}
+
+
+def test_weaviate_counts_a_dataset_with_no_class_as_zero():
+    assert sc.weaviate_counts(["books"], FakeWeaviate({"WeylandChunk": 3})) == {"books": 0}
+
+
+def test_weaviate_has_a_live_counter():
+    assert "weaviate" in sc.COUNTERS
+
+
 @pytest.mark.parametrize("store", sorted(sc.COUNTERS))
 def test_counters_do_not_import_the_loader_package(store):
     """The rehearsal pod runs `python3 /rehearsal/store_counts.py counts`, where weyland_pipeline is NOT importable
