@@ -13,11 +13,11 @@ full 200k embed under the 12 Gi pod limit that the old whole-read blew through:
 |---|---|---|---|
 | Qdrant  | **200,000** | 384 | 5.9 Gi |
 | LanceDB | **200,000** | 384 | 6.6 Gi |
-| Weaviate | 195,792 | 384 | 6.1 Gi |
+| Weaviate | **200,000** (195,792 until the 2026-12-19 re-load) | 384 | 6.1 Gi |
 
 The projected+capped read of the real 4.5M × 211 file peaked at **18.6 MB** (`read_capped`, measured with
 tracemalloc in the pod). Payload spot-check (Qdrant): `row_id`=barcode, real OFF data. Weaviate's
-195,792-vs-200,000 gap was a silent batch-drop the loader now reports honestly (`_load_dataset_to_weaviate`).
+195,792-vs-200,000 gap was a silent batch-drop the loader now reports honestly (`_load_dataset_to_weaviate`). Live kept the short class until B273's rebuild rehearsal found it (2026-12-19) and the health load was re-run: 200,000 landed.
 
 ## 2. Quality checks (all three stores)
 
