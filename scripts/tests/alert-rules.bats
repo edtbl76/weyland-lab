@@ -96,3 +96,7 @@ PY
 @test "the LiteLLM database alert fires on a sustained 503, not on a blip or a down gateway (promtool test rules)" {
   promtool_test litellm-db.test.yaml litellm/prometheusrule.yaml monitoring/blackbox-exporter.yaml
 }
+
+@test "the sealing-key escrow alert fires on a key the escrow lacks, and on a lost key metric (promtool test rules)" {
+  promtool_test sealed-key-escrow.test.yaml monitoring/sealed-secrets-escrow-alerts.yaml
+}

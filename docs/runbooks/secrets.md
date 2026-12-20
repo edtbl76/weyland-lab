@@ -75,14 +75,31 @@ for superset that's the `superset-init-db` migration Job succeeding, **not** `/h
 The controller auto-generated a private key on first start (Secret labelled
 `sealedsecrets.bitnami.com/sealed-secrets-key` in kube-system). **Every committed SealedSecret can only be decrypted
 by this key.** If it's lost and a fresh controller generates a new one, all 53 committed CRs become undecryptable and
-the sealed values are gone. It was escrowed at install:
+the sealed values are gone. It was escrowed once, at install (and that copy held only the first key: see below):
 
 ```
 kubectl -n kube-system get secret -l sealedsecrets.bitnami.com/sealed-secrets-key -o yaml > sealed-secrets-key.backup.yaml
 ```
 
-Keep `sealed-secrets-key.backup.yaml` **off-cluster** (password manager / offline store). Re-export it if the key
-is ever rotated.
+Keep `sealed-secrets-key.backup.yaml` **off-cluster** (password manager / offline store).
+
+### Escrow keeps up with renewal (B273, 2026-12-20)
+
+The key IS rotated, every month, by itself: the controller adds a new sealing key every 30 days (its default renewal)
+and seals with the newest, keeping the old ones to decrypt. On 2026-12-20 there were 6 (`sealed-secrets-key*`, the
+first 2026-07-17), and the install-time escrow held only the first, so every secret sealed after 2026-08-16 would
+have been lost with the cluster. The command above exports EVERY key (it selects by label), so re-run it whenever a
+key is added, then confirm the backup holds as many keys as live:
+
+```
+kubectl -n kube-system get secret -l sealedsecrets.bitnami.com/sealed-secrets-key --no-headers | wc -l
+grep -c 'sealedsecrets.bitnami.com/sealed-secrets-key: active' sealed-secrets-key.backup.yaml
+```
+
+The two numbers must be equal. Then raise the escrowed-key count in
+`k8s/monitoring/sealed-secrets-escrow-alerts.yaml` to that number, in git. The alert `SealedSecretsKeyNotEscrowed`
+fires an hour after live holds more keys than that count (and if kube-state-metrics stops reporting the keys), so
+each month's new key prompts the re-export. Guarded by `scripts/tests/alert-rules.bats`.
 
 ### Also raw-escrow the 3 truly-bricking values
 

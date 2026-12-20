@@ -1,0 +1,45 @@
+# B273 (2026-12-20): the SealedSecrets controller adds a sealing key every 30 days (6 live, the first 2026-07-17), and
+# a secret sealed with a key the escrow lacks is lost with the cluster. The alert fires when live holds more keys than
+# the escrow does (the count in the rule), and when the key metric is gone (a blind alert proves nothing).
+rule_files: [rules.yaml]
+evaluation_interval: 1m
+tests:
+  - name: as many live keys as escrowed - silent
+    interval: 1m
+    input_series:
+      - { series: 'kube_secret_info{namespace="kube-system",secret="sealed-secrets-keyg4pp5"}', values: "1x120" }
+      - { series: 'kube_secret_info{namespace="kube-system",secret="sealed-secrets-key77qfq"}', values: "1x120" }
+      - { series: 'kube_secret_info{namespace="kube-system",secret="sealed-secrets-keygqrsb"}', values: "1x120" }
+      - { series: 'kube_secret_info{namespace="kube-system",secret="sealed-secrets-key2vtm6"}', values: "1x120" }
+      - { series: 'kube_secret_info{namespace="kube-system",secret="sealed-secrets-keyrlh28"}', values: "1x120" }
+      - { series: 'kube_secret_info{namespace="kube-system",secret="sealed-secrets-key4w9s7"}', values: "1x120" }
+      - { series: 'kube_secret_info{namespace="kube-system",secret="other-secret"}', values: "1x120" }
+    alert_rule_test:
+      - { eval_time: 120m, alertname: SealedSecretsKeyNotEscrowed, exp_alerts: [] }
+
+  - name: the monthly new key - fires once it has stood an hour
+    interval: 1m
+    input_series:
+      - { series: 'kube_secret_info{namespace="kube-system",secret="sealed-secrets-keyg4pp5"}', values: "1x120" }
+      - { series: 'kube_secret_info{namespace="kube-system",secret="sealed-secrets-key77qfq"}', values: "1x120" }
+      - { series: 'kube_secret_info{namespace="kube-system",secret="sealed-secrets-keygqrsb"}', values: "1x120" }
+      - { series: 'kube_secret_info{namespace="kube-system",secret="sealed-secrets-key2vtm6"}', values: "1x120" }
+      - { series: 'kube_secret_info{namespace="kube-system",secret="sealed-secrets-keyrlh28"}', values: "1x120" }
+      - { series: 'kube_secret_info{namespace="kube-system",secret="sealed-secrets-key4w9s7"}', values: "1x120" }
+      - { series: 'kube_secret_info{namespace="kube-system",secret="sealed-secrets-keynew01"}', values: "_x30 1x90" }
+    alert_rule_test:
+      - { eval_time: 60m, alertname: SealedSecretsKeyNotEscrowed, exp_alerts: [] }
+      - eval_time: 100m
+        alertname: SealedSecretsKeyNotEscrowed
+        exp_alerts:
+          - exp_labels: { severity: warning }
+
+  - name: the key metric is gone - fires, never silent
+    interval: 1m
+    input_series:
+      - { series: 'kube_secret_info{namespace="kube-system",secret="other-secret"}', values: "1x120" }
+    alert_rule_test:
+      - eval_time: 100m
+        alertname: SealedSecretsKeyNotEscrowed
+        exp_alerts:
+          - exp_labels: { severity: warning, namespace: kube-system }   # absent() keeps the selector's = labels
