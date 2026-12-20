@@ -194,6 +194,7 @@ class _Cfg:
     def __init__(self, repo="repo", domain="health"):
         self.repo = repo
         self.domain = domain
+        self.streamed_parquet = set()
 
 
 @pytest.fixture
@@ -624,17 +625,53 @@ class _PerDatasetMC(FakeMC):
         return [_Obj(prefix + fn) for fn in self.files if fn == f"{ds}.parquet"]
 
 
-def test_opensearch_load_fails_when_any_index_errored(loaders, drivers, monkeypatch):
-    """A store load's ERROR entry alone materializes green (no_failures covers only the silver formats), so the
-    OpenSearch run raises once every dataset has been tried."""
+def test_opensearch_records_a_rejected_index_and_still_loads_the_rest(loaders, drivers, monkeypatch):
+    """The runner records the failure and goes on; the store-load asset then fails on it (see
+    test_every_store_load_fails_when_any_table_errored)."""
     loaders.io.branch = lambda: "main"
     client = _os_client()
     client._reject = lambda doc: doc["code"] == "2"
     monkeypatch.setattr(loaders, "_opensearch_client", lambda: client)
     mc = _PerDatasetMC({"off.parquet": [{"code": "1"}, {"code": "2"}], "who.parquet": [{"code": "9"}]})
-    with pytest.raises(RuntimeError, match="opensearch: 1 index failed: off"):
-        loaders._run_opensearch(mc, _Cfg(domain="health"), {"off", "who"}, _LOG)
-    assert {"code": "9"} in [a["_source"] for a in client._bulk_actions]   # the rest still loaded first
+    out = loaders._run_opensearch(mc, _Cfg(domain="health"), {"off", "who"}, _LOG)
+    errors = [k for k, v in out.items() if str(v).startswith("ERROR")]
+    assert len(errors) == 1 and "off" in errors[0]
+    assert {"code": "9"} in [a["_source"] for a in client._bulk_actions]   # the rest still loaded
+
+
+class _Ctx:
+    log = _LOG
+
+
+def _store_load(loaders, store, out):
+    """The real store-load asset body for `store`, with its runner replaced by one that returns `out`."""
+    import dataclasses
+    loaders.io.client = lambda: None
+    spec = next(s for s in loaders._STORES if s.asset == store)
+    fake = dataclasses.replace(spec, run=lambda mc, cfg, allow, log: out)
+    return loaders._store_asset(_Cfg(domain="health"), fake, {"who"})
+
+
+_STORE_NAMES = ["mysql", "timescaledb", "mongodb", "cockroachdb", "cassandra", "opensearch", "clickhouse", "neo4j",
+                "qdrant", "weaviate", "lancedb"]
+
+
+def test_every_store_is_covered_by_the_fail_closed_test(loaders):
+    assert sorted(s.asset for s in loaders._STORES) == sorted(_STORE_NAMES)
+
+
+@pytest.mark.parametrize("store", _STORE_NAMES)
+def test_every_store_load_fails_when_any_table_errored(loaders, store):
+    """B273: an ERROR entry alone materialized green (no_failures covers only the silver formats), so every
+    store's load asset raises, naming the store and each failed table, once all its datasets were tried."""
+    load = _store_load(loaders, store, {"a": 3, "c": "ERROR: boom", "b": "ERROR: bad"})
+    with pytest.raises(RuntimeError, match=rf"^{store}: 2 of 3 table\(s\) failed: b, c \(first: ERROR: bad\)$"):
+        load(_Ctx())
+
+
+@pytest.mark.parametrize("store", _STORE_NAMES)
+def test_every_store_load_passes_when_no_table_errored(loaders, store):
+    assert _store_load(loaders, store, {"a": 3, "b": 0})(_Ctx()) is not None
 
 
 def test_clickhouse_native_s3_ingest_builds_mergetree_and_counts(loaders, monkeypatch):

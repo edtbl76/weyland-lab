@@ -80,15 +80,8 @@ def _run_cassandra(mc, cfg, allow, log):
 
 
 def _run_opensearch(mc, cfg, allow, log):
-    """Every dataset is tried; then any index that errored fails the load. A store load's ERROR entry alone
-    materializes green (no_failures covers only the silver formats), which is how OpenSearch kept 23% of
-    open_food_facts out without a red run (B273)."""
     client = _opensearch_client()
-    out = _each(sorted(allow), lambda ds: _load_dataset_to_opensearch(client, mc, cfg, ds, log))
-    failed = sorted(k for k, v in out.items() if isinstance(v, str) and v.startswith("ERROR"))
-    if failed:
-        raise RuntimeError(f"opensearch: {len(failed)} index failed: {', '.join(failed)}")
-    return out
+    return _each(sorted(allow), lambda ds: _load_dataset_to_opensearch(client, mc, cfg, ds, log))
 
 
 def _run_clickhouse(mc, cfg, allow, log):
@@ -192,6 +185,17 @@ def _summary(out, loaded, total):
                                  "detail": MetadataValue.json(out)})
 
 
+def _fail_on_errors(store, out):
+    """A runner records a table's failure as an "ERROR: ..." entry and goes on, so every dataset is tried; then
+    any such entry fails the load. Without this an ERROR entry materialized green (no_failures covers only the
+    silver formats), which is how OpenSearch kept 23% of open_food_facts out without a red run (B273)."""
+    failed = sorted(k for k, v in out.items() if isinstance(v, str) and v.startswith("ERROR"))
+    if failed:
+        raise RuntimeError(f"{store}: {len(failed)} of {len(out)} table(s) failed: {', '.join(failed)} "
+                           f"(first: {out[failed[0]]})")
+    return out
+
+
 def _store_asset(cfg, store, allow):
     """One loader asset. It sits in the domain's own stores group (NOT the transform group, so the transform job
     never runs it) and depends on the silver parquet asset, whose no_failures check gates it."""
@@ -203,7 +207,8 @@ def _store_asset(cfg, store, allow):
     @asset(name=f"datasets_{d}_{store.asset}_load", group_name=f"datasets_{d}_stores", deps=deps,
            description=store.description.format(d=d, n=len(allow)))
     def _load(context):
-        return _summary(store.run(io.client(), cfg, allow, context.log), store.loaded, store.total)
+        out = _fail_on_errors(store.asset, store.run(io.client(), cfg, allow, context.log))
+        return _summary(out, store.loaded, store.total)
 
     return _load
 
