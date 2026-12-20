@@ -65,14 +65,30 @@ def _opensearch_client():
     return OpenSearch(hosts=[{"host": host, "port": port}], use_ssl=False, verify_certs=False, http_compress=True)
 
 
+def _os_doc(row):
+    """A row as an OpenSearch doc, "" sent as an absent field. OpenSearch maps a date-shaped string column as `date`
+    and rejects "" there: 1,060,115 open_food_facts rows (no product image) were dropped so (B273, 2026-12-19)."""
+    return {k: v for k, v in row.items() if v != ""}
+
+
 def _bulk_index(client, index, path):
+    """Index every row; returns the docs indexed. A rejected doc is an error naming how many and why, never a
+    smaller count: helpers.bulk(raise_on_error=False) reports rejections only in its error list."""
     from opensearchpy import helpers
 
-    n = 0
+    n = total = 0
+    errors = []
     for batch in pq.ParquetFile(path).iter_batches(batch_size=_OS_BATCH):
-        actions = ({"_index": index, "_source": doc} for doc in batch.to_pylist())
-        ok, _errs = helpers.bulk(client, actions, chunk_size=_OS_BATCH, raise_on_error=False)
+        rows = batch.to_pylist()
+        total += len(rows)
+        actions = ({"_index": index, "_source": _os_doc(r)} for r in rows)
+        ok, errs = helpers.bulk(client, actions, chunk_size=_OS_BATCH, raise_on_error=False)
         n += ok
+        errors += errs
+    if errors:
+        first = next(iter(errors[0].values()), {}).get("error", {})
+        raise RuntimeError(f"{len(errors):,} of {total:,} docs rejected (first: {first.get('type')}: "
+                           f"{first.get('reason')})")
     return n
 
 

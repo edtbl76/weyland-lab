@@ -415,6 +415,54 @@ def test_weaviate_has_a_live_counter():
     assert "weaviate" in sc.COUNTERS
 
 
+class FakeOpenSearch:
+    """opensearch-py 3.2 (observed 2026-12-19): cat.indices(format="json", h="index") is a list of {"index": name};
+    count(index=) is {"count": n, "_shards": {..., "failed": f}}. A dataset's indices are `<dataset>` and
+    `<dataset>_<file>` (store_common.file_table), beside system, dashboard-sample, top_queries and weyland_chunks."""
+
+    def __init__(self, docs, failed=0):
+        self.docs, self.failed = docs, failed
+        self.cat = SimpleNamespace(indices=self._cat)
+
+    def _cat(self, format=None, h=None):
+        assert format == "json"
+        return [{"index": n} for n in self.docs]
+
+    def count(self, index):
+        return {"count": self.docs[index], "_shards": {"total": 1, "successful": 1 - self.failed, "skipped": 0,
+                                                       "failed": self.failed}}
+
+
+LIVE_OS = {"gtzan": 443, "lp_musiccaps_mc_test": 2858, "lp_musiccaps_mc_train": 2663, "lp_musiccaps_mtt_test": 5329,
+           "big_five_big5_data": 19719, "weyland_chunks": 7178, ".kibana_1": 279,
+           "opensearch_dashboards_sample_data_logs": 14074, "top_queries-2026.12.19-19081": 68}
+
+
+def test_opensearch_counts_each_datasets_indices_and_nothing_else():
+    assert sc.opensearch_counts(["gtzan", "lp_musiccaps_mc", "big_five"], FakeOpenSearch(LIVE_OS)) == {
+        "gtzan": 443, "lp_musiccaps_mc_test": 2858, "lp_musiccaps_mc_train": 2663, "big_five_big5_data": 19719}
+
+
+def test_opensearch_gives_an_index_to_the_longest_dataset_it_names():
+    """`lp_musiccaps_mtt_test` is lp_musiccaps_mtt's, never a file of a dataset called `lp_musiccaps`."""
+    os_ = FakeOpenSearch({"lp_musiccaps_mtt_test": 5329})
+    assert sc.opensearch_counts(["lp_musiccaps", "lp_musiccaps_mtt"], os_) == {
+        "lp_musiccaps": 0, "lp_musiccaps_mtt_test": 5329}
+
+
+def test_opensearch_counts_a_dataset_with_no_index_as_zero():
+    assert sc.opensearch_counts(["books"], FakeOpenSearch(LIVE_OS)) == {"books": 0}
+
+
+def test_opensearch_refuses_a_count_a_shard_failed():
+    with pytest.raises(RuntimeError, match="gtzan.*1 shard"):
+        sc.opensearch_counts(["gtzan"], FakeOpenSearch({"gtzan": 443}, failed=1))
+
+
+def test_opensearch_has_a_live_counter():
+    assert "opensearch" in sc.COUNTERS
+
+
 @pytest.mark.parametrize("store", sorted(sc.COUNTERS))
 def test_counters_do_not_import_the_loader_package(store):
     """The rehearsal pod runs `python3 /rehearsal/store_counts.py counts`, where weyland_pipeline is NOT importable

@@ -387,7 +387,45 @@ def _weaviate_live_counts(datasets):
         client.close()
 
 
-COUNTERS = {"qdrant": _qdrant_live_counts, "weaviate": _weaviate_live_counts, "mysql": _mysql_live_counts, "timescaledb": _timescaledb_live_counts, "mongodb": _mongodb_live_counts,
+def opensearch_counts(datasets, client):
+    """{index: docs} for each dataset's indices `<dataset>` and `<dataset>_<file>` (store_common.file_table), each
+    index given to the LONGEST dataset it names; never another index (system, dashboard samples, top_queries,
+    weyland_chunks); none found = {dataset: 0}. A count a shard failed to answer is no count: raises."""
+    names = [r["index"] for r in client.cat.indices(format="json", h="index")]
+    owner = {}
+    for n in names:
+        mine = [ds for ds in datasets if n == ds or n.startswith(f"{ds}_")]
+        if mine:
+            owner[n] = max(mine, key=len)
+    out = {}
+    for ds in datasets:
+        mine = sorted(n for n, o in owner.items() if o == ds)
+        if not mine:
+            out[ds] = 0
+        for n in mine:
+            r = client.count(index=n)
+            failed = r["_shards"]["failed"]
+            if failed:
+                raise RuntimeError(f"opensearch {n}: {failed} shard(s) failed the count")
+            out[n] = int(r["count"])
+    return out
+
+
+def _opensearch_live_counts(datasets):
+    from opensearchpy import OpenSearch
+    # the address store_docs._opensearch_client uses, which this pod cannot import (security plugin off: plain HTTP)
+    client = OpenSearch(hosts=[{"host": os.environ.get("OPENSEARCH_HOST",
+                                                      "opensearch-cluster-master.opensearch.svc.cluster.local"),
+                                "port": int(os.environ.get("OPENSEARCH_PORT", "9200"))}],
+                        use_ssl=False, verify_certs=False, timeout=300)
+    try:
+        return opensearch_counts(datasets, client)
+    finally:
+        client.close()
+
+
+COUNTERS = {"qdrant": _qdrant_live_counts, "weaviate": _weaviate_live_counts, "opensearch": _opensearch_live_counts,
+            "mysql": _mysql_live_counts, "timescaledb": _timescaledb_live_counts, "mongodb": _mongodb_live_counts,
             "cockroachdb": _cockroachdb_live_counts, "cassandra": _cassandra_live_counts,
             "clickhouse": _clickhouse_live_counts, "neo4j": _neo4j_live_counts}
 

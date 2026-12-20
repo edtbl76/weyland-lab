@@ -27,6 +27,8 @@ case "$*" in
       printf 'assets: datasets_music_qdrant_load\ndatasets: gtzan\nskipped: datasets_kindle_qdrant_load (no lakeFS repository kindle: nothing to restore)\n';;
   *"exec -i deploy/dagster-user-code"*" plan weaviate"*)
       printf 'assets: datasets_music_weaviate_load\ndatasets: gtzan\n';;
+  *"exec -i deploy/dagster-user-code"*" plan opensearch"*)
+      printf 'assets: datasets_music_opensearch_load\ndatasets: gtzan\n';;
   *"exec -i deploy/dagster-user-code"*" plan cockroachdb"*)
       printf 'assets: datasets_health_cockroachdb_load\ndatasets: nhis\n';;
   *"exec -i deploy/dagster-user-code"*" plan "*)
@@ -44,6 +46,7 @@ case "$*" in
   *"-n weyland get pod -l app=neo4j"*) echo "docker-pullable://neo4j@sha256:cdcd";;
   *"-n weyland get pod -l app=qdrant"*) echo "docker-pullable://qdrant/qdrant@sha256:efef";;
   *"-n weyland get pod -l app=weaviate"*) echo "docker-pullable://semitechnologies/weaviate@sha256:abcd";;
+  *"-n opensearch get pod -l app.kubernetes.io/name=opensearch"*) echo "docker-pullable://opensearchproject/opensearch@sha256:1212";;
   *"get pod -l app=cockroachdb"*) echo "docker-pullable://cockroachdb/cockroach@sha256:eeee";;
   *"get pod -l app=dagster-user-code"*) echo "registry.weyland.lab/weyland-dagster-user-code@sha256:bbbb";;
   *"get configmap mysql-bootstrap"*) echo "GRANT ALL ON *.* TO 'weyland'@'%';";;
@@ -300,6 +303,20 @@ counts: company_meta.company_meta=49 nhis=0' STUB_COMPARE_OUT='DIFF nhis rebuilt
   [ "$status" -eq 0 ]
   grep -q "name: GOMEMLIMIT, value: $gomem" "$T/manifest"
   grep -q "limits: { memory: $limit }" "$T/manifest"
+}
+
+@test "opensearch: the empty copy is one node on 127.0.0.1 with live's heap, ready at yellow health" {
+  STUB_POD_ASSETS=datasets_music_opensearch_load run bash "$SCRIPT" opensearch
+  [ "$status" -eq 0 ]
+  grep -q "image: opensearchproject/opensearch@sha256:1212" "$T/manifest"
+  grep -q "name: network.host, value: 127.0.0.1" "$T/manifest"   # live's values bind 0.0.0.0
+  grep -q "name: discovery.type, value: single-node" "$T/manifest"
+  grep -q "name: DISABLE_SECURITY_PLUGIN, value: \"true\"" "$T/manifest"   # live runs plain HTTP, no auth
+  grep -q "name: OPENSEARCH_JAVA_OPTS, value: \"-Xms1g -Xmx1g\"" "$T/manifest"
+  grep -q "limits: { memory: 3Gi }" "$T/manifest"
+  grep -q "mountPath: /usr/share/opensearch/data" "$T/manifest"
+  grep -q "_cluster/health?wait_for_status=yellow" "$T/manifest"   # one node: replicas stay unassigned, as live's
+  grep -q "name: OPENSEARCH_HOST, value: 127.0.0.1" "$T/manifest"
 }
 
 @test "a load live's plan skipped is named in the verdict, and the rest still decides it" {

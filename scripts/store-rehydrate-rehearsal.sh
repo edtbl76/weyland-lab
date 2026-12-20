@@ -21,7 +21,7 @@ NS=weyland
 NAME=store-rehydrate-rehearsal
 POD_DEADLINE=10800               # 3 hours: health's BRFSS alone is ~6 million MySQL rows
 POLL="${REHEARSAL_POLL_SECONDS:-15}"
-STORES="mysql timescaledb mongodb cockroachdb cassandra clickhouse neo4j qdrant weaviate"
+STORES="mysql timescaledb mongodb cockroachdb cassandra clickhouse neo4j qdrant weaviate opensearch"
 
 usage() { echo "usage: $0 <${STORES// /|}> [--break]" >&2; exit 2; }
 die() { echo "NOT A PASS: $*"; exit 2; }
@@ -205,6 +205,30 @@ case "$STORE" in
     LOADER_ENV="
         - { name: QDRANT_HOST, value: 127.0.0.1 }
         - { name: QDRANT_PORT, value: \"6333\" }"
+    ;;
+  opensearch)   # k8s/opensearch/opensearch-values.yaml (the Helm chart's StatefulSet in ns opensearch): one node, the
+                # security plugin off (plain HTTP, no auth), live's 1g heap under 3Gi. Live binds 0.0.0.0; this copy
+                # 127.0.0.1. Ready = yellow health, as live's single node never assigns the replicas
+    STORE_NS=opensearch; STORE_SELECTOR=app.kubernetes.io/name=opensearch; STORE_CONTAINER=opensearch
+    STORE_FILES=""
+    STORE_SPEC="
+      env:
+        - { name: cluster.name, value: opensearch-cluster }
+        - { name: network.host, value: 127.0.0.1 }
+        - { name: discovery.type, value: single-node }
+        - { name: DISABLE_INSTALL_DEMO_CONFIG, value: \"true\" }
+        - { name: DISABLE_SECURITY_PLUGIN, value: \"true\" }
+        - { name: OPENSEARCH_JAVA_OPTS, value: \"-Xms1g -Xmx1g\" }
+      startupProbe:
+        exec: { command: [sh, -c, 'curl -fsS \"http://127.0.0.1:9200/_cluster/health?wait_for_status=yellow&timeout=1s\"'] }
+        periodSeconds: 5
+        failureThreshold: 120
+      resources: { requests: { memory: 2Gi, cpu: 250m }, limits: { memory: 3Gi } }
+      volumeMounts:
+        - { name: data, mountPath: /usr/share/opensearch/data }"
+    LOADER_ENV="
+        - { name: OPENSEARCH_HOST, value: 127.0.0.1 }
+        - { name: OPENSEARCH_PORT, value: \"9200\" }"
     ;;
   weaviate)   # k8s/weaviate.yaml: anonymous access, no vectorizer (the loader embeds with the bge-small model baked into
               # its image). The image's CMD binds 0.0.0.0, so the args name 127.0.0.1; gRPC (50051) takes no host and

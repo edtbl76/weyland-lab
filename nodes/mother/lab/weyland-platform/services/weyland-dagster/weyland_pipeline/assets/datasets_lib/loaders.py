@@ -80,8 +80,15 @@ def _run_cassandra(mc, cfg, allow, log):
 
 
 def _run_opensearch(mc, cfg, allow, log):
+    """Every dataset is tried; then any index that errored fails the load. A store load's ERROR entry alone
+    materializes green (no_failures covers only the silver formats), which is how OpenSearch kept 23% of
+    open_food_facts out without a red run (B273)."""
     client = _opensearch_client()
-    return _each(sorted(allow), lambda ds: _load_dataset_to_opensearch(client, mc, cfg, ds, log))
+    out = _each(sorted(allow), lambda ds: _load_dataset_to_opensearch(client, mc, cfg, ds, log))
+    failed = sorted(k for k, v in out.items() if isinstance(v, str) and v.startswith("ERROR"))
+    if failed:
+        raise RuntimeError(f"opensearch: {len(failed)} index failed: {', '.join(failed)}")
+    return out
 
 
 def _run_clickhouse(mc, cfg, allow, log):

@@ -270,9 +270,15 @@ def drivers():
     osh = types.ModuleType("opensearchpy.helpers")
 
     def _bulk(client, actions, chunk_size=None, raise_on_error=False):
+        # opensearch-py's real shape (observed 2026-12-19 against the live image): (indexed, [error per rejected
+        # doc]); a "" in a date-mapped field is a 400 mapper_parsing_exception, the doc dropped, nothing raised
         acts = list(actions)
-        client._bulk_actions.extend(acts)
-        return len(acts), []
+        reject = getattr(client, "_reject", lambda doc: False)
+        errs = [{"index": {"_index": a["_index"], "status": 400, "error": {
+                    "type": "mapper_parsing_exception", "reason": "cannot parse empty date"}}}
+                for a in acts if reject(a["_source"])]
+        client._bulk_actions.extend(a for a in acts if not reject(a["_source"]))
+        return len(acts) - len(errs), errs
 
     osh.bulk = _bulk
     osp.helpers = osh
@@ -568,6 +574,67 @@ def test_opensearch_recreates_index_and_bulks_row_docs(loaders, drivers):
     assert out == {"who": 2}
     assert client.indices.deleted == ["who"] and client.indices.refreshed == ["who"]
     assert client._bulk_actions[0] == {"_index": "who", "_source": {"a": 1}}
+
+
+def _os_client():
+    class Indices:
+        def delete(self, index, ignore=None):
+            pass
+
+        def refresh(self, index):
+            pass
+
+    class Client:
+        def __init__(self):
+            self.indices = Indices()
+            self._bulk_actions = []
+            # live's open_food_facts mapping made last_image_datetime a date: OpenSearch rejects "" there
+            self._reject = lambda doc: doc.get("last_image_datetime") == ""
+
+    return Client()
+
+
+def test_opensearch_sends_an_empty_string_as_an_absent_field(loaders, drivers):
+    """B273: 1,060,115 open_food_facts rows (no product image) carried "" in a date-mapped column and every one was
+    rejected; an absent field is no value, so the row lands and the column stays a date."""
+    loaders.io.branch = lambda: "main"
+    client = _os_client()
+    mc = FakeMC({"off.parquet": [{"code": "1", "last_image_datetime": "2020-01-01T00:00:00Z"},
+                                 {"code": "2", "last_image_datetime": ""}]})
+    out = loaders._load_dataset_to_opensearch(client, mc, _Cfg(domain="health"), "off", _LOG)
+    assert out == {"off": 2}
+    assert [a["_source"] for a in client._bulk_actions] == [
+        {"code": "1", "last_image_datetime": "2020-01-01T00:00:00Z"}, {"code": "2"}]
+
+
+def test_opensearch_a_rejected_doc_is_an_error_naming_the_count_and_reason(loaders, drivers):
+    loaders.io.branch = lambda: "main"
+    client = _os_client()
+    client._reject = lambda doc: doc["code"] == "2"   # any rejection, whatever the cause
+    mc = FakeMC({"off.parquet": [{"code": "1"}, {"code": "2"}, {"code": "3"}]})
+    out = loaders._load_dataset_to_opensearch(client, mc, _Cfg(domain="health"), "off", _LOG)
+    assert out["off"].startswith("ERROR: ") and "1 of 3 docs rejected" in out["off"]
+    assert "cannot parse empty date" in out["off"]
+
+
+class _PerDatasetMC(FakeMC):
+    """FakeMC, but each dataset's folder lists only its own `<dataset>.parquet`."""
+    def list_objects(self, repo, prefix, recursive=True):
+        ds = prefix.rstrip("/").split("/")[-1]
+        return [_Obj(prefix + fn) for fn in self.files if fn == f"{ds}.parquet"]
+
+
+def test_opensearch_load_fails_when_any_index_errored(loaders, drivers, monkeypatch):
+    """A store load's ERROR entry alone materializes green (no_failures covers only the silver formats), so the
+    OpenSearch run raises once every dataset has been tried."""
+    loaders.io.branch = lambda: "main"
+    client = _os_client()
+    client._reject = lambda doc: doc["code"] == "2"
+    monkeypatch.setattr(loaders, "_opensearch_client", lambda: client)
+    mc = _PerDatasetMC({"off.parquet": [{"code": "1"}, {"code": "2"}], "who.parquet": [{"code": "9"}]})
+    with pytest.raises(RuntimeError, match="opensearch: 1 index failed: off"):
+        loaders._run_opensearch(mc, _Cfg(domain="health"), {"off", "who"}, _LOG)
+    assert {"code": "9"} in [a["_source"] for a in client._bulk_actions]   # the rest still loaded first
 
 
 def test_clickhouse_native_s3_ingest_builds_mergetree_and_counts(loaders, monkeypatch):
