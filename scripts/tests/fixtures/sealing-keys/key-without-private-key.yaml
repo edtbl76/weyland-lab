@@ -1,0 +1,26 @@
+apiVersion: v1
+items:
+- apiVersion: v1
+  data:
+    tls.crt: RkFLRS1DRVJULTE=
+    tls.key: RkFLRS1LRVktMQ==
+  kind: Secret
+  metadata:
+    labels:
+      sealedsecrets.bitnami.com/sealed-secrets-key: active
+    name: sealed-secrets-keyaaaaa
+    namespace: kube-system
+  type: kubernetes.io/tls
+- apiVersion: v1
+  data:
+    tls.crt: RkFLRS1DRVJULTI=
+  kind: Secret
+  metadata:
+    labels:
+      sealedsecrets.bitnami.com/sealed-secrets-key: active
+    name: sealed-secrets-keybbbbb
+    namespace: kube-system
+  type: kubernetes.io/tls
+kind: List
+metadata:
+  resourceVersion: ""

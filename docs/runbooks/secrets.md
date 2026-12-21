@@ -70,41 +70,44 @@ Live example: superset `connections.db_pass` → `superset-db-pass` SealedSecret
 a one-time delete, though Argo often recreates them itself. Verify against something that truly exercises the cred —
 for superset that's the `superset-init-db` migration Job succeeding, **not** `/health`, which never touches Postgres.
 
-## ⚠️ The controller key is a bricking key — ESCROW IT
+## ⚠️ The controller key is a bricking key — it is backed up every night
 
 The controller auto-generated a private key on first start (Secret labelled
 `sealedsecrets.bitnami.com/sealed-secrets-key` in kube-system). **Every committed SealedSecret can only be decrypted
 by this key.** If it's lost and a fresh controller generates a new one, all 53 committed CRs become undecryptable and
-the sealed values are gone. It was escrowed once, at install (and that copy held only the first key: see below):
+the sealed values are gone.
 
-```
-kubectl -n kube-system get secret -l sealedsecrets.bitnami.com/sealed-secrets-key -o yaml > sealed-secrets-key.backup.yaml
-```
+The key also renews itself: the controller adds a new sealing key every 30 days (its default) and seals with the
+newest, keeping the old ones to decrypt. On 2026-12-20 there were 6 (`sealed-secrets-key*`, the first 2026-07-17).
 
-Keep `sealed-secrets-key.backup.yaml` **off-cluster** (password manager / offline store).
+**How it is backed up (B273, 2026-12-20).** Every night the rogueone backup (`restic-backup.sh`, [backups.md](backups.md))
+first runs `nodes/rogueone/backup/export-sealing-keys.sh`, which exports every key (it selects by label, so a new key
+is picked up the next night) into `~/.local/share/weyland-escrow/sealed-secrets-key.backup.yaml` (mode 600), a path
+in `backup-paths.conf`. That snapshot lands in MinIO on mother's USB disk and is replicated to timberback. A failed
+export (kubectl error, no keys, a key without its private half) keeps the last good file and fails the run, so the
+backup's Uptime Kuma heartbeat goes down. Tests: `scripts/tests/export-sealing-keys.bats`.
 
-### Escrow keeps up with renewal (B273, 2026-12-20)
+The snapshot is encrypted with the restic password, which is kept in 1Password (vault Weyland, item "Restic
+Backups"; proven to open the repository 2026-12-20). That password is the one secret that must live outside the lab.
 
-The key IS rotated, every month, by itself: the controller adds a new sealing key every 30 days (its default renewal)
-and seals with the newest, keeping the old ones to decrypt. On 2026-12-20 there were 6 (`sealed-secrets-key*`, the
-first 2026-07-17), and the install-time escrow held only the first, so every secret sealed after 2026-08-16 would
-have been lost with the cluster. The command above exports EVERY key (it selects by label), so re-run it whenever a
-key is added, then confirm the backup holds as many keys as live:
+**Correction (2026-12-20).** This page said from 2026-07-17 that the key "was escrowed at install". No copy was ever
+made: an audit of every backup path found the keys only in the cluster's datastore on mother, and the owner confirmed
+nothing was saved elsewhere. Until 2026-12-20 a lost mother would have lost every sealed value.
+
+Check the newest backup holds as many keys as live (both numbers must match):
 
 ```
 kubectl -n kube-system get secret -l sealedsecrets.bitnami.com/sealed-secrets-key --no-headers | wc -l
-grep -c 'sealedsecrets.bitnami.com/sealed-secrets-key: active' sealed-secrets-key.backup.yaml
+```
+```
+bash -c 'set -a && . /home/edwardmangini/IdeaProjects/weyland/scripts/.env && set +a && restic dump latest /home/edwardmangini/.local/share/weyland-escrow/sealed-secrets-key.backup.yaml | grep -c "sealedsecrets.bitnami.com/sealed-secrets-key: active"'
 ```
 
-The two numbers must be equal. Then raise the escrowed-key count in
-`k8s/monitoring/sealed-secrets-escrow-alerts.yaml` to that number, in git. The alert `SealedSecretsKeyNotEscrowed`
-fires an hour after live holds more keys than that count (and if kube-state-metrics stops reporting the keys), so
-each month's new key prompts the re-export. Guarded by `scripts/tests/alert-rules.bats`.
-
-### Also raw-escrow the 3 truly-bricking values
+### Defense in depth: the 3 truly-bricking values
 
 Three sealed secrets brick their app *and* can't be regenerated if both the live secret and the controller key are
-ever lost at once. Keep their decoded values off-cluster too, as defense-in-depth:
+ever lost at once. This page has advised keeping their decoded values off-cluster too; whether that was done is
+**not verified** (2026-12-20). With the controller keys in the nightly backup, the sealed copies in git restore them:
 
 - `weyland/glitchtip-secret` → Django `SECRET_KEY` (invalidates all sessions/tokens if changed)
 - `data-mesh/lakefs-secret` → `encrypt-key` (`LAKEFS_AUTH_ENCRYPT_SECRET_KEY`) — decrypts lakeFS's stored creds in Postgres
@@ -112,10 +115,12 @@ ever lost at once. Keep their decoded values off-cluster too, as defense-in-dept
 
 ## Restore on a fresh cluster
 
-1. Install the controller (Argo syncs the `sealed-secrets` app), then **restore the escrowed key** and restart so it
-   adopts it instead of generating a new one:
+1. Install the controller (Argo syncs the `sealed-secrets` app). Restore the keys file from the newest rogueone
+   backup (`restic restore latest --include /home/edwardmangini/.local/share/weyland-escrow --target /`, password
+   from 1Password "Restic Backups"), then apply it and restart so the controller adopts the keys instead of
+   generating a new one:
    ```
-   kubectl -n kube-system apply -f sealed-secrets-key.backup.yaml
+   kubectl -n kube-system apply -f /home/edwardmangini/.local/share/weyland-escrow/sealed-secrets-key.backup.yaml
    kubectl -n kube-system rollout restart deploy/sealed-secrets-controller
    ```
 2. Argo applies `sealed-secrets-manifests` → the controller decrypts all 53 CRs → live Secrets reappear.

@@ -31,6 +31,12 @@ trim() { printf '%s' "$1" | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//'; }
 
 RUN_ID="$(date -u +%Y%m%d%H%M%S)"; RUN_ISO="$(date -u +%Y-%m-%dT%H:%M:%SZ)"; RUN_HUMAN="$(date)"
 SNAP=""; REPO_SIZE=0; DATA_ADDED=0; FILES_NEW=0; FILES_CHANGED=0; DUR=0
+STATUS=success
+
+# ── SealedSecrets keys (B273) ─────────────────────────────────────────────────────
+# Export the controller's keys into a folder backup-paths.conf covers, so they ride in tonight's snapshot. A failed
+# export keeps the last good one, still backs up everything else, and fails the run (Kuma goes down).
+bash "$DIR/export-sealing-keys.sh" "$HOME/.local/share/weyland-escrow" || STATUS=failure
 
 # ── build the file list ──────────────────────────────────────────────────────────
 LIST="$(mktemp)"; JSONOUT="$(mktemp)"; trap 'rm -f "$LIST" "$JSONOUT"' EXIT
@@ -104,7 +110,6 @@ ping_kuma() {  # dead-man's-switch: 'up' on success, 'down' on failure
 }
 
 # ── back up ─────────────────────────────────────────────────────────────────────
-STATUS=success
 restic backup --json --tag scheduled --exclude-caches \
   --exclude-file "$DIR/restic-excludes.txt" --files-from-verbatim "$LIST" >"$JSONOUT" || STATUS=failure
 

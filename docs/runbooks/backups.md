@@ -76,8 +76,15 @@ Full restore: drop `--include`; restore reconstructs the absolute tree under `--
   `journalctl --user -u restic-backup` first: an unreadable path is almost always reproducible bulk to filter.
 - **`restic forget` defaults to `--group-by host,paths`** — the backup's path SET drifts as the allow-list changes,
   which would retain a separate lineage per path-set and bloat retention. Use `--group-by host`.
-- **`RESTIC_PASSWORD` is the encryption key** — lose it and the repo is unrecoverable ciphertext; escrow it (it lives
-  in `scripts/.env`, but also keep it in a password manager, not only on this box).
+- **`RESTIC_PASSWORD` is the encryption key** — lose it and the repo is unrecoverable ciphertext. It lives in
+  `scripts/.env` (which this backup also copies, but that copy is locked by the same password) and in 1Password
+  (vault Weyland, item "Restic Backups", saved 2026-08-20). Proven 2026-12-20: the password pasted from 1Password
+  opened the repository. Prove it again after any password change:
+  `bash -c 'set -a && . /home/edwardmangini/IdeaProjects/weyland/scripts/.env && set +a && unset RESTIC_PASSWORD && restic snapshots --latest 1'`
+  (restic prompts; paste from 1Password).
+- **The SealedSecrets controller keys ride in this backup** (B273, 2026-12-20): before each run
+  `export-sealing-keys.sh` writes them to `~/.local/share/weyland-escrow` (in `backup-paths.conf`); a failed export
+  fails the run. See [secrets.md](secrets.md).
 - **Stale lock** after an interrupted prune: `restic unlock` (only when no restic process is actually running).
 - MinIO endpoint is the LAN NodePort `192.168.1.243:30990` (S3 over plain HTTP — fine, the repo is encrypted
   before upload). Bucket: `rogueone-backup` (`mc mb weyland/rogueone-backup`).
