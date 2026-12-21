@@ -144,27 +144,73 @@ context is in real requests. Prints counts only; the ClickHouse password is read
 bash /home/edwardmangini/IdeaProjects/weyland/scripts/langfuse-context-tokens.sh 7
 ```
 
-## Backup and restore — application-level rehearsal (B273, first run 2026-12-13)
+## Backup and restore (B273 rehearsal 2026-12-13; ClickHouse backup B272, 2026-12-21)
 
-Langfuse's Postgres state (organizations, projects, API keys, prompts, LLM connections) is the `langfuse` database in
-core Postgres, in the nightly `pg_dumpall` ([dr.md](../dr.md) row "Postgres — weyland core"). Traces live in
-ClickHouse, which is not in that dump. This proves a restored Langfuse accepts its project keys and serves its rows:
+Langfuse keeps its state in three places ([dr.md](../dr.md) row "Langfuse"):
+
+- **Postgres** `langfuse` (organizations, projects, API keys, prompts, LLM connections): in the nightly core
+  `pg_dumpall` (row "Postgres — weyland core").
+- **ClickHouse** `langfuse` in `data-mesh` (traces, observations, scores): the `langfuse-clickhouse-backup` CronJob
+  (23:42 NY, `k8s/langfuse/clickhouse-backup.yaml`). It runs ClickHouse's own `BACKUP DATABASE langfuse TO S3(...)` into
+  MinIO `langfuse/clickhouse-backup/<UTC timestamp>/`, checks ClickHouse confirmed it, and keeps the newest 7. It fails
+  closed (a failed Job, `ScheduledBackupFailed`) on an empty `traces` or `observations` or an unconfirmed backup. Before
+  2026-12-21 nothing backed up this half.
+- **MinIO** `langfuse` (the raw ingestion events, and now the ClickHouse backups): copied nightly to the timberback
+  replica with every bucket (`minio-replica-sync`, 00:25).
+
+**Run the ClickHouse backup now** (after a change, or before an upgrade), then read its result:
+
+```
+kubectl -n weyland create job --from=cronjob/langfuse-clickhouse-backup langfuse-clickhouse-backup-manual
+```
+
+```
+kubectl -n weyland logs job/langfuse-clickhouse-backup-manual -c backup
+```
+
+Expect `backup OK name=<ts> entries=<n> bytes=<n> traces=<n> observations=<n>`; the `prune` container then prints
+`prune OK kept=<n> removed=<n> newest=<ts>`. Delete the manual Job when done
+(`kubectl -n weyland delete job langfuse-clickhouse-backup-manual`); the CronJob's own Jobs expire after 72 h.
+
+**Restore live ClickHouse from a backup** (disaster only: it replaces live's traces, observations and scores with the
+backup's). Stop Langfuse first so nothing writes during the restore:
+
+```
+kubectl -n weyland scale deploy/langfuse-web deploy/langfuse-worker --replicas=0
+```
+
+Then restore the newest backup (or name one: add its timestamp, e.g. `20261221T234200Z`, after `--yes`). The script
+refuses without `--yes` and while Langfuse still runs; the keys come from `langfuse-secret` and go to ClickHouse on stdin,
+never the terminal:
+
+[rogueone]
+```
+bash /home/edwardmangini/IdeaProjects/weyland/scripts/langfuse-clickhouse-restore.sh --yes
+```
+
+Expect `restore OK backup=<ts> traces=<n>`. Argo's `selfHeal` then brings both Deployments back within minutes (or sync
+the `langfuse` app). If mother's MinIO is gone too, the same backups are in the timberback replica's `langfuse` bucket.
+
+**Rehearse it** (no live writes): restores `langfuse` from the newest Postgres dump AND ClickHouse from the newest
+backup in the timberback replica into a throwaway pod on mother, and starts the live `langfuse-web` image on them:
 
 [rogueone]
 ```
 bash /home/edwardmangini/IdeaProjects/weyland/scripts/pg-app-restore-rehearsal.sh langfuse
 ```
 
-It restores `langfuse` from the newest dump into a throwaway pod on mother and starts the live `langfuse-web` image (by
-digest) on it with the live ConfigMap and Secret, so `SALT` (API secret keys are stored hashed with it) and
-`ENCRYPTION_KEY` are live's, and every connection pointed inside the pod. An empty ClickHouse and an empty Valkey run
-beside it: Langfuse will not start without either, nor without a ClickHouse password (a throwaway literal; first run,
-2026-12-13). Both project key pairs in `scripts/.env` (`LANGFUSE_*`, `LANGFUSE_DIFY_*`) must be accepted, and
-projects, prompt names, prompt versions and LLM connections served through them must equal the restored rows. Live is
-not asked: its API is behind Keycloak forward-auth. The LLM connection is only counted; proving its key decrypts would
-take a real model call through Langfuse. Expect `REHEARSAL OK app=langfuse dump=<file> keypairs=2 accepted=2 …` and
-exit 0; exit 1 is `REHEARSAL FAIL <step>: …`, exit 2 means it could not run. `--break` empties `api_keys` and must
-FAIL. About 5 minutes.
+The pod runs the live ConfigMap and Secret, so `SALT` (API secret keys are stored hashed with it) and `ENCRYPTION_KEY`
+are live's, with every connection pointed inside the pod. Valkey starts empty; Langfuse will not start without it, nor
+without a ClickHouse password (a throwaway literal). The `clickhouse-restore` init container
+(`scripts/lib/pg-restore-sidecar/clickhouse-restore.sh`) restores the newest backup from the replica, reached by
+ClusterIP: the pod's one egress hole. Both project key pairs in `scripts/.env` (`LANGFUSE_*`, `LANGFUSE_DIFY_*`) must be
+accepted; projects, prompt names, prompt versions and LLM connections must equal the restored rows; and the traces the
+API serves (per project, `meta.totalItems`) must equal the restored `count() FROM traces FINAL WHERE is_deleted = 0` (the
+same number on live, checked 2026-12-21). Live is not asked: its API is behind Keycloak forward-auth. Expect
+`REHEARSAL OK app=langfuse dump=<file> keypairs=2 accepted=2 … traces=<n>` and exit 0; exit 1 is
+`REHEARSAL FAIL <step>: …`, exit 2 means it could not run. Two fail-closed checks: `--break` empties `api_keys` (no key
+is accepted), and `--break-objects` empties the restored traces after counting them (the API serves 0). Both must FAIL.
+About 5 minutes.
 
 ## Ops & security
 

@@ -7,7 +7,7 @@ restored APP serves, behind its own credential:
   unleash    the admin token lists projects and flags; the `weyland-ship-enabled` deploy gate's state in development
   glitchtip  an event sent with each real DSN is accepted (the key is taken from the DSN, the host never: a DSN names
              live GlitchTip)
-  langfuse   each project key pair is accepted; projects, prompts and LLM connections are listed through it
+  langfuse   each project key pair is accepted; projects, prompts, LLM connections and traces are listed through it
   superset   a sign-in, the object counts, and every saved database connection read back (each read decrypts the
              connection with the restored secret key)
 Response shapes are copied from the live APIs (Unleash 8.0.1, Langfuse 3.227, GlitchTip 6.2), observed 2026-12-13.
@@ -145,7 +145,11 @@ def test_glitchtip_dsn_key_unknown_to_the_restored_db_lowers_accepted():
 LF_PROJECTS = {LF_PAIRS[0]: ("p1", "weyland-platform"), LF_PAIRS[1]: ("p2", "dify")}
 
 
-def _langfuse(pairs=None, prompts=150):
+LF_TRACES = {"p1": 30058, "p2": 4}   # live's per-project totals, 2026-12-21 (= traces FINAL, is_deleted = 0)
+
+
+def _langfuse(pairs=None, prompts=150, traces=None):
+    traces = LF_TRACES if traces is None else traces
     pairs = LF_PROJECTS if pairs is None else pairs
 
     def project(headers):
@@ -170,6 +174,10 @@ def _langfuse(pairs=None, prompts=150):
             pages = -(-n // limit)
             return 200, {"data": rows[(page - 1) * limit: page * limit],
                          "meta": {"page": page, "limit": limit, "totalPages": pages, "totalItems": n}}
+        if path.startswith("/api/public/traces"):   # live v3's shape: meta.totalItems is the project's total
+            n = traces.get(pid, 0)
+            return 200, {"data": [{"id": "t1"}] if n else [],
+                         "meta": {"page": 1, "limit": 1, "totalItems": n, "totalPages": n}}
         if path.startswith("/api/public/llm-connections"):
             data = [{"id": "c1", "provider": "litellm", "displaySecretKey": "...itch"}] if pid == "p1" else []
             return 200, {"data": data, "meta": {"page": 1, "limit": 50, "totalItems": len(data), "totalPages": 1}}
@@ -196,6 +204,7 @@ def test_langfuse_each_key_pair_is_accepted_and_reaches_its_project():
     assert kv["prompt_names"] == "150"  # across pages of 100
     assert kv["prompt_versions"] == "151"
     assert kv["llm_connections"] == "1"
+    assert kv["traces"] == "30062"  # summed over the projects, B272: the traces the restored ClickHouse serves
     for pk, sk in LF_PAIRS:
         assert pk not in out and sk not in out
 
@@ -210,6 +219,24 @@ def test_langfuse_key_pair_the_restored_db_does_not_hold_lowers_accepted():
     assert kv["keypairs"] == "2"
     assert kv["accepted"] == "1"
     assert kv["projects"] == "1"
+
+
+def test_langfuse_traces_count_only_the_projects_whose_key_was_accepted():
+    srv, url = _langfuse(pairs={LF_PAIRS[0]: LF_PROJECTS[LF_PAIRS[0]]})
+    try:
+        _, out = _run("langfuse", url, _lf_lines())
+    finally:
+        srv.shutdown()
+    assert _kv(out)["traces"] == "30058"
+
+
+def test_langfuse_an_empty_clickhouse_serves_zero_traces():
+    srv, url = _langfuse(traces={})
+    try:
+        _, out = _run("langfuse", url, _lf_lines())
+    finally:
+        srv.shutdown()
+    assert _kv(out)["traces"] == "0"
 
 
 def test_langfuse_odd_number_of_key_lines_is_an_error():

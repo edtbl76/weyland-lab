@@ -29,7 +29,8 @@
 #              the deploy gate weyland-ship-enabled has the dump's state
 #   glitchtip  an event sent with each in-cluster app's real DSN (Secrets tool-server-sentry, dagster-sentry) is accepted
 #   langfuse   both project key pairs in scripts/.env are accepted (live SALT); projects, prompts and LLM connections
-#              match the rows. ClickHouse (traces, not in this dump) and Valkey run empty beside it.
+#              match the rows. ClickHouse (traces) is restored from the newest langfuse-clickhouse-backup in the MinIO
+#              replica on timberback (B272), and the traces the API serves must equal the restored count; Valkey is empty.
 #   superset   (namespace data-mesh) a rehearsal-only admin, made in the restored copy with a password for this run,
 #              signs in; the object counts match the rows and every saved connection reads back with live's secret key
 #   lightdash  (namespace data-mesh) a token made for this run, added to the restored copy only, lists projects, spaces,
@@ -39,6 +40,7 @@
 # --break is the fail-closed proof; the restored app still starts, and the rehearsal must FAIL:
 #   litellm: LiteLLM_VerificationToken emptied · mlflow: a wrong KEK passphrase · keycloak: credential emptied
 #   mlflow --break-objects: an empty `mlflow` bucket in place of the mirror (no artifact reads back)
+#   langfuse --break-objects: the restored traces emptied after they are counted (the API serves 0 of them)
 #   unleash: api_tokens emptied · glitchtip: projects_projectkey emptied · langfuse: api_keys emptied ·
 #   superset: a wrong SUPERSET_SECRET_KEY · lightdash: a wrong LIGHTDASH_SECRET · weyland: rag_chunks emptied
 #   run:   bash scripts/pg-app-restore-rehearsal.sh litellm      (runbook: each app's backup section)
@@ -48,6 +50,7 @@ set -euo pipefail
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 FACTS="$REPO_ROOT/scripts/lib/sqlite-restore-rehearsal/facts.py"
 SIDECAR="$REPO_ROOT/scripts/lib/pg-restore-sidecar/postgres.sh"
+CH_RESTORE_SH="$REPO_ROOT/scripts/lib/pg-restore-sidecar/clickhouse-restore.sh"
 SUPERSET_CONFIG="$REPO_ROOT/scripts/lib/pg-restore-sidecar/superset_config.py"
 PY_IMAGE='python:3.12.16-alpine3.24@sha256:c5ba3deef00c7758561a0f03c26f44f10589263d40e732b8748e0d1f38f6dd89'
 PG_IMAGE='postgres:17-alpine'   # = scripts/pg-restore-drill.sh's
@@ -74,7 +77,7 @@ fail() { echo "REHEARSAL FAIL $*"; exit 1; }
 
 APP="${1:-}"; BREAK=0; BREAK_OBJECTS=0
 case "${2:-}" in "") ;; --break) BREAK=1 ;; --break-objects) BREAK_OBJECTS=1 ;; *) usage ;; esac
-[ "$BREAK_OBJECTS" = 0 ] || [ "$APP" = mlflow ] || usage   # MLflow is the one app whose objects are in MinIO
+[ "$BREAK_OBJECTS" = 0 ] || [ "$APP" = mlflow ] || [ "$APP" = langfuse ] || usage   # the apps with state in MinIO
 [ "$#" -le 2 ] || usage
 
 NO_EGRESS_PROXY="
@@ -105,8 +108,7 @@ CLICKHOUSE="
     - name: clickhouse
       image: ${CLICKHOUSE_IMAGE}
       restartPolicy: Always
-      env:
-        - { name: CLICKHOUSE_DB, value: langfuse }
+      env:   # no CLICKHOUSE_DB: the image would make it on a start-up server and restart, racing the restore (B272)
         - { name: CLICKHOUSE_USER, value: default }
         - { name: CLICKHOUSE_PASSWORD, value: rehearsal-clickhouse }
       startupProbe: { exec: { command: [clickhouse-client, --password, rehearsal-clickhouse, -q, 'SELECT 1'] }, periodSeconds: 3, failureThreshold: 100 }
@@ -248,10 +250,19 @@ case "$APP" in
   langfuse)
     # Live's API is behind Keycloak forward-auth: compared with the restored rows. The live ConfigMap and Secret, with
     # every connection pointed inside the pod: SALT (API secret keys are stored hashed with it) and ENCRYPTION_KEY are
-    # live's. ClickHouse (traces) and Valkey start empty: traces are not in this dump, and Langfuse will not start
-    # without either, nor without a ClickHouse password (a throwaway literal: the empty ClickHouse holds nothing and
-    # nothing outside the pod reaches it). The event-upload endpoint is a closed local port: no S3 call can leave.
+    # live's. Valkey starts empty; ClickHouse (traces, not in this dump) is restored by the clickhouse-restore init
+    # container from the newest langfuse-clickhouse-backup in the MinIO REPLICA on timberback (B272), reached by
+    # ClusterIP: the one egress hole. Its count of traces joins the dump's counts, so the traces Langfuse's API serves
+    # must equal it. ClickHouse's password is a throwaway literal (nothing outside the pod reaches it). The
+    # event-upload endpoint is a closed local port: no S3 call from Langfuse can leave.
     DB=langfuse; PORT=3000; APP_MEMORY=1536Mi; LIVE_SELECTOR='app=langfuse-web'; LIVE_CONTAINER=langfuse; LIVE_URL=""
+    REPLICA=1
+    replica_ip="$(kubectl -n minio get svc minio-replica -o jsonpath='{.spec.clusterIP}' 2>/dev/null || true)"
+    [[ "$replica_ip" =~ ^[0-9.]+$ ]] || die "could not read the minio-replica service address (got '${replica_ip}')"
+    EGRESS="
+  egress:
+    - to: [ { namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: minio } }, podSelector: { matchLabels: { app: minio-replica } } } ]
+      ports: [ { protocol: TCP, port: 9000 } ]"
     APP_ARGS='[]'
     APP_ENVFROM="
         - { configMapRef: { name: langfuse-config } }
@@ -265,12 +276,27 @@ case "$APP" in
         - { name: REDIS_CONNECTION_STRING, value: 'redis://127.0.0.1:6379' }
         - { name: LANGFUSE_S3_EVENT_UPLOAD_ENDPOINT, value: 'http://127.0.0.1:9' }
         - { name: NEXTAUTH_URL, value: 'http://127.0.0.1:3000' }${NO_EGRESS_PROXY}"
-    SIDECARS="${CLICKHOUSE}${VALKEY}"
+    SIDECARS="${CLICKHOUSE}
+    - name: clickhouse-restore
+      image: ${CLICKHOUSE_IMAGE}
+      command: [sh, /rehearsal/clickhouse-restore.sh]
+      env:
+        - { name: S3_ENDPOINT, value: 'http://${replica_ip}:9000' }
+        - { name: S3_BUCKET, value: langfuse }
+        - { name: S3_PREFIX, value: clickhouse-backup }
+        - { name: DATABASE, value: langfuse }
+        - { name: CLICKHOUSE_PASSWORD, value: rehearsal-clickhouse }
+        - { name: S3_ACCESS_KEY, valueFrom: { secretKeyRef: { name: ${NAME}, key: s3-access } } }
+        - { name: S3_SECRET_KEY, valueFrom: { secretKeyRef: { name: ${NAME}, key: s3-secret } } }
+        - { name: BREAK_TRACES, value: \"${BREAK_OBJECTS}\" }
+      resources: { requests: { memory: 64Mi }, limits: { memory: 512Mi } }
+      volumeMounts:
+        - { name: rehearsal, mountPath: /rehearsal, readOnly: true }${VALKEY}"
     COUNT_SQL="SELECT 'projects=' || (SELECT count(*) FROM projects WHERE deleted_at IS NULL)
       || ' prompt_names=' || (SELECT count(DISTINCT (project_id, name)) FROM prompts)
       || ' prompt_versions=' || (SELECT count(*) FROM prompts)
       || ' llm_connections=' || (SELECT count(*) FROM llm_api_keys)"
-    FROM_DUMP='projects prompt_names prompt_versions llm_connections'
+    FROM_DUMP='projects prompt_names prompt_versions llm_connections traces'
     EQUAL='accepted=keypairs'
     [ "$BREAK" = 1 ] && BREAK_SQL='TRUNCATE api_keys CASCADE'
     ;;
@@ -630,7 +656,7 @@ cleanup
 kubectl -n "$NS" wait --for=delete pod/"$NAME" --timeout=120s >/dev/null 2>&1 || true
 
 kubectl -n "$NS" create configmap "$NAME" --from-file=facts.py="$FACTS" --from-file=postgres.sh="$SIDECAR" \
-  --from-file=superset_config.py="$SUPERSET_CONFIG" >/dev/null
+  --from-file=superset_config.py="$SUPERSET_CONFIG" --from-file=clickhouse-restore.sh="$CH_RESTORE_SH" >/dev/null
 if [ "$RUN_SECRET" = 1 ]; then   # the password reaches the Secret on stdin: never argv, never the manifest
   printf '%s' "$run_pw" | kubectl -n "$NS" create secret generic "$NAME" --from-file=password=/dev/stdin >/dev/null
 fi
@@ -727,6 +753,19 @@ if [ -n "$PREP_SQL" ]; then
 fi
 if [ -n "$BREAK_SQL" ]; then
   grep -q '^--break: ran ' <<<"$pglog" || die "--break did not run ($(grep -m1 '^--break:' <<<"$pglog" || echo 'no --break line'))"
+fi
+if [ "$APP" = langfuse ]; then   # B272: the ClickHouse half, restored from the replica by its own init container
+  chlog="$(kubectl -n "$NS" logs "$NAME" -c clickhouse-restore 2>/dev/null | grep -E '^(clickhouse|--break-objects):' || true)"
+  printf '%s\n' "$chlog"
+  grep -q '^clickhouse: ' <<<"$chlog" || die "no line from the ClickHouse restore step (the pod is in phase '${phase:-unknown}')"
+  cherr="$(sed -n 's/^clickhouse: error=//p' <<<"$chlog" | head -1)"
+  [ -z "$cherr" ] || fail "restore: clickhouse: ${cherr}"
+  chtraces="$(sed -n 's/^clickhouse: backup=[^ ]* traces=\([0-9]*\).*/\1/p' <<<"$chlog" | head -1)"
+  [ -n "$chtraces" ] || die "the ClickHouse restore step printed no trace count ($(head -1 <<<"$chlog"))"
+  if [ "$BREAK_OBJECTS" = 1 ]; then
+    grep -q '^--break-objects: ran ' <<<"$chlog" || die "--break-objects did not run ($(grep -m1 '^--break-objects:' <<<"$chlog" || echo 'no --break-objects line'))"
+  fi
+  pglog="$(sed "s/^counts: /counts: traces=${chtraces} /" <<<"$pglog")"   # compared like the dump's own counts
 fi
 if [ "$phase" != Running ]; then   # name every container that exited non-zero, with its log tail, before the pod goes
   exits="$(kubectl -n "$NS" get pod "$NAME" -o jsonpath='{range .status.initContainerStatuses[*]}{.name}={.state.terminated.exitCode} {end}{range .status.containerStatuses[*]}{.name}={.state.terminated.exitCode} {end}' 2>/dev/null || true)"

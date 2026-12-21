@@ -31,6 +31,7 @@ case "$*" in
   *"status.phase"*) printf '%s' "${STUB_PHASE:-Running}";;
   *'restore-indices")].state.terminated.exitCode'*) printf '%s' "${STUB_RI_EXIT-0}";;
   *"exitCode"*) printf '%s' "${STUB_FAILED_CONTAINERS-}";;
+  *" logs "*" -c clickhouse-restore"*) printf '%b' "${STUB_CHLOG-clickhouse: backup=20261221T234200Z traces=30062 observations=74787\n}";;
   *" logs "*" -c restore-indices"*) printf 'ERROR c.l.d.u.restoreindices.SendMAEStep - Error iterating futures\n';;
   *" logs "*" -c system-update"*) printf 'ERROR c.l.d.u.UpgradeCli - SystemUpdateBlocking failed: could not reach kafka\n';;
   *" logs "*) printf '%b' "${STUB_PGLOG-dump: weyland-all-20261212.sql.gz (2026-12-13 04:33 UTC)\nrestore errors: 0\n}";;
@@ -238,7 +239,7 @@ M_ART='facts: auth=ok experiments=30 registered_models=3 endpoints=18 endpoint_n
   grep -q 'secretKeyRef: { name: mlflow-kek, key: MLFLOW_CRYPTO_KEK_PASSPHRASE }' "$T/applied.yaml"
 }
 
-@test "--break-objects is MLflow's alone" {
+@test "--break-objects is MLflow's and Langfuse's alone" {
   run bash "$SCRIPT" litellm --break-objects
   [ "$status" -eq 2 ]
   [[ "$output" == *usage* ]]
@@ -342,9 +343,9 @@ G_LOG='dump: weyland-all-20261212.sql.gz (x)\nrestore errors: 0\n'
 }
 
 L_LOG='dump: weyland-all-20261212.sql.gz (x)\nrestore errors: 0\ncounts: projects=2 prompt_names=280 prompt_versions=288 llm_connections=1\n'
-L_OK='facts: auth=ok keypairs=2 accepted=2 projects=2 prompt_names=280 prompt_versions=288 llm_connections=1'
+L_OK='facts: auth=ok keypairs=2 accepted=2 projects=2 prompt_names=280 prompt_versions=288 llm_connections=1 traces=30062'
 
-@test "langfuse: both key pairs from scripts/.env on stdin; empty ClickHouse and Valkey; the live salt and key" {
+@test "langfuse: both key pairs from scripts/.env on stdin; ClickHouse restored, Valkey empty; the live salt and key" {
   STUB_IMAGE='langfuse/langfuse@sha256:ffff' STUB_PGLOG="$L_LOG" STUB_RESTORED="$L_OK" run bash "$SCRIPT" langfuse
   [ "$status" -eq 0 ] || { echo "$output"; return 1; }
   [[ "$output" == *"REHEARSAL OK app=langfuse"*"prompt_versions=288"* ]]
@@ -352,12 +353,68 @@ L_OK='facts: auth=ok keypairs=2 accepted=2 projects=2 prompt_names=280 prompt_ve
   [ "$(sed -n 4p "$T/exec-stdin")" = sk-lf-b-not-real ]
   [[ "$output" != *"not-real"* ]]
   grep -q 'name: clickhouse' "$T/applied.yaml"
-  # Langfuse will not start without a ClickHouse password (first run, 2026-12-13): the same literal on both sides
+  # Langfuse will not start without a ClickHouse password (first run, 2026-12-13): the same literal on every side
+  # (the ClickHouse sidecar, the app and, since B272, the restore step)
   run grep -c "{ name: CLICKHOUSE_PASSWORD, value: rehearsal-clickhouse }" "$T/applied.yaml"
-  [ "$output" = "2" ]
+  [ "$output" = "3" ]
   grep -q 'name: valkey' "$T/applied.yaml"
   grep -q 'secretRef: { name: langfuse-secret }' "$T/applied.yaml"   # SALT hashes the API keys; ENCRYPTION_KEY
   grep -q "{ name: DATABASE_URL, value: 'postgresql://postgres:trust@127.0.0.1:5432/langfuse' }" "$T/applied.yaml"
+}
+
+@test "langfuse: ClickHouse is restored from the newest backup in the timberback replica, and its traces are served (B272)" {
+  STUB_IMAGE='langfuse/langfuse@sha256:ffff' STUB_PGLOG="$L_LOG" STUB_RESTORED="$L_OK" run bash "$SCRIPT" langfuse
+  [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+  [[ "$output" == *"clickhouse: backup=20261221T234200Z traces=30062"* ]]
+  [[ "$output" == *"REHEARSAL OK app=langfuse"*"traces=30062"* ]]
+  [[ "$output" != *"not-real"* ]]
+  # the restore step: an init container after the ClickHouse sidecar and before the app, in ClickHouse's own image
+  grep -q 'name: clickhouse-restore' "$T/applied.yaml"
+  grep -q 'command: \[sh, /rehearsal/clickhouse-restore.sh\]' "$T/applied.yaml"
+  grep -q "{ name: S3_ENDPOINT, value: 'http://10.43.134.157:9000' }" "$T/applied.yaml"
+  grep -q '{ name: BREAK_TRACES, value: "0" }' "$T/applied.yaml"
+  ! grep -q 'CLICKHOUSE_DB' "$T/applied.yaml"   # the image's start-up database restart would race the restore
+  # the one egress hole: the replica's MinIO, behind its root credential in this run's Secret
+  grep -q 'podSelector: { matchLabels: { app: minio-replica } }' "$T/applied.yaml"
+  grep -q 'root-user-not-real' "$T/run-secret"
+  run grep -c 'not-real' "$T/applied.yaml"
+  [ "$output" = "0" ]
+}
+
+@test "langfuse: traces served that differ from the restored ClickHouse are a FAIL" {
+  STUB_IMAGE='langfuse/langfuse@sha256:ffff' STUB_PGLOG="$L_LOG" STUB_RESTORED="${L_OK% traces=*} traces=30000" \
+    run bash "$SCRIPT" langfuse
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"REHEARSAL FAIL facts: traces restored=30000 dump=30062"* ]]
+}
+
+@test "langfuse: a ClickHouse restore that failed is REHEARSAL FAIL restore, naming its reason" {
+  STUB_IMAGE='langfuse/langfuse@sha256:ffff' STUB_PGLOG="$L_LOG" STUB_RESTORED="$L_OK" \
+    STUB_CHLOG='clickhouse: error=no complete backup under langfuse/clickhouse-backup in the replica\n' run bash "$SCRIPT" langfuse
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"REHEARSAL FAIL restore: clickhouse: no complete backup under langfuse/clickhouse-backup in the replica"* ]]
+}
+
+@test "langfuse: no line from the ClickHouse restore step is exit 2, never a pass" {
+  STUB_IMAGE='langfuse/langfuse@sha256:ffff' STUB_PGLOG="$L_LOG" STUB_RESTORED="$L_OK" STUB_CHLOG='' run bash "$SCRIPT" langfuse
+  [ "$status" -eq 2 ]
+  [[ "$output" == *"NOT A PASS: no line from the ClickHouse restore step"* ]]
+}
+
+@test "langfuse --break-objects empties the restored traces after counting them: the API serves 0, so it FAILs" {
+  STUB_IMAGE='langfuse/langfuse@sha256:ffff' STUB_PGLOG="$L_LOG" STUB_RESTORED="${L_OK% traces=*} traces=0" \
+    STUB_CHLOG='clickhouse: backup=20261221T234200Z traces=30062 observations=74787\n--break-objects: ran (langfuse.traces truncated)\n' \
+    run bash "$SCRIPT" langfuse --break-objects
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"REHEARSAL FAIL facts: traces restored=0 dump=30062"* ]]
+  grep -q '{ name: BREAK_TRACES, value: "1" }' "$T/applied.yaml"
+}
+
+@test "langfuse --break-objects that did not run is exit 2, never a proof" {
+  STUB_IMAGE='langfuse/langfuse@sha256:ffff' STUB_PGLOG="$L_LOG" STUB_RESTORED="${L_OK% traces=*} traces=0" \
+    run bash "$SCRIPT" langfuse --break-objects
+  [ "$status" -eq 2 ]
+  [[ "$output" == *"NOT A PASS: --break-objects did not run"* ]]
 }
 
 @test "langfuse: prompts served that differ from the restored rows are a FAIL" {

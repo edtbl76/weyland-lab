@@ -367,11 +367,13 @@ def _langfuse_prompts(api: _Api, token: str) -> tuple[int, int]:
 
 def langfuse(api: _Api) -> dict:
     """lines: a public key then its secret key, per project. Each pair the restored database holds (its secret is
-    checked against the hash salted with SALT) reaches its project's prompts and LLM connections."""
+    checked against the hash salted with SALT) reaches its project's prompts, LLM connections and traces (B272: the
+    traces come from ClickHouse, so they prove the restored ClickHouse is the one Langfuse serves; totalItems equals
+    `count() FROM traces FINAL WHERE is_deleted = 0` per project, checked on live 2026-12-21)."""
     if len(api.lines) % 2:
         raise RuntimeError("langfuse_needs_public_and_secret_key_lines_in_pairs")
     api.scheme = BASIC
-    accepted, projects, names, versions, connections = 0, set(), 0, 0, 0
+    accepted, projects, names, versions, connections, traces = 0, set(), 0, 0, 0, 0
     for i in range(0, len(api.lines), 2):
         token = base64.b64encode(f"{api.lines[i]}:{api.lines[i + 1]}".encode()).decode()
         try:
@@ -386,8 +388,9 @@ def langfuse(api: _Api) -> dict:
         names, versions = names + n, versions + v
         meta = (api.get("/api/public/llm-connections?limit=100", token=token) or {}).get("meta") or {}
         connections += int(meta.get("totalItems") or 0)
+        traces += int(((api.get("/api/public/traces?limit=1", token=token) or {}).get("meta") or {}).get("totalItems") or 0)
     return {"keypairs": len(api.lines) // 2, "accepted": accepted, "projects": len(projects),
-            "prompt_names": names, "prompt_versions": versions, "llm_connections": connections}
+            "prompt_names": names, "prompt_versions": versions, "llm_connections": connections, "traces": traces}
 
 
 def _superset_count(api: _Api, path: str):
