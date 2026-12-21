@@ -8,6 +8,11 @@ check. Then it reports to **both** layers: a Port `backup` entity (the "see" das
 heartbeat (the dead-man's-switch → Telegram if it ever goes silent). Both reporters are fail-safe — a reporting
 outage never fails the backup.
 
+First, since 2026-12-21 (B273), it exports the SealedSecrets controller's keys from the cluster into
+`~/.local/share/weyland-escrow/` (`export-sealing-keys.sh`, read-only `kubectl get`), so every snapshot holds the key that
+decrypts the secrets in git. A failed export marks the run failed. The restore is rehearsed by
+`scripts/sealing-key-restore-rehearsal.sh`.
+
 The restic repository lands in MinIO's `rogueone-backup` bucket, and since 2026-11-17 that bucket is also copied every
 night to the MinIO replica on timberback (a second machine): [flow-minio-replica.md](flow-minio-replica.md).
 
@@ -15,12 +20,15 @@ night to the MinIO replica on timberback (a second machine): [flow-minio-replica
 sequenceDiagram
     participant T as systemd --user timer (02:30 NY)
     participant S as restic-backup.sh (rogueone)
+    participant C as k3s (kube-system sealing keys)
     participant G as git (per allow-listed repo)
     participant R as restic
     participant M as MinIO s3:…:30990/rogueone-backup
     participant P as Port (backup blueprint + dashboard)
     participant K as Uptime Kuma (push → Telegram)
     T->>S: start restic-backup.service
+    S->>C: export-sealing-keys.sh: kubectl get secret -l sealed-secrets-key (read-only)
+    C-->>S: every key → ~/.local/share/weyland-escrow (mode 600, a failure marks the run failed)
     S->>S: read backup-paths.conf (static roots) + backup-repos.conf (allow-list)
     S->>G: git ls-files --others --directory (untracked + gitignored)
     G-->>S: entries → filter BULK_RE (node_modules/.next/__pycache__/caches…)
