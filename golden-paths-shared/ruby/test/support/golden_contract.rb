@@ -261,12 +261,14 @@ module Golden
       false
     end
 
-    def exit_status(pid, seconds)
+    # The server's own output rides on a timeout: a stop that hangs says what it was waiting on (four CI timeouts in
+    # test_c11 said nothing, 2026-12-21).
+    def exit_status(pid, seconds, out)
       deadline = Time.now + seconds
       loop do
         _, status = Process.wait2(pid, Process::WNOHANG)
         return status.exitstatus if status
-        raise "the server did not exit within #{seconds}s" if Time.now > deadline
+        raise "the server did not exit within #{seconds}s; its output:\n#{File.read(out)}" if Time.now > deadline
 
         sleep 0.1
       end
@@ -277,7 +279,7 @@ module Golden
         assert wait_ready(port, pid), File.read(out)
         assert_includes File.read(out), '"event":"started"'
         Process.kill("TERM", pid)
-        assert_equal 0, exit_status(pid, 30), File.read(out)
+        assert_equal 0, exit_status(pid, 30, out), File.read(out)
         assert_includes File.read(out), '"event":"store_closed"'
       end
     end
@@ -286,7 +288,7 @@ module Golden
       [["GOLDEN_GREETING", " ", Golden::EMPTY_GREETING],
        ["GOLDEN_DATABASE_URL", "postgresql://x", "integration gems are not installed"]].each do |key, value, says|
         with_server({ key => value }) do |_port, pid, out|
-          assert_equal 1, exit_status(pid, 60), "#{key}=#{value.inspect}: #{File.read(out)}"
+          assert_equal 1, exit_status(pid, 60, out), "#{key}=#{value.inspect}: #{File.read(out)}"
           assert_includes File.read(out), says
         end
       end
@@ -305,7 +307,7 @@ module Golden
         File.write(File.join(gate, "release"), "")
         response = in_flight.value
         assert_equal ["200", '{"done":true}'], [response.code, response.body.strip]
-        assert_equal 0, exit_status(pid, 30), File.read(out)
+        assert_equal 0, exit_status(pid, 30, out), File.read(out)
         assert_includes File.read(out), "store_closed"
       end
     end
@@ -331,13 +333,35 @@ module Golden
         assert wait_ready(port, pid), File.read(out)
         assert_equal "200", get(port, HEALTH).code
         Process.kill("TERM", pid) # shutting down flushes the span
-        assert_equal 0, exit_status(pid, 30), File.read(out)
+        assert_equal 0, exit_status(pid, 30, out), File.read(out)
         body = Timeout.timeout(20) { received.pop }
         assert_includes body, service_name
         assert_match(%r{GET /health}, body)
       end
     ensure
       receiver&.kill
+      listener&.close
+    end
+
+    # A collector that accepts the connection and never answers must not hold up the stop: the trace flush on exit is
+    # bounded (Golden::TRACING_SHUTDOWN_SECONDS), so the service still exits 0 well inside a Kubernetes grace period.
+    def test_c11_a_collector_that_never_answers_does_not_hold_up_shutdown
+      listener = TCPServer.new(LOOPBACK, 0)
+      held = Queue.new
+      acceptor = Thread.new { loop { held << listener.accept } } # accepts, reads nothing, never answers
+      endpoint = "http://127.0.0.1:#{listener.addr[1]}"
+      with_server({ "OTEL_EXPORTER_OTLP_ENDPOINT" => endpoint }) do |port, pid, out|
+        assert wait_ready(port, pid), File.read(out)
+        assert_equal "200", get(port, HEALTH).code
+        stopped_at = Time.now
+        Process.kill("TERM", pid)
+        assert_equal 0, exit_status(pid, 30, out), File.read(out)
+        waited = Time.now - stopped_at
+        assert_operator waited, :<, 8, "the stop waited #{waited.round(1)}s on a collector that never answers"
+      end
+    ensure
+      acceptor&.kill
+      held.size.times { held.pop.close }
       listener&.close
     end
   end

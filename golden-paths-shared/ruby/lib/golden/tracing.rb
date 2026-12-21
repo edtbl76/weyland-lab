@@ -6,6 +6,11 @@
 #
 # SOURCE: golden-paths-shared/ruby/. Each path holds a synced copy (scripts/sync-golden-shared.sh).
 module Golden
+  # The longest the stop may spend flushing spans. Without a limit the SDK's shutdown joins its export thread with no
+  # timeout, and that thread's own export allows itself 30 s: a collector that never answers held a SIGTERM'd service
+  # past a 30 s grace period (B273 follow-on, 2026-12-21).
+  TRACING_SHUTDOWN_SECONDS = 5
+
   def self.tracing_from(env, service, instrumentation)
     endpoint = env.fetch("OTEL_EXPORTER_OTLP_ENDPOINT", "").strip
     return nil if endpoint.empty?
@@ -22,7 +27,7 @@ module Golden
       instrumentation.each { |name| c.use(name) }
     end
     # the batch processor exports on a timer: flush on exit, or a stop right after a request loses its span
-    at_exit { OpenTelemetry.tracer_provider.shutdown }
+    at_exit { OpenTelemetry.tracer_provider.shutdown(timeout: TRACING_SHUTDOWN_SECONDS) }
     OpenTelemetry.tracer_provider
   end
 end
