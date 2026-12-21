@@ -123,7 +123,15 @@ ever lost at once. This page has advised keeping their decoded values off-cluste
    kubectl -n kube-system apply -f /home/edwardmangini/.local/share/weyland-escrow/sealed-secrets-key.backup.yaml
    kubectl -n kube-system rollout restart deploy/sealed-secrets-controller
    ```
-2. Argo applies `sealed-secrets-manifests` → the controller decrypts all 53 CRs → live Secrets reappear.
+2. Argo applies `sealed-secrets-manifests` (and `weyland-operator`, which holds one more) → the controller decrypts
+   all 104 committed SealedSecrets → live Secrets reappear.
+
+**Rehearse it** (B273, 2026-12-21; no live writes): restores the keys from the newest rogueone snapshot into a
+throwaway kind cluster, follows step 1 exactly, and checks every committed SealedSecret decrypts. About 2 minutes;
+`--break` skips the keys and must FAIL. Last run 2026-12-21: `REHEARSAL OK app=sealed-secrets keys=6 sealed=104 decrypted=104`.
+```
+bash /home/edwardmangini/IdeaProjects/weyland/scripts/sealing-key-restore-rehearsal.sh
+```
 3. Regenerate the *unsealed* classes: TLS/CA from mkcert; chart-generated secrets come back with their charts.
 
 ## Rotate / re-seal a secret
