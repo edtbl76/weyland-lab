@@ -24,7 +24,7 @@ spec:
     spec:
       containers:
         - name: clickhouse
-          image: clickhouse/clickhouse-server:24.8.14.39@sha256:1ffa82edee000a42c09313bd9f1293d94c570aee74babc1b3ca9983a35fa597b
+          image: clickhouse/clickhouse-server:26.8.59.11@sha256:f6360d71faa7a8c738407bc8af6451314ad4768d691624e74371d3de017ec5a6
           ports:
             - name: http
               containerPort: 8123    # HTTP interface + /play web UI
@@ -52,6 +52,10 @@ spec:
               mountPath: /etc/clickhouse-server/users.d/weyland-users.xml
               subPath: weyland-users.xml
               readOnly: true
+            - name: config
+              mountPath: /etc/clickhouse-server/config.d/weyland.xml
+              subPath: weyland.xml
+              readOnly: true
       volumes:
         - name: data
           persistentVolumeClaim:
@@ -59,6 +63,33 @@ spec:
         - name: users
           secret:
             secretName: clickhouse-users   # created out-of-band (dev password not committed)
+        - name: config
+          configMap:
+            name: clickhouse-config
+---
+# Server settings beyond the image's stock config (B272, 2026-12-22, with the 24.8 -> 26.8 upgrade):
+#   - send_crash_reports off: from 25.5 the stock config sends crash reports to crash.clickhouse.com; this lab is LAN-only.
+#   - a 30-day TTL on the system logs: on 24.8 they had none and had grown to ~12 GB; 26.8 adds more of them
+#     (query_metric_log). Tested on 26.8.59.11: every listed table is created with the TTL, crash reports read false.
+# A changed config.d needs a restart (the file is a subPath mount): Argo's sync of a new image does that.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: clickhouse-config
+  namespace: data-mesh
+data:
+  weyland.xml: |
+    <clickhouse>
+        <send_crash_reports><enabled>false</enabled></send_crash_reports>
+        <text_log><ttl>event_date + INTERVAL 30 DAY DELETE</ttl></text_log>
+        <trace_log><ttl>event_date + INTERVAL 30 DAY DELETE</ttl></trace_log>
+        <metric_log><ttl>event_date + INTERVAL 30 DAY DELETE</ttl></metric_log>
+        <asynchronous_metric_log><ttl>event_date + INTERVAL 30 DAY DELETE</ttl></asynchronous_metric_log>
+        <query_metric_log><ttl>event_date + INTERVAL 30 DAY DELETE</ttl></query_metric_log>
+        <error_log><ttl>event_date + INTERVAL 30 DAY DELETE</ttl></error_log>
+        <query_log><ttl>event_date + INTERVAL 30 DAY DELETE</ttl></query_log>
+        <part_log><ttl>event_date + INTERVAL 30 DAY DELETE</ttl></part_log>
+    </clickhouse>
 ---
 apiVersion: v1
 kind: PersistentVolumeClaim

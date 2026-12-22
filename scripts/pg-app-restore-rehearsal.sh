@@ -66,7 +66,6 @@ PGVECTOR_IMAGE='pgvector/pgvector:0.8.2-pg16@sha256:00ba258a66dac104fd5171074a00
 # empty, throwaway companions some apps will not start without (= the live glitchtip-valkey and data-mesh clickhouse)
 VALKEY_IMAGE='valkey/valkey:8.1.8-alpine@sha256:77643d152547b446fc15cbafaff22004545663fcd40c6b28038ad283837baa75'
 WEAVIATE_IMAGE='semitechnologies/weaviate:1.38.0-rc.1@sha256:47ce6a83f3bd1bc39b8baa7e06c42b57f6589a21400a33b482194bd5123c02a5'
-CLICKHOUSE_IMAGE='clickhouse/clickhouse-server:24.8.14.39@sha256:1ffa82edee000a42c09313bd9f1293d94c570aee74babc1b3ca9983a35fa597b'
 NS=weyland
 NAME=pg-app-restore-rehearsal
 OLLAMA_FRONT_DOOR=192.168.1.230
@@ -74,6 +73,15 @@ OLLAMA_FRONT_DOOR=192.168.1.230
 usage() { echo "usage: $0 <litellm|mlflow|keycloak|unleash|glitchtip|langfuse|superset|lightdash|weyland|nessie|lakefs|datahub> [--break]" >&2; exit 2; }
 die() { echo "NOT A PASS: $*" >&2; exit 2; }
 fail() { echo "REHEARSAL FAIL $*"; exit 1; }
+# Langfuse's throwaway ClickHouse is the image the repo deploys, read from its manifest so the two cannot drift (B272).
+# CLICKHOUSE_IMAGE overrides it to try a ClickHouse BEFORE it is deployed (the run says so).
+CLICKHOUSE_MANIFEST="$REPO_ROOT/nodes/mother/lab/weyland-platform/k8s/data-mesh/clickhouse.yaml"
+if [ -n "${CLICKHOUSE_IMAGE:-}" ]; then
+  CLICKHOUSE_IMAGE_NOTE="clickhouse image: ${CLICKHOUSE_IMAGE} (CLICKHOUSE_IMAGE, not the deployed one)"
+else
+  CLICKHOUSE_IMAGE="$(sed -n 's/^ *image: *\(clickhouse\/clickhouse-server:[^ ]*\).*/\1/p' "$CLICKHOUSE_MANIFEST" 2>/dev/null | head -1)"
+  CLICKHOUSE_IMAGE_NOTE=""
+fi
 
 APP="${1:-}"; BREAK=0; BREAK_OBJECTS=0
 case "${2:-}" in "") ;; --break) BREAK=1 ;; --break-objects) BREAK_OBJECTS=1 ;; *) usage ;; esac
@@ -257,6 +265,9 @@ case "$APP" in
     # event-upload endpoint is a closed local port: no S3 call from Langfuse can leave.
     DB=langfuse; PORT=3000; APP_MEMORY=1536Mi; LIVE_SELECTOR='app=langfuse-web'; LIVE_CONTAINER=langfuse; LIVE_URL=""
     REPLICA=1
+    [[ "$CLICKHOUSE_IMAGE" == clickhouse/clickhouse-server:*@sha256:* ]] \
+      || die "could not read the ClickHouse image from ${CLICKHOUSE_MANIFEST} (got '${CLICKHOUSE_IMAGE}')"
+    [ -z "$CLICKHOUSE_IMAGE_NOTE" ] || echo "$CLICKHOUSE_IMAGE_NOTE"
     replica_ip="$(kubectl -n minio get svc minio-replica -o jsonpath='{.spec.clusterIP}' 2>/dev/null || true)"
     [[ "$replica_ip" =~ ^[0-9.]+$ ]] || die "could not read the minio-replica service address (got '${replica_ip}')"
     EGRESS="

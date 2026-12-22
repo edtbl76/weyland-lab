@@ -174,9 +174,20 @@ constraint) — a `mysqld-exporter` is the follow-up. Same 7-point gate applies 
 
 - **Targets (grid `ClickHouse=Y`):** music `fma_tracks`, `uci_year_prediction`, `musicbrainz` (HF subset — NOT
   the full mirror), `lp_musiccaps_mc/mtt`, `audioset`; health `usda_fooddata`, `open_food_facts`. Db per domain.
-- **Deploy:** single-node `clickhouse/clickhouse-server:24.8`, ns `data-mesh`, always-on. **8Gi limit** (4Gi
+- **Deploy:** single-node `clickhouse/clickhouse-server:26.8` (LTS; 24.8 until B272, 2026-12-22), ns `data-mesh`, always-on. **8Gi limit** (4Gi
   OOM'd the OFF ingest — 211 cols × 4.5M). `/play` web UI at `clickhouse.weyland.lab` (Keycloak forward-auth;
   loader + DataGrip use the in-cluster svc `:8123`/`:9000`). `k8s/data-mesh/clickhouse.yaml`.
+- **Upgrade 24.8 -> 26.8 (B272, 2026-12-22)** — needed by Langfuse v4 (ClickHouse >= 25.12). A direct jump is
+  supported for one server with downtime (the Deployment is `Recreate`). **There is no image-swap rollback:** 26.8 writes
+  parts 24.8 cannot read (25.8 compact-part marks, 25.11/26.3 string serialization). Rolling back means 24.8 on an empty
+  volume, then `scripts/langfuse-clickhouse-restore.sh` for Langfuse and a re-run of the `*_clickhouse_load` jobs for the
+  dataset tables, so take a fresh `langfuse-clickhouse-backup` run just before. Proved first: the newest Langfuse backup
+  restored into 26.8.59.11 under Langfuse 3.227.1 (`CLICKHOUSE_IMAGE=... scripts/pg-app-restore-rehearsal.sh langfuse`,
+  `REHEARSAL OK ... traces=30062`). `config.d/weyland.xml` (ConfigMap `clickhouse-config`) turns off the crash reports
+  25.5 started sending to the internet and gives the system logs a 30-day TTL (they had none and had reached ~12 GB).
+  Behaviour that changed under clients, reviewed and none expected to matter here (to confirm after the upgrade): `async_insert` on by default (26.3),
+  `max_insert_threads` auto (26.8), `best_effort` DateTime parsing (26.5), SQL-standard `NOT` precedence (26.3),
+  NULL-ignoring `greatest`/`least` (24.12). Needs AVX2 (26.6); mother's CPU has it.
 - **Loader:** `datasets_{music,health}_clickhouse_load` (`clickhouse_allow`) — **native `s3()` ingest**: ClickHouse
   reads the silver parquet straight from the **lakeFS S3 gateway** (`CREATE TABLE … MergeTree ORDER BY tuple() AS
   SELECT * FROM s3(url, key, secret, 'Parquet')`), schema inferred, columnar-fast (`food_nutrient` 26.8M in

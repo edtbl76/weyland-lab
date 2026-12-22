@@ -494,7 +494,8 @@ cached 0.11.0 and passed. The cluster had the same problem: two nodes ran two di
   Langfuse and traefik-forward-auth, each on the digest it was running (all confirmed fetchable by digest first).
   Found while pinning, and left as they are because pinning must not change versions:
   - **Langfuse web and worker run different versions** (web 3.227.1, worker 3.225.1): each floated on `:3` and pulled
-    at a different time. B272 (EMA-378) moves them together.
+    at a different time. B272 (EMA-378) moved the worker to 3.227.1 on 2026-12-22: on 3.225.1 it could not run the
+    v3 background migration `20261022_encrypt_legacy_webhook_headers` ("Cannot find module"), which v4 requires finished.
   - **Weaviate runs a release candidate**, `1.38.0-rc.1`.
   - **traefik-forward-auth** is a 2020 build whose exact version can't be established (it is not the image `2.2.0`
     is now), so it is pinned as `:2@<digest>`.

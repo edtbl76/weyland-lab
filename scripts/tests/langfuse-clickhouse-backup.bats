@@ -177,3 +177,11 @@ secrets_absent() { # nothing the job prints may carry a credential
   grep -q 'name: BACKUP_REQUIRE, value: "traces observations"' "$M"
   grep -q 'schedule: "42 23 \* \* \*"' "$M"
 }
+
+@test "the backup runs in the live ClickHouse server's own image, so client and server never drift apart" {
+  M="$BATS_TEST_DIRNAME/../../nodes/mother/lab/weyland-platform/k8s"
+  server="$(sed -n 's/^ *image: *\(clickhouse\/clickhouse-server:[^ ]*\).*/\1/p' "$M/data-mesh/clickhouse.yaml")"
+  backup="$(sed -n 's/^ *image: *\(clickhouse\/clickhouse-server:[^ ]*\).*/\1/p' "$M/langfuse/clickhouse-backup.yaml")"
+  [ -n "$server" ]
+  [ "$backup" = "$server" ]
+}

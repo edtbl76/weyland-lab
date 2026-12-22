@@ -381,6 +381,34 @@ L_OK='facts: auth=ok keypairs=2 accepted=2 projects=2 prompt_names=280 prompt_ve
   [ "$output" = "0" ]
 }
 
+@test "langfuse: the throwaway ClickHouse is the image the repo deploys, read from its manifest" {
+  STUB_IMAGE='langfuse/langfuse@sha256:ffff' STUB_PGLOG="$L_LOG" STUB_RESTORED="$L_OK" run bash "$SCRIPT" langfuse
+  [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+  M="$BATS_TEST_DIRNAME/../../nodes/mother/lab/weyland-platform/k8s/data-mesh/clickhouse.yaml"
+  want="$(sed -n 's/^ *image: *\(clickhouse\/clickhouse-server:[^ ]*\).*/\1/p' "$M")"
+  [ -n "$want" ]
+  run grep -c "image: ${want}" "$T/applied.yaml"
+  [ "$output" = "2" ]   # the sidecar and the restore step
+}
+
+@test "langfuse: CLICKHOUSE_IMAGE tries a ClickHouse before it is deployed, and the run says so" {
+  CLICKHOUSE_IMAGE='clickhouse/clickhouse-server:26.8.59.11@sha256:f6360d71' STUB_IMAGE='langfuse/langfuse@sha256:ffff' \
+    STUB_PGLOG="$L_LOG" STUB_RESTORED="$L_OK" run bash "$SCRIPT" langfuse
+  [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+  [[ "$output" == *"clickhouse image: clickhouse/clickhouse-server:26.8.59.11@sha256:f6360d71 (CLICKHOUSE_IMAGE, not the deployed one)"* ]]
+  run grep -c "image: clickhouse/clickhouse-server:26.8.59.11@sha256:f6360d71" "$T/applied.yaml"
+  [ "$output" = "2" ]
+}
+
+@test "langfuse: a ClickHouse manifest with no readable image is exit 2, never a guess" {
+  mkdir -p "$T/repo/scripts" "$T/repo/nodes/mother/lab/weyland-platform/k8s/data-mesh"
+  cp -r "$(cd "$BATS_TEST_DIRNAME/.." && pwd)/." "$T/repo/scripts/"   # the scripts and their libs, in a repo whose ClickHouse manifest names no image
+  printf 'kind: Deployment\n' > "$T/repo/nodes/mother/lab/weyland-platform/k8s/data-mesh/clickhouse.yaml"
+  STUB_IMAGE='langfuse/langfuse@sha256:ffff' STUB_PGLOG="$L_LOG" STUB_RESTORED="$L_OK" run bash "$T/repo/scripts/pg-app-restore-rehearsal.sh" langfuse
+  [ "$status" -eq 2 ]
+  [[ "$output" == *"could not read the ClickHouse image from"*"clickhouse.yaml"* ]]
+}
+
 @test "langfuse: traces served that differ from the restored ClickHouse are a FAIL" {
   STUB_IMAGE='langfuse/langfuse@sha256:ffff' STUB_PGLOG="$L_LOG" STUB_RESTORED="${L_OK% traces=*} traces=30000" \
     run bash "$SCRIPT" langfuse
