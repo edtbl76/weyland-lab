@@ -27,7 +27,8 @@ One Langfuse **LLM Connection** → LiteLLM (`litellm.weyland.svc:4000/v1`, Open
 
 1. **Scores** — the primitive; where 2–4 land. Numeric/categorical/boolean on traces/observations/sessions.
 2. **Evaluators** *(net-new value)* — **native, created programmatically.** Langfuse's eval-config engine IS public
-   API — just under the **`/api/public/unstable/`** namespace (`evaluators` + `evaluation-rules`), NOT `/eval-configs`
+   API — just under the **`/api/public/unstable/`** namespace (`evaluators` + `evaluation-rules`; on v4 these moved to
+   `/api/public/v2/`, B272, see runbooks/langfuse.md), NOT `/eval-configs`
    (which 404s — the wrong path that misled the first probe; the instance's OpenAPI spec settled it, triple-checked).
    So `langfuse_evaluators.py` (group `registrations`) reconciles **idempotently**: **2 custom evaluators** (`citation`,
    `refusal` — weyland-specific, absent from the managed library) + **9 evaluation-rules** binding evaluators (7 managed:

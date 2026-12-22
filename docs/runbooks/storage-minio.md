@@ -111,7 +111,15 @@ Create the modprobe drop-in, then re-plug the drive (no reboot needed):
 echo 'options usb-storage quirks=0bc2:ab38:u' > /etc/modprobe.d/usb-storage-quirks.conf
 echo 0bc2:ab38:u > /sys/module/usb_storage/parameters/quirks   # apply to running kernel
 # physically unplug + replug the drive, then verify it bound to usb-storage (not uas)
+update-initramfs -u -k all   # REQUIRED: usb-storage and uas load from the initramfs at boot
+lsinitramfs /boot/initrd.img-$(uname -r) | grep usb-storage-quirks.conf   # must print the file
 ```
+Without the `update-initramfs` step the quirk works only until the next reboot. Found 2026-12-22:
+the initramfs (built 2026-05-31) predated the drop-in, so every boot from 2026-07-08 on bound
+the drive to `uas`. The host logged 30 `uas_eh_abort_handler` aborts and a device reset on
+2026-10-27, and froze silently on 2026-10-25 and 2026-12-22. Check after every host reboot:
+`cat /sys/module/usb_storage/parameters/quirks` must print `0bc2:ab38:u`, and
+`lsusb -t` must show `Driver=usb-storage` for the Seagate, not `Driver=uas`.
 
 ### 2. (weyland) Partition + format
 ```bash
@@ -379,6 +387,21 @@ early in `datasets`, whose many small lakeFS objects make `mc mirror` / `mc diff
 - **Slow drive:** ~24 MB/s sustained writes. Keep MinIO throughput expectations modest; this is
   a homelab artifact/model store, not a high-IOPS tier. Revisit the drive choice if it bites.
 - **To unwind the passthrough:** `qm set 101 --delete scsi0` (then the disk is host-only again).
+- **Repairing the MinIO filesystem** (after `XFS (sda): Metadata corruption detected` on mother
+  or MinIO `structure needs cleaning`). Repair from the HOST while the mother VM is off, so
+  nothing has it mounted and no Argo change is needed. MinIO, and everything on mother, is down
+  for the window. Back out first: check that the timberback replica's last sync succeeded.
+  ```bash
+  # (weyland) VM off and kept off across a host reboot
+  qm shutdown 101 --timeout 300 && qm set 101 --onboot 0
+  xfs_repair -n /dev/disk/by-id/usb-Seagate_Backup+_Hub_BK_NA9R6S7K-0:0-part1   # dry run, changes nothing
+  xfs_repair /dev/disk/by-id/usb-Seagate_Backup+_Hub_BK_NA9R6S7K-0:0-part1      # the repair
+  qm set 101 --onboot 1 && qm start 101
+  ```
+  If `xfs_repair` refuses because the log is dirty, start the VM once so mother mounts and
+  replays the log, shut it down again, and re-run. Use `-L` (zeroes the log, loses its pending
+  changes) only as a last resort. Files it cannot reattach land in `lost+found`. Written
+  2026-12-22 for damage that began 2026-12-06 and touched 20 expired `loki-chunks` objects.
 
 ---
 

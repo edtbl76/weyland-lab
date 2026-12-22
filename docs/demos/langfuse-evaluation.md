@@ -15,7 +15,7 @@ production traces, without a human in the loop for every answer. This is the **o
 
 ## The 9 evaluators
 
-Created programmatically via Langfuse's `/api/public/unstable/evaluation-rules` API (they run on Langfuse's own engine,
+Created programmatically via Langfuse's v2 evaluator API (`/api/public/v2/evaluators` + `/evaluation-rules`; v3's `/api/public/unstable/` paths are gone on v4) (they run on Langfuse's own engine,
 scoring every `rag-generate` observation, judged by `wl-judge-oss` = local gpt-oss:20b, $0):
 
 - **7 managed** (from Langfuse's library): Relevance, Helpfulness, Hallucination, Conciseness, Toxicity,
@@ -58,7 +58,7 @@ weyland-rag-review** is the manual queue.
 
 - Langfuse blocks private-IP LLM connections ("Blocked IP address detected") — fix is
   `LANGFUSE_LLM_CONNECTION_WHITELISTED_HOST`, **not** the no-op `LANGFUSE_UNSAFE_TRUSTED_PRIVATE_IPS` (langfuse#13097).
-- The eval-config API is under `/api/public/unstable/`, **not** `/eval-configs` (which 404s). Native rules have **no
+- The eval-config API is `/api/public/v2/evaluators` + `/api/public/v2/evaluation-rules` on v4 (v3 had it under `/api/public/unstable/`); **not** `/eval-configs` (which 404s). Native rules have **no
   per-rule model** — they all use the connection's default, so we run everything on `wl-judge-oss`.
 
 Runbook: [runbooks/langfuse.md](../runbooks/langfuse.md) § Evaluation. Design: `../design/langfuse-evaluation-design.md`.

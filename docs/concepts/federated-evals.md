@@ -56,7 +56,7 @@ gate answers "did this change regress?". Same questions, different jobs.
 
 ## The 9 online evaluators
 
-Created programmatically via Langfuse's `/api/public/unstable/evaluation-rules` API, judged by `wl-judge-oss` ($0):
+Created programmatically via Langfuse's v2 evaluator API (`/api/public/v2/evaluation-rules`; v3's `/unstable/` paths are gone on v4), judged by `wl-judge-oss` ($0):
 **7 managed** (Relevance, Helpfulness, Hallucination, Conciseness, Toxicity, Contextrelevance, Faithfulness) +
 **2 custom** (`citation` — does it cite sources?; `refusal` — does it decline when the context lacks the answer?).
 
@@ -80,7 +80,7 @@ flowchart LR
 
 ## Gotchas
 
-- **Native evaluators are programmatic** — under `/api/public/unstable/evaluators` + `/evaluation-rules`, NOT
+- **Native evaluators are programmatic** — on v4 under `/api/public/v2/evaluators` + `/evaluation-rules` (v3: `/api/public/unstable/`), NOT
   `/api/public/eval-configs` (which 404s). Rules have **no per-rule model** → all share the LLM connection's default, so
   we run everything on `wl-judge-oss`.
 - **SSRF block:** private-IP LLM connections are refused ("Blocked IP address detected") — fix is

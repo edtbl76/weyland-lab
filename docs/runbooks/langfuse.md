@@ -114,14 +114,18 @@ The ONLINE eval lane, complementing the offline B84 MLflow suite; shared fixture
 - **Judge model** = LiteLLM (one Langfuse LLM Connection → `http://litellm.weyland.svc.cluster.local:4000/v1`, master
   key). Aliases added for eval: **`wl-judge-oss`** (gpt-oss:20b, free local, the production/codified judge — since 2026-10-06 the 8K-window build `gpt-oss:20b-judge`, `nodes/rogueone/ollama/gpt-oss-20b-judge.Modelfile`, because Ollama's 4K default could cut a long prompt silently; it is also the judge in B190's readiness research harness) and
   **`claude-haiku`** (quality lane). `k8s/litellm/configmap.yaml`.
-- **Evaluators are NATIVE, created via the API.** Langfuse's eval engine IS public API — under `/api/public/unstable/`
-  (`evaluators` + `evaluation-rules`), NOT `/eval-configs` (which 404s — the path that misled the first probe).
-  `scripts/langfuse_evaluators.py` (Dagster `registrations` asset `langfuse_codified_evals`) idempotently creates **2
-  custom evaluators** (`citation`, `refusal`) + **9 evaluation-rules** on `rag-generate` (7 managed —
-  Relevance/Helpfulness/Hallucination/Conciseness/Toxicity/Contextrelevance/Faithfulness — + the 2 custom). They run
+- **Evaluators are NATIVE, created via the API.** On v4 the API is `/api/public/v2/evaluators` and
+  `/api/public/v2/evaluation-rules` (v4 removed v3's `/api/public/unstable/` paths, B272). Each variable mapping lives
+  on its evaluator; a rule only assigns evaluators. v2 has no managed-evaluator library, so all **9 evaluator
+  definitions** (prompt + output) are in git, `services/weyland-dagster/scripts/langfuse_evaluators.json`: the 7 managed
+  ones (Relevance/Helpfulness/Hallucination/Conciseness/Toxicity/Contextrelevance/Faithfulness, copied from 4.82.0) and
+  the 2 custom (`citation`, `refusal`). `scripts/langfuse_evaluators.py` (Dagster `registrations` asset
+  `langfuse_codified_evals`) reconciles them idempotently with **9 evaluation-rules** on `rag-generate`: it creates a
+  missing evaluator or rule, replaces a drifted definition, reassigns a drifted rule, and exits 1 on any refused write
+  or unreadable listing. They run
   **live per-trace on Langfuse's engine** → Scores view. Rules have **no per-rule model** → all use the connection
   default (`wl-judge-oss`, $0). A Langfuse DB reset is rebuilt by materializing the asset. Add a criterion = a
-  `CATALOG` / `CUSTOM_EVALUATORS` entry. **Mappings read metadata (B255, 2026-11-20):** the RAG services record the
+  `langfuse_evaluators.json` entry plus a `RULES` row. **Mappings read metadata (B255, 2026-11-20):** the RAG services record the
   bare question and the context text as `rag-generate` metadata (`{query, context}`), and each rule maps only what it
   needs (`source: metadata`, `jsonPath: $.query` / `$.context`); Hallucination keeps the whole Input (its template has
   no context variable). Before, every rule mapped the whole Input, so rules using both variables got the chunks twice:
@@ -241,6 +245,15 @@ until the end of January 2027. What was done, in order:
    LiteLLM sends with Langfuse's Python SDK 2.57, which the default `events_only` mode rejects; Dify 1.20 already sends
    native OpenTelemetry with `x-langfuse-ingestion-version: 4`. Why 4.82.0: it is the last release whose Postgres
    schema v3 still runs on, so going back needs no restore. Stay on it until the move to the new data model.
+6. **Verified on 2026-12-22, after the rollout** (about 14:01 UTC):
+   - Health reports `{"status":"OK","version":"4.82.0"}`; ClickHouse `langfuse.schema_migrations` is at version 56, not
+     dirty.
+   - The public API still serves every trace (30,061 + 4) and score (7,350).
+   - A LiteLLM call appeared as trace `litellm-acompletion` within a second, so the old Python SDK works in legacy mode.
+   - A Dify-style OpenTelemetry span with `x-langfuse-ingestion-version: 4`, sent with Dify's project keys, appeared
+     as a trace within 15 seconds.
+   - The restore rehearsal passes on the live 4.82.0 image (`REHEARSAL OK … traces=30062`), and `--break-objects`
+     fails as it must (`REHEARSAL FAIL facts: traces restored=0 dump=30062`); evidence in [dr.md](../dr.md).
 
 **Rolling back** (prefer staying on v4 in legacy mode while debugging: every v3 surface still works). A plain image swap
 to v3 does not work: v3 web exits with `no migration found for version 46`. Rewind ClickHouse's schema to v3's version
@@ -254,7 +267,7 @@ kubectl -n weyland exec deploy/langfuse-web -c langfuse -- sh -c 'cd /app/packag
 The password stays inside the pod (its own environment). Postgres needs no change on 4.82.0. Past 4.82.0, restore
 Postgres from a dump taken on 4.82.0 or earlier first.
 
-**Next (its own issue): the new data model.** Move LiteLLM to an SDK v4 integration (or its OpenTelemetry callback),
+**Next: the new data model (B276, Linear EMA-395).** Move LiteLLM to an SDK v4 integration (or its OpenTelemetry callback),
 switch to `dual`, run the historic backfill (about 3x the ClickHouse data on disk, about 1 GB here), and cut over to
 `events_only`. That cutover retires `/api/public/traces`, so the restore rehearsal's trace count moves to the
 Observations API v2 first.

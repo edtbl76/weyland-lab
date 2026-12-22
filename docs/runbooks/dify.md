@@ -97,6 +97,13 @@ which Argo CD does not sync.
     endpoint and sent every observation outside a workflow with no `id`; Langfuse rejected each one inside an HTTP
     207 that Dify never read, so a Chat, Agent or Completion app recorded only its top-level trace. Chatflow and
     Workflow apps were unaffected. This is why Langfuse v4 (B272, EMA-378) waited for the upgrade.
+  - **Proven on Langfuse v4.82.0 (B272, 2026-12-22).** Tracing is now on for the smoke app `weyland-smoke`
+    (Langfuse, `capture_content` on), so every smoke run is also a tracing check. After the switch, the smoke printed
+    `dify-smoke: OK`, the worker logged `POST …/api/public/otel/v1/traces "HTTP/1.1 200 OK"`, and the `dify` project
+    held trace `a1f632e9552f…` with the `workflow` chain and, under it, `start_Start`, the `llm_LLM` generation
+    (`wl-local`) and `answer_Answer`. The switch went through the console API the UI calls
+    (`POST /console/api/apps/<id>/trace-config`, then `POST /console/api/apps/<id>/trace`), run inside `dify-api`.
+    The smoke deletes its conversation, so that trace was found by a window starting at the run and then read by id.
   - **Finding a trace:** look it up by id, `GET /api/public/traces/<message id without dashes>`, with the `dify`
     project's keys, from inside the cluster (`langfuse.weyland.svc.cluster.local:3000`; the LAN URL is behind
     forward-auth). Never through a time window alone: a wrong window looks just like a dropped trace. A missing trace

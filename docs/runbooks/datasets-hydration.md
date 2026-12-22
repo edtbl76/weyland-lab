@@ -185,9 +185,13 @@ constraint) — a `mysqld-exporter` is the follow-up. Same 7-point gate applies 
   restored into 26.8.59.11 under Langfuse 3.227.1 (`CLICKHOUSE_IMAGE=... scripts/pg-app-restore-rehearsal.sh langfuse`,
   `REHEARSAL OK ... traces=30062`). `config.d/weyland.xml` (ConfigMap `clickhouse-config`) turns off the crash reports
   25.5 started sending to the internet and gives the system logs a 30-day TTL (they had none and had reached ~12 GB).
-  Behaviour that changed under clients, reviewed and none expected to matter here (to confirm after the upgrade): `async_insert` on by default (26.3),
+  Behaviour that changed under clients, reviewed and none expected to matter here: `async_insert` on by default (26.3),
   `max_insert_threads` auto (26.8), `best_effort` DateTime parsing (26.5), SQL-standard `NOT` precedence (26.3),
-  NULL-ignoring `greatest`/`least` (24.12). Needs AVX2 (26.6); mother's CPU has it.
+  NULL-ignoring `greatest`/`least` (24.12). Needs AVX2 (26.6); mother's CPU has it. **Confirmed after the upgrade
+  (2026-12-22):** all 70 tables kept their row counts; `system.query_log` showed no client errors in 3 hours (Langfuse
+  3.227.1 and 4.82.0, the migrate tool, the backup jobs); the loader's `s3()` read of the lakeFS parquet with explicit
+  credentials returned the same rows as the loaded tables (`audioset_test` 17,141, `audioset_train` 18,683); and
+  Superset's `clickhousedb` connection queried 26.8.59.11 (61 dataset tables).
 - **Loader:** `datasets_{music,health}_clickhouse_load` (`clickhouse_allow`) — **native `s3()` ingest**: ClickHouse
   reads the silver parquet straight from the **lakeFS S3 gateway** (`CREATE TABLE … MergeTree ORDER BY tuple() AS
   SELECT * FROM s3(url, key, secret, 'Parquet')`), schema inferred, columnar-fast (`food_nutrient` 26.8M in

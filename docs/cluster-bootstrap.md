@@ -26,6 +26,9 @@ dynamically provisioned `pvc-<uuid>` volume all count as generated.
 | `Service/woodpecker/wp-hsvc-*` | generated | Woodpecker, one per running pipeline |
 | `ConfigMap/weyland/store-rehydrate-rehearsal` | generated | `scripts/store-rehydrate-rehearsal.sh`, only while a store rehearsal runs; deleted on exit |
 | `NetworkPolicy/weyland/store-rehydrate-rehearsal` | generated | `scripts/store-rehydrate-rehearsal.sh`, only while a store rehearsal runs; deleted on exit |
+| `ConfigMap/weyland/pg-app-restore-rehearsal` | generated | `scripts/pg-app-restore-rehearsal.sh`, only while an application rehearsal runs; deleted on exit |
+| `NetworkPolicy/weyland/pg-app-restore-rehearsal` | generated | `scripts/pg-app-restore-rehearsal.sh`, only while an application rehearsal runs; deleted on exit |
+| `Secret/weyland/pg-app-restore-rehearsal` | generated | `scripts/pg-app-restore-rehearsal.sh`, only while an application rehearsal runs; deleted on exit |
 | `Secret/woodpecker/wp-*-step-secret` | generated | Woodpecker, one per pipeline step |
 | `PersistentVolumeClaim/woodpecker/wp-*-default` | generated | Woodpecker, one workspace per pipeline |
 | `PersistentVolumeClaim/jupyterhub/claim-*` | generated | JupyterHub's spawner, one per user (empty after a rebuild; notebooks are backed up per [dr.md](dr.md)) |
