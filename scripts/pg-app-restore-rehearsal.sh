@@ -653,6 +653,21 @@ image="$(kubectl -n "$NS" get pod -l "$LIVE_SELECTOR" \
   -o jsonpath="{.items[0].status.containerStatuses[?(@.name==\"${LIVE_CONTAINER}\")].imageID}" 2>/dev/null || true)"
 image="${image#docker-pullable://}"
 [[ "$image" =~ @sha256:[0-9a-f]+$ ]] || die "the live $APP image has no digest to pin (got '${image}')"
+# A trial of a release BEFORE it is deployed (B272: Langfuse v4 on a restored copy, so its one-way migrations run here
+# first): APP_IMAGE replaces the live image, APP_EXTRA_ENV adds `KEY=value` words to the app's env. Both are printed.
+if [ -n "${APP_IMAGE:-}" ]; then
+  [[ "$APP_IMAGE" =~ @sha256:[0-9a-f]+$ ]] || die "APP_IMAGE must be pinned by digest (got '${APP_IMAGE}')"
+  image="$APP_IMAGE"
+  echo "app image: ${APP_IMAGE} (APP_IMAGE, not the live one)"
+fi
+if [ -n "${APP_EXTRA_ENV:-}" ]; then
+  for kv in $APP_EXTRA_ENV; do
+    [[ "$kv" =~ ^[A-Z][A-Z0-9_]*=[A-Za-z0-9._:/-]*$ ]] || die "APP_EXTRA_ENV words must be KEY=value (got '${kv}')"
+    APP_ENV="${APP_ENV}
+        - { name: ${kv%%=*}, value: '${kv#*=}' }"
+  done
+  echo "app extra env: ${APP_EXTRA_ENV} (APP_EXTRA_ENV)"
+fi
 
 # ── the pod ──────────────────────────────────────────────────────────────────────────────────────────────────────────
 cleanup() {

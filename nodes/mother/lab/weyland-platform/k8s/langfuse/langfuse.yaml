@@ -1,4 +1,4 @@
-# B103 — Langfuse v3 (LLM observability). REUSE-FIRST deploy: only the two STATELESS compute pods (web + worker)
+# B103 — Langfuse (LLM observability; v4.82.0 in legacy mode since B272, 2026-12-22). REUSE-FIRST deploy: only the two STATELESS compute pods (web + worker)
 # live here; every stateful plane is an EXISTING lab service — Postgres (weyland-postgres, transactional),
 # ClickHouse (clickhouse.data-mesh, the trace/observation/score OLAP firehose, a dedicated `langfuse` DB),
 # Valkey (valkey.data-mesh, the ingestion queue), MinIO (the `langfuse` bucket, durable event landing zone).
@@ -51,6 +51,15 @@ data:
   # `LANGFUSE_LLM_CONNECTION_WHITELISTED_*` (PR #13073, present in ≥3.218). Whitelist is checked BEFORE the deny-list.
   LANGFUSE_LLM_CONNECTION_WHITELISTED_HOST: litellm.weyland.svc.cluster.local
   LANGFUSE_LLM_CONNECTION_WHITELISTED_IP_SEGMENTS: "10.0.0.0/8"
+  # --- v4 migration: LEGACY mode (B272, 2026-12-22; docs/runbooks/langfuse.md § Upgrade to v4) ---
+  # v4.82.0 with v3's ingestion and read paths unchanged: LiteLLM still sends with Langfuse's Python SDK 2.57, which
+  # v4's default `events_only` mode rejects, and the /api/public/traces the restore rehearsal counts with is a v3 path.
+  # 4.82.0 is the last release whose Postgres schema v3 can still run on, so a rollback needs no restore. These four
+  # are transition settings Langfuse removes in a later major: the move to the new data model is its own issue.
+  LANGFUSE_MIGRATION_V4_WRITE_MODE: legacy
+  LANGFUSE_MIGRATION_V4_NATIVE_OTEL_BEHAVIOUR: dual_write
+  LANGFUSE_MIGRATION_V4_ALLOW_PREVIEW_OPT_IN: "false"               # v4 read paths stay off: legacy writes no events tables
+  LANGFUSE_BACKGROUND_MIGRATION_V4_ENABLE_HISTORIC_BACKFILL: "false" # it runs once; only after dual write is live
 ---
 apiVersion: apps/v1
 kind: Deployment
@@ -87,7 +96,7 @@ spec:
       containers:
         - name: langfuse
           # nosemgrep: yaml.kubernetes.security.run-as-non-root.run-as-non-root
-          image: langfuse/langfuse:3.227.1@sha256:314f4d79d6761299e4299dc646943f01bfabbc1daff286ab818245549aa5e9d6   # major-floating; pin to the resolved tag after the first green deploy
+          image: langfuse/langfuse:4.82.0@sha256:e7fc2b170b29d522bb7e9b8881017cad8ac56212d785287e0f97811250d146a2   # major-floating; pin to the resolved tag after the first green deploy
           imagePullPolicy: IfNotPresent
           securityContext:
             allowPrivilegeEscalation: false
@@ -135,7 +144,7 @@ spec:
       containers:
         - name: langfuse-worker
           # nosemgrep: yaml.kubernetes.security.run-as-non-root.run-as-non-root
-          image: langfuse/langfuse-worker:3.227.1@sha256:02c87eda9a9c6be5b3bf9a78041db86f06bad568d9dd434be3b3c1159f8d0579
+          image: langfuse/langfuse-worker:4.82.0@sha256:f06ca02f2dd600f55be3611184e0ade597b257b5413b8c60a1ad6b2bb06b8125
           imagePullPolicy: IfNotPresent
           securityContext:
             allowPrivilegeEscalation: false

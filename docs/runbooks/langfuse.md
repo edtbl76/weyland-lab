@@ -1,6 +1,6 @@
 # Langfuse — LLM observability (B103)
 
-Self-hosted **Langfuse v3** at `langfuse.weyland.lab` (Keycloak forward-auth). Traces / scores / prompts / online
+Self-hosted **Langfuse v4.82.0, in legacy mode** (v3's ingestion and read paths; B272, 2026-12-22) at `langfuse.weyland.lab` (Keycloak forward-auth). Traces / scores / prompts / online
 evals for every LLM call that routes through LiteLLM. Manifests: `k8s/langfuse/langfuse.yaml`; Argo app in
 `k8s/argocd/applications/subdir-apps.yaml`. Memory: `b103-langfuse`.
 
@@ -212,13 +212,59 @@ same number on live, checked 2026-12-21). Live is not asked: its API is behind K
 is accepted), and `--break-objects` empties the restored traces after counting them (the API serves 0). Both must FAIL.
 About 5 minutes.
 
+## Upgrade to v4 (B272, 2026-12-22)
+
+Langfuse's guide: https://langfuse.com/self-hosting/upgrade/upgrade-guides/upgrade-v3-to-v4. v3 gets security fixes
+until the end of January 2027. What was done, in order:
+
+1. **Prerequisites on v3.** Web and worker both on 3.227.1, the latest v3 (the worker had been on 3.225.1, which could
+   not run the background migration `20261022_encrypt_legacy_webhook_headers`). Every v3 background migration finished:
+   the v4 schema migrations drop Postgres tables whose rows those migrations copy to ClickHouse. Check (expect only the
+   five `20260701_v4_step_*` rows, which stay dormant while the backfill is off):
+
+   ```
+   kubectl -n weyland exec deploy/weyland-postgres -- sh -c 'PGPASSWORD=$POSTGRES_PASSWORD psql -U ${POSTGRES_USER:-postgres} -d langfuse -At -c "SELECT name FROM background_migrations WHERE finished_at IS NULL"'
+   ```
+
+2. **ClickHouse 24.8 -> 26.8.59.11** (v4 needs >= 25.12): [datasets-hydration.md](datasets-hydration.md) § Deploy.
+   Langfuse's `default` ClickHouse user is defined in config with no restrictions, so v4's extra grants are already held.
+3. **A trial on a restored copy first**, so v4's one-way migrations run there before live (`REHEARSAL OK … traces=30062`):
+
+   [rogueone]
+   ```
+   APP_IMAGE='langfuse/langfuse:4.82.0@sha256:e7fc2b170b29d522bb7e9b8881017cad8ac56212d785287e0f97811250d146a2' APP_EXTRA_ENV='LANGFUSE_MIGRATION_V4_WRITE_MODE=legacy LANGFUSE_MIGRATION_V4_NATIVE_OTEL_BEHAVIOUR=dual_write LANGFUSE_MIGRATION_V4_ALLOW_PREVIEW_OPT_IN=false LANGFUSE_BACKGROUND_MIGRATION_V4_ENABLE_HISTORIC_BACKFILL=false' bash /home/edwardmangini/IdeaProjects/weyland/scripts/pg-app-restore-rehearsal.sh langfuse
+   ```
+
+4. **A fresh ClickHouse backup** (§ Backup and restore, "Run the ClickHouse backup now"); Postgres is the nightly dump.
+5. **Deploy 4.82.0, legacy mode** (`langfuse-config`): `LANGFUSE_MIGRATION_V4_WRITE_MODE=legacy`,
+   `…_NATIVE_OTEL_BEHAVIOUR=dual_write`, `…_ALLOW_PREVIEW_OPT_IN=false`, `…_ENABLE_HISTORIC_BACKFILL=false`. Why legacy:
+   LiteLLM sends with Langfuse's Python SDK 2.57, which the default `events_only` mode rejects; Dify 1.20 already sends
+   native OpenTelemetry with `x-langfuse-ingestion-version: 4`. Why 4.82.0: it is the last release whose Postgres
+   schema v3 still runs on, so going back needs no restore. Stay on it until the move to the new data model.
+
+**Rolling back** (prefer staying on v4 in legacy mode while debugging: every v3 surface still works). A plain image swap
+to v3 does not work: v3 web exits with `no migration found for version 46`. Rewind ClickHouse's schema to v3's version
+37 from inside the running 4.82.0 web container (this drops the v4 `events` tables and recreates the ones v4 dropped;
+nothing is lost in legacy mode), then pin both images back to 3.227.1 and remove the four settings above:
+
+```
+kubectl -n weyland exec deploy/langfuse-web -c langfuse -- sh -c 'cd /app/packages/shared && migrate -source file://clickhouse/migrations/unclustered -database "${CLICKHOUSE_MIGRATION_URL}?username=${CLICKHOUSE_USER}&password=${CLICKHOUSE_PASSWORD}&database=${CLICKHOUSE_DB}&x-multi-statement=true&x-migrations-table-engine=MergeTree" goto 37'
+```
+
+The password stays inside the pod (its own environment). Postgres needs no change on 4.82.0. Past 4.82.0, restore
+Postgres from a dump taken on 4.82.0 or earlier first.
+
+**Next (its own issue): the new data model.** Move LiteLLM to an SDK v4 integration (or its OpenTelemetry callback),
+switch to `dual`, run the historic backfill (about 3x the ClickHouse data on disk, about 1 GB here), and cut over to
+`events_only`. That cutover retires `/api/public/traces`, so the restore rehearsal's trace count moves to the
+Observations API v2 first.
+
 ## Ops & security
 
 - **Uptime Kuma monitor** (manual UI step — monitors are UI-managed): add `langfuse.weyland.lab` to the board.
 - **Security:** UI behind Keycloak forward-auth; ingestion API reached only in-cluster (not exposed via ingress),
-  authenticated by pk/sk; all creds in the SealedSecret; `TELEMETRY_ENABLED=false` (no phone-home, $0/LAN). The
-  `langfuse/langfuse:3` + `langfuse-worker:3` images float on the v3 major — pin to the resolved tag once stable and
-  fold into the Trivy image-scan scope.
+  authenticated by pk/sk; all creds in the SealedSecret; `TELEMETRY_ENABLED=false` (no phone-home, $0/LAN). Both
+  images are pinned by tag and digest, to the same release (§ Upgrade to v4).
 
 ## Remaining (in scope — part of B103, not separate backlog items)
 

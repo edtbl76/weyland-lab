@@ -409,6 +409,29 @@ L_OK='facts: auth=ok keypairs=2 accepted=2 projects=2 prompt_names=280 prompt_ve
   [[ "$output" == *"could not read the ClickHouse image from"*"clickhouse.yaml"* ]]
 }
 
+@test "APP_IMAGE and APP_EXTRA_ENV try an app release before it is deployed, and the run says so (B272)" {
+  APP_IMAGE='langfuse/langfuse:4.82.0@sha256:e7fc2b17' APP_EXTRA_ENV='LANGFUSE_MIGRATION_V4_WRITE_MODE=legacy LANGFUSE_X=a_b-1' \
+    STUB_IMAGE='langfuse/langfuse@sha256:ffff' STUB_PGLOG="$L_LOG" STUB_RESTORED="$L_OK" run bash "$SCRIPT" langfuse
+  [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+  [[ "$output" == *"app image: langfuse/langfuse:4.82.0@sha256:e7fc2b17 (APP_IMAGE, not the live one)"* ]]
+  [[ "$output" == *"app extra env: LANGFUSE_MIGRATION_V4_WRITE_MODE=legacy LANGFUSE_X=a_b-1 (APP_EXTRA_ENV)"* ]]
+  [[ "$output" == *"REHEARSAL OK app=langfuse"*"image=sha256:e7fc2b17"* ]]
+  grep -q 'image: langfuse/langfuse:4.82.0@sha256:e7fc2b17' "$T/applied.yaml"
+  grep -q "{ name: LANGFUSE_MIGRATION_V4_WRITE_MODE, value: 'legacy' }" "$T/applied.yaml"
+  grep -q "{ name: LANGFUSE_X, value: 'a_b-1' }" "$T/applied.yaml"
+}
+
+@test "an APP_IMAGE with no digest, or an APP_EXTRA_ENV word that is not KEY=value, is exit 2" {
+  APP_IMAGE='langfuse/langfuse:4.82.0' STUB_IMAGE='langfuse/langfuse@sha256:ffff' STUB_PGLOG="$L_LOG" STUB_RESTORED="$L_OK" \
+    run bash "$SCRIPT" langfuse
+  [ "$status" -eq 2 ]
+  [[ "$output" == *"APP_IMAGE must be pinned by digest"* ]]
+  APP_EXTRA_ENV="A=1 b'c=2" STUB_IMAGE='langfuse/langfuse@sha256:ffff' STUB_PGLOG="$L_LOG" STUB_RESTORED="$L_OK" \
+    run bash "$SCRIPT" langfuse
+  [ "$status" -eq 2 ]
+  [[ "$output" == *"APP_EXTRA_ENV words must be KEY=value"* ]]
+}
+
 @test "langfuse: traces served that differ from the restored ClickHouse are a FAIL" {
   STUB_IMAGE='langfuse/langfuse@sha256:ffff' STUB_PGLOG="$L_LOG" STUB_RESTORED="${L_OK% traces=*} traces=30000" \
     run bash "$SCRIPT" langfuse
