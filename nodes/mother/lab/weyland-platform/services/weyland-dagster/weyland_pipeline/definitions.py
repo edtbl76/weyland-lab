@@ -45,7 +45,7 @@ from weyland_pipeline.schedules import (
     linear_digest_job,
     linear_digest_schedule,
 )
-from weyland_pipeline.sensors import datasets_music_raw_sensor
+from weyland_pipeline.sensors import datasets_music_raw_sensor, feast_online_store_sensor
 from weyland_pipeline.lancedb_sync import weyland_lancedb_sync_job, lancedb_sync_sensor
 from weyland_pipeline.trino_auth import subprocess_env
 from weyland_pipeline.soda_telemetry import disable_soda_telemetry
@@ -581,7 +581,7 @@ defs = Definitions(
     asset_checks=all_asset_checks,
     jobs=[feast_materialize_job, weyland_ingestion_job, weyland_eval_job, weyland_eval_score_job, weyland_catalog_job, weyland_aidlc_kb_job, weyland_ai_session_job, datahub_catalog_emit_job, datahub_asset_check_assertions_job, ge_validate_job, weyland_datasets_music_transform_job, weyland_datasets_music_land_job, weyland_datasets_health_land_job, weyland_datasets_health_transform_job, weyland_datasets_health_hydrate_job, weyland_datasets_music_hydrate_job, weyland_datasets_finance_land_job, weyland_datasets_finance_transform_job, weyland_datasets_finance_hydrate_job, weyland_datasets_kindle_land_job, weyland_datasets_kindle_transform_job, weyland_datasets_kindle_hydrate_job, weyland_timeseries_job, weyland_lancedb_sync_job, weyland_dbt_job, soda_quality_job, registrations_reconcile_job, linear_backup_job, linear_digest_job],
     schedules=[feast_materialize_schedule, weyland_ingestion_schedule, weyland_catalog_schedule, weyland_ai_session_schedule, datahub_catalog_emit_schedule, weyland_timeseries_schedule, weyland_datasets_music_land_schedule, weyland_datasets_health_land_schedule, weyland_datasets_finance_land_schedule, weyland_dbt_schedule, soda_quality_schedule, weyland_eval_schedule, registrations_schedule, linear_backup_schedule, linear_digest_schedule],
-    sensors=[datasets_music_raw_sensor, lancedb_sync_sensor],
+    sensors=[datasets_music_raw_sensor, lancedb_sync_sensor, feast_online_store_sensor],
     resources={
         "postgres": PostgresResource(
             host=os.environ.get("WEYLAND_PG_HOST", "weyland-postgres.weyland.svc.cluster.local"),

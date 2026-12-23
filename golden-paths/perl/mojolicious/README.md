@@ -28,7 +28,12 @@ perl script/golden_perl_mojolicious         # serve on $PORT (default 8080)
 | C11 tracing | OpenTelemetry (Perl SDK) over OTLP/HTTP when `OTEL_EXPORTER_OTLP_ENDPOINT` is set: JSON, gzip-compressed |
 
 **Dependencies:** the cpanfile pins EVERY distribution, transitive ones too (CPAN has no lock file), each the newest
-release at least 14 days old. The integration tier's client (Mojo::Pg over DBD::Pg) is the cpanfile's `integration`
+release at least 14 days old. The pins alone are not a lock: cpanm resolves an unversioned dependency to CPAN's
+newest release whenever it meets the dependent first, and Perl's per-run hash order decides that (a clean install failed
+6 runs in 6 on 2026-12-22, when Future-AsyncAwait 0.73 came out). So every install passes `--mirror-index
+cpanfile.index`, an index of exactly the pinned releases, and a module outside it fails the install. After changing a
+pin, regenerate it: `python3 scripts/perl-lock-index.py generate golden-paths/perl/mojolicious`; CI's repo-guards run
+`check`, which fails when the two differ. The integration tier's client (Mojo::Pg over DBD::Pg) is the cpanfile's `integration`
 feature: the image never installs it, its Dockerfile fails if it is there, and a configured `GOLDEN_DATABASE_URL` stops
 startup instead of falling back to memory. The long tail's integration tier is Postgres only, by design.
 

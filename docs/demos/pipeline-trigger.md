@@ -28,6 +28,9 @@ Real sensors (`weyland_pipeline/sensors`, `lancedb_sync`):
 - `datasets_music_raw_sensor` — polls MinIO `datasets/music/raw/` every 60s; on a new `.csv`
   (cursor = newest object timestamp) fires `weyland_datasets_music_transform_job`. Default STOPPED.
 - `lancedb_sync_sensor` — fires `weyland_lancedb_sync_job` on a LanceDB load.
+- `feast_online_store_sensor` — every 5 min asks feast-server for a real key's value; on null (Valkey restarted and
+  kept nothing) fires `feast_materialize_job`, at most once an hour. Default RUNNING. Its ticks say why they skipped
+  ("the online store serves ... for state='DC'").
 
 ## UI walkthrough
 

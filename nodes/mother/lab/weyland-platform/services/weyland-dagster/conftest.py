@@ -46,6 +46,12 @@ def parquet_read():
 
 
 @pytest.fixture
+def feast_online_guard():
+    """The dagster-free ``feast_online_guard`` module (2026-12-22), loaded in isolation (stdlib at module scope)."""
+    return load_isolated("weyland_pipeline/feast_online_guard.py", "feast_online_guard")
+
+
+@pytest.fixture
 def port_components():
     """The dagster-free ``port_components`` module, loaded in isolation (stdlib-only at module scope)."""
     return load_isolated("weyland_pipeline/port_components.py", "port_components")

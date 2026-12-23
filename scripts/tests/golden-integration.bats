@@ -598,7 +598,9 @@ perl_path() { # perl_path <fw>: a Perl golden path with integration/*.t
   run bash "$RUNNER" perl
   [ "$status" -eq 0 ] || { echo "$output"; return 1; }
   [[ "$output" != *"valkey"* && "$output" != *"redpanda"* && "$output" != *"minio"* ]]
-  grep -qE '^cpanm .*--with-feature=integration --installdeps \.' "$STUB_LOG"
+  grep -qE '^cpanm .*--with-feature=integration .*--installdeps \.' "$STUB_LOG"
+  # the lock (2026-12-22): every module resolves through the pinned index, never to CPAN's newest release
+  grep -qE '^cpanm .*--mirror-index cpanfile\.index .*--installdeps \.' "$STUB_LOG"
   grep -q '<testcase' "$SANDBOX/junit/integration-perl/perl-mojolicious.xml"
 }
 

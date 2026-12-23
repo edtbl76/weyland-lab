@@ -254,7 +254,9 @@ run_beam() {
 # Perl (B268): Mojo::Pg and DBD::Pg are the cpanfile's `integration` feature, installed here only (the step brings libpq);
 # the tests are TAP, and scripts/ci/tap2junit.pl (core Perl's TAP::Parser) runs them and writes the JUnit report.
 run_perl() {
-  (cd "$1" && cpanm --quiet --notest --with-feature=integration --installdeps .) || return 10
+  # --mirror-index: every module resolves to its cpanfile pin (cpanfile.index, scripts/perl-lock-index.py), 2026-12-22
+  (cd "$1" && cpanm --quiet --notest --with-feature=integration --mirror-index cpanfile.index \
+    --mirror https://cpan.metacpan.org --installdeps .) || return 10
   local rc=0
   (cd "$1" && perl "$scripts_dir/ci/tap2junit.pl" "$2" integration/*.t) || rc=1
   grep -qs '<testcase' "$2" || return 11

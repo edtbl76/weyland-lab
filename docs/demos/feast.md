@@ -42,7 +42,9 @@ sequenceDiagram
 - **feast-server REST** — `https://feast.weyland.lab` (behind Keycloak forward-auth since B211, 2026-10-14; sign in through the browser); `/docs` is auto Swagger. In-cluster `feast-server.data-mesh.svc:6566`, admitted only to Traefik and dagster-user-code (NetworkPolicy `feast-server-front-door-only`), so CLI calls run inside `deploy/dagster-user-code`.
 - **feast-ui** — `https://feast-ui.weyland.lab` (Keycloak forward-auth; registry browser — feature views / entities / services).
 - **SDK** — `FeatureStore(repo_path="/app/feast_repo")` inside `deploy/dagster-user-code` (ns `weyland`) — has feast + the repo.
-- Stores: registry + offline = Postgres `feast` DB; online = **Valkey** (`valkey.data-mesh.svc:6379`).
+- Stores: registry + offline = Postgres `feast` DB; online = **Valkey** (`valkey.data-mesh.svc:6379`). Valkey keeps
+  nothing across a restart, so `feast_online_store_sensor` (Dagster, every 5 min) refills an empty online store by
+  launching `feast_materialize_job` (2026-12-22; [schedules.md](../schedules.md)).
 - `kubectl` runs on **mother** (`emangini@mother`).
 
 ## UI walkthrough

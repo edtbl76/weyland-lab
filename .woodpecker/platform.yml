@@ -124,6 +124,8 @@ steps:
       - bash scripts/check-onnx-sync.sh
       # B261: the golden paths' synced copies of golden-paths-shared/ must match their source (one source, synced copies)
       - bash scripts/sync-golden-shared.sh --check
+      # the Perl golden path's lock: cpanfile.index (cpanm --mirror-index) must hold exactly the cpanfile's pins (2026-12-22)
+      - python3 scripts/perl-lock-index.py check golden-paths/perl/mojolicious
       # B271: no `producer | grep -q` under pipefail (a SIGPIPE race: a found match can fail the pipeline; CI flake #746)
       - python3 scripts/check-grep-q-pipes.py
       # B88 (image-signature follow-up) — declared-image provenance invariant. The Gatekeeper

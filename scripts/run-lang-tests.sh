@@ -709,7 +709,10 @@ run_in_raw() {
     perl)
       # cpanm brings Mojolicious (+Test::Mojo); the deliberate test lives in selfcheck/ (outside t/), so a
       # bare `prove -l` never collects it. Directory-based → fail-closed on a rename.
-      (cd "$dir" && cpanm --quiet --notest --installdeps .) || {
+      # --mirror-index: every module resolves to its cpanfile pin (cpanfile.index, scripts/perl-lock-index.py), not
+      # to CPAN's newest release, which broke a clean install 6 runs in 6 on 2026-12-22.
+      (cd "$dir" && cpanm --quiet --notest --mirror-index cpanfile.index --mirror https://cpan.metacpan.org \
+        --installdeps .) || {
         printf 'LANE BROKEN: cpanm --installdeps failed in %s\n' "$dir" >&2; return 2; }
       if [ "$mode" = selfcheck ]; then (cd "$dir" && prove -l selfcheck/)
       else (cd "$dir" && prove -l); fi ;;

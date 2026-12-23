@@ -3,9 +3,10 @@
 # buildkit -> registry.weyland.lab/golden-perl-mojolicious.
 FROM perl:5.40.5@sha256:8b79eccd677096b51fd6181d0bed59d806a3402c6b82813b97901d5e7cc35267 AS build
 WORKDIR /app
-COPY cpanfile ./
+COPY cpanfile cpanfile.index ./
 # The runtime set only: the cpanfile's `integration` feature (Mojo::Pg, DBD::Pg) is never installed here.
-RUN cpanm --local-lib=/app/local --installdeps --notest .
+# --mirror-index: every module resolves to its cpanfile pin, never CPAN's newest (scripts/perl-lock-index.py, 2026-12-22).
+RUN cpanm --local-lib=/app/local --mirror-index cpanfile.index --mirror https://cpan.metacpan.org --installdeps --notest .
 # The integration tier's client never reaches the image; fail the build if it did.
 RUN if find /app/local -path '*DBD/Pg*' -o -path '*Mojo/Pg.pm' | grep -q .; then \
       echo "integration client (DBD::Pg / Mojo::Pg) is in the image" >&2; exit 1; fi
