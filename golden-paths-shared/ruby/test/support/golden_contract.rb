@@ -21,6 +21,9 @@ module Golden
     FIRST_ITEM = "/items/1"
     LOOPBACK = "127.0.0.1"
     STORE_FAILURE = "store detail: connection reset"
+    # test/support/thread_dump.rb, preloaded into every server under test; its last line once a dump is complete
+    THREAD_DUMP = File.expand_path("thread_dump.rb", __dir__)
+    THREAD_DUMP_END = "thread-dump: end"
   end
 
   # A store whose every call fails (C3 + C7: a backend failure is the service's 500, never a crash).
@@ -231,7 +234,8 @@ module Golden
       port = free_port
       out = File.join(Dir.mktmpdir, "out.log")
       command = %w[bundle exec puma -C config/puma.rb config.ru]
-      pid = Process.spawn({ "PORT" => port.to_s }.merge(env), *command,
+      preload = "#{ENV.fetch('RUBYOPT', '')} -r#{THREAD_DUMP}".strip # the hang diagnostic, test-only
+      pid = Process.spawn({ "PORT" => port.to_s, "RUBYOPT" => preload }.merge(env), *command,
                           out: out, err: %i[child out], chdir: Dir.pwd)
       yield port, pid, out
     ensure
@@ -263,14 +267,39 @@ module Golden
 
     # The server's own output rides on a timeout: a stop that hangs says what it was waiting on (four CI timeouts in
     # test_c11 said nothing, 2026-12-21).
+    # Ask the overrunning server for its threads' backtraces (test/support/thread_dump.rb) and return its output.
+    def dump_threads(pid, out)
+      Process.kill("PWR", pid)
+      deadline = Time.now + 5
+      sleep 0.1 until File.read(out).include?(THREAD_DUMP_END) || Time.now > deadline
+      File.read(out)
+    rescue Errno::ESRCH
+      File.read(out)
+    end
+
     def exit_status(pid, seconds, out)
       deadline = Time.now + seconds
       loop do
         _, status = Process.wait2(pid, Process::WNOHANG)
         return status.exitstatus if status
-        raise "the server did not exit within #{seconds}s; its output:\n#{File.read(out)}" if Time.now > deadline
+        raise "the server did not exit within #{seconds}s; its output:\n#{dump_threads(pid, out)}" if Time.now > deadline
 
         sleep 0.1
+      end
+    end
+
+    # The diagnostic behind exit_status: a server under test prints every thread's backtrace on SIGPWR and keeps
+    # serving, so a stop that hangs in CI names what it waits on (the c11 tests hung 4 runs in 26, 2026-12-22).
+    def test_a_server_under_test_dumps_its_threads_on_sigpwr_and_keeps_serving
+      with_server({}) do |port, pid, out|
+        assert wait_ready(port, pid), File.read(out)
+        Process.kill("PWR", pid)
+        deadline = Time.now + 10
+        sleep 0.1 until File.read(out).include?(THREAD_DUMP_END) || Time.now > deadline
+        dump = File.read(out)
+        assert_includes dump, THREAD_DUMP_END, dump
+        assert_match(/thread-dump: thread .*puma/i, dump)
+        assert_equal "200", get(port, READY).code, dump
       end
     end
 
