@@ -24,7 +24,7 @@ spec:
       annotations:
         # LiteLLM reads configmap.yaml only at start. Bump this with a config change so Argo rolls the pod itself
         # (no hand `rollout restart`). 2026-10-22: B222 wl-judge -> qwen3:14b, new wl-local lane.
-        weyland.lab/litellm-config-rev: "2026-10-30-b234-virtual-keys-db"
+        weyland.lab/litellm-config-rev: "2026-12-23-b276-langfuse-otel-compare"
     spec:
       # On timberback (B134 plan step 3, batch 2, 2026-11-16): stateless, meshed, reached by ClusterIP / ingress
       # (litellm's NodePort is externalTrafficPolicy Cluster, so 192.168.1.243:30400 still answers). The
