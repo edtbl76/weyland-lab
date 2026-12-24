@@ -280,10 +280,27 @@ kubectl -n weyland exec deploy/langfuse-web -c langfuse -- sh -c 'cd /app/packag
 The password stays inside the pod (its own environment). Postgres needs no change on 4.82.0. Past 4.82.0, restore
 Postgres from a dump taken on 4.82.0 or earlier first.
 
-**Next: the new data model (B276, Linear EMA-395).** Move LiteLLM to an SDK v4 integration (or its OpenTelemetry callback),
-switch to `dual`, run the historic backfill (about 3x the ClickHouse data on disk, about 1 GB here), and cut over to
-`events_only`. That cutover retires `/api/public/traces`, so the restore rehearsal's trace count moves to the
-Observations API v2 first.
+## The new data model (B276, Linear EMA-395)
+
+The order: LiteLLM onto OTLP (done, § LiteLLM → Langfuse emitter), 4.95.0 in legacy mode, then `dual` with the
+historic backfill (about 3x the ClickHouse data on disk, about 1 GB here), then `events_only`. The cutover retires
+`/api/public/traces`, so the restore rehearsal's trace count moves to the Metrics API v2 first.
+
+**Upgrade to 4.95.0, legacy mode (2026-12-24).** 4.82.0 -> 4.95.0 adds 35 Postgres migrations; reviewed on EMA-395.
+The two that delete rows (`prevent_membership_role_assignment_drift`) would delete 0 here, counted on live first.
+1. Rollback point, on 4.82.0: an on-demand Postgres dump (§ Backup and restore; it is `weyland-all-<UTC date>.sql.gz`)
+   and a ClickHouse backup, then the restore rehearsal on the live image (`REHEARSAL OK`).
+2. The trial on a restored copy, on the new image (`REHEARSAL OK … traces=30109 image=sha256:13e20ea7…`):
+
+   [rogueone]
+   ```
+   APP_IMAGE='langfuse/langfuse:4.95.0@sha256:13e20ea705bd54449f8c43535618495a1ff6ad41dab0056ebda89485cbd7e32a' APP_EXTRA_ENV='LANGFUSE_MIGRATION_V4_WRITE_MODE=legacy LANGFUSE_MIGRATION_V4_NATIVE_OTEL_BEHAVIOUR=dual_write LANGFUSE_MIGRATION_V4_ALLOW_PREVIEW_OPT_IN=false LANGFUSE_BACKGROUND_MIGRATION_V4_ENABLE_HISTORIC_BACKFILL=false' bash /home/edwardmangini/IdeaProjects/weyland/scripts/pg-app-restore-rehearsal.sh langfuse
+   ```
+
+3. A fresh ClickHouse backup, then pin web and worker to 4.95.0 by digest in `k8s/langfuse/langfuse.yaml`.
+
+**Rolling back from 4.95.0** needs `weyland-all-20261223.sql.gz`, the last dump taken on 4.82.0: the 4.95.0
+migrations are one-way. The nightly rotation keeps 7 dumps, so that file is gone after about 2026-12-30.
 
 ## Ops & security
 

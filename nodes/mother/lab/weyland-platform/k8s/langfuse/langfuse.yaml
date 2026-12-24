@@ -1,4 +1,4 @@
-# B103 — Langfuse (LLM observability; v4.82.0 in legacy mode since B272, 2026-12-22). REUSE-FIRST deploy: only the two STATELESS compute pods (web + worker)
+# B103 — Langfuse (LLM observability; v4 in legacy mode since B272, 2026-12-22; 4.95.0 since B276, 2026-12-24). REUSE-FIRST deploy: only the two STATELESS compute pods (web + worker)
 # live here; every stateful plane is an EXISTING lab service — Postgres (weyland-postgres, transactional),
 # ClickHouse (clickhouse.data-mesh, the trace/observation/score OLAP firehose, a dedicated `langfuse` DB),
 # Valkey (valkey.data-mesh, the ingestion queue), MinIO (the `langfuse` bucket, durable event landing zone).
@@ -52,10 +52,10 @@ data:
   LANGFUSE_LLM_CONNECTION_WHITELISTED_HOST: litellm.weyland.svc.cluster.local
   LANGFUSE_LLM_CONNECTION_WHITELISTED_IP_SEGMENTS: "10.0.0.0/8"
   # --- v4 migration: LEGACY mode (B272, 2026-12-22; docs/runbooks/langfuse.md § Upgrade to v4) ---
-  # v4.82.0 with v3's ingestion and read paths unchanged: LiteLLM still sends with Langfuse's Python SDK 2.57, which
-  # v4's default `events_only` mode rejects, and the /api/public/traces the restore rehearsal counts with is a v3 path.
-  # 4.82.0 is the last release whose Postgres schema v3 can still run on, so a rollback needs no restore. These four
-  # are transition settings Langfuse removes in a later major: the move to the new data model is its own issue.
+  # v4 with v3's ingestion and read paths unchanged; the /api/public/traces the restore rehearsal counts with is a v3
+  # path. B276 (EMA-395) moves off it in steps: LiteLLM already sends OTLP (`langfuse_otel`), then dual, then
+  # events_only. Past 4.82.0 a rollback needs the Postgres dump taken on 4.82.0 (weyland-all-20261223.sql.gz) — the
+  # 4.95.0 schema migrations are one-way. These four are transition settings Langfuse removes in a later major.
   LANGFUSE_MIGRATION_V4_WRITE_MODE: legacy
   LANGFUSE_MIGRATION_V4_NATIVE_OTEL_BEHAVIOUR: dual_write
   LANGFUSE_MIGRATION_V4_ALLOW_PREVIEW_OPT_IN: "false"               # v4 read paths stay off: legacy writes no events tables
@@ -96,7 +96,7 @@ spec:
       containers:
         - name: langfuse
           # nosemgrep: yaml.kubernetes.security.run-as-non-root.run-as-non-root
-          image: langfuse/langfuse:4.82.0@sha256:e7fc2b170b29d522bb7e9b8881017cad8ac56212d785287e0f97811250d146a2   # major-floating; pin to the resolved tag after the first green deploy
+          image: langfuse/langfuse:4.95.0@sha256:13e20ea705bd54449f8c43535618495a1ff6ad41dab0056ebda89485cbd7e32a   # major-floating; pin to the resolved tag after the first green deploy
           imagePullPolicy: IfNotPresent
           securityContext:
             allowPrivilegeEscalation: false
@@ -144,7 +144,7 @@ spec:
       containers:
         - name: langfuse-worker
           # nosemgrep: yaml.kubernetes.security.run-as-non-root.run-as-non-root
-          image: langfuse/langfuse-worker:4.82.0@sha256:f06ca02f2dd600f55be3611184e0ade597b257b5413b8c60a1ad6b2bb06b8125
+          image: langfuse/langfuse-worker:4.95.0@sha256:9ef1e278d51ba2d348fea78965cb8bd7d13c078bff63026a2fe4a2644acd2dc1
           imagePullPolicy: IfNotPresent
           securityContext:
             allowPrivilegeEscalation: false
