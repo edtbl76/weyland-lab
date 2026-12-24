@@ -76,6 +76,10 @@ How its traces differ from the old ones (live comparison on EMA-395):
   `default` (where every earlier LiteLLM trace is) with TWO variables: `LANGFUSE_TRACING_ENVIRONMENT` puts
   `langfuse.environment` on the root span only, and `OTEL_ENVIRONMENT_NAME` sets the resource's
   `deployment.environment`, which the child span falls back to. One alone leaves part of each trace in `production`.
+- **GOTCHA — LiteLLM >= v1.95.0 for the v4 header.** On the v4 data model Langfuse holds back OTLP data sent without
+  `x-langfuse-ingestion-version: 4` for up to 15 minutes. `langfuse_otel` sends that header from v1.95.0 (v1.93.0 and
+  v1.94.x do not), and it cannot be added by env: LiteLLM passes its own header dict to the exporter, so
+  `OTEL_EXPORTER_OTLP_HEADERS` is ignored. The lab runs v1.95.1 (B276, 2026-12-24).
 
 - **GOTCHA — `litellm-secrets` is cherry-picked, not blanket `envFrom`.** `bifrost-provider-keys` is injected wholesale
   via `envFrom secretRef`, but `litellm-secrets` keys are named individually as explicit `env: valueFrom secretKeyRef`
@@ -313,6 +317,19 @@ so that file is gone after about 2026-12-31.
 - `dify-smoke: OK`, and the `dify` project holds its `workflow` trace with `start_Start`, `llm_LLM` and `answer_Answer`.
 - The restore rehearsal passes on the live 4.95.0 image (`REHEARSAL OK … traces=30109`), and `--break-objects` fails as
   it must (`REHEARSAL FAIL facts: traces restored=0 dump=30109`).
+
+**Switch to `dual` write.** In `langfuse-config` set `LANGFUSE_MIGRATION_V4_WRITE_MODE=dual` and leave the other three
+settings as they are: the historic backfill stays off until `dual` is proven writing, because it runs exactly once and
+anything ingested before `dual` starts would never reach the new tables. Bump `weyland.lab/langfuse-config-rev` on both
+Deployments in the same change: env is read at boot, and a ConfigMap change alone rolls neither pod.
+
+Prove it: send new traffic (`dify-smoke`, and a LiteLLM call), then count the v4 tables. Before `dual` both are 0;
+after, they grow with each new observation within a minute (both producers send `x-langfuse-ingestion-version: 4`;
+one without it lags up to 15 minutes):
+
+```
+kubectl -n weyland get secret langfuse-secret -o go-template='{{.data.CLICKHOUSE_PASSWORD | base64decode}}' | kubectl -n data-mesh exec -i deploy/clickhouse -- sh -c "read -r p; clickhouse-client --password \"\$p\" -d langfuse -q \"SELECT name, total_rows FROM system.tables WHERE database='langfuse' AND name IN ('events_full','events_core','observations','traces') ORDER BY name FORMAT TSV\""
+```
 
 ## Ops & security
 

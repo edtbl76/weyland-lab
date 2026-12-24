@@ -51,15 +51,17 @@ data:
   # `LANGFUSE_LLM_CONNECTION_WHITELISTED_*` (PR #13073, present in ≥3.218). Whitelist is checked BEFORE the deny-list.
   LANGFUSE_LLM_CONNECTION_WHITELISTED_HOST: litellm.weyland.svc.cluster.local
   LANGFUSE_LLM_CONNECTION_WHITELISTED_IP_SEGMENTS: "10.0.0.0/8"
-  # --- v4 migration: LEGACY mode (B272, 2026-12-22; docs/runbooks/langfuse.md § Upgrade to v4) ---
-  # v4 with v3's ingestion and read paths unchanged; the /api/public/traces the restore rehearsal counts with is a v3
-  # path. B276 (EMA-395) moves off it in steps: LiteLLM already sends OTLP (`langfuse_otel`), then dual, then
-  # events_only. Past 4.82.0 a rollback needs the Postgres dump taken on 4.82.0 (weyland-all-20261224.sql.gz) — the
-  # 4.95.0 schema migrations are one-way. These four are transition settings Langfuse removes in a later major.
-  LANGFUSE_MIGRATION_V4_WRITE_MODE: legacy
+  # --- v4 migration: DUAL write (B276, EMA-395; docs/runbooks/langfuse.md § The new data model) ---
+  # Every write lands in both the v3 tables and v4's `events` tables, so v3's ingestion and read paths (and the
+  # /api/public/traces the restore rehearsal counts with) keep working while the new model fills. Order: legacy
+  # (B272) -> dual (this) -> the historic backfill, once dual is proven writing -> events_only. Past 4.82.0 a rollback
+  # needs the Postgres dump taken on 4.82.0 (weyland-all-20261224.sql.gz) — the 4.95.0 schema migrations are one-way.
+  # These four are transition settings Langfuse removes in a later major. A change here must also bump
+  # `weyland.lab/langfuse-config-rev` on BOTH Deployments below: env is read at boot, and envFrom does not roll pods.
+  LANGFUSE_MIGRATION_V4_WRITE_MODE: dual
   LANGFUSE_MIGRATION_V4_NATIVE_OTEL_BEHAVIOUR: dual_write
-  LANGFUSE_MIGRATION_V4_ALLOW_PREVIEW_OPT_IN: "false"               # v4 read paths stay off: legacy writes no events tables
-  LANGFUSE_BACKGROUND_MIGRATION_V4_ENABLE_HISTORIC_BACKFILL: "false" # it runs once; only after dual write is live
+  LANGFUSE_MIGRATION_V4_ALLOW_PREVIEW_OPT_IN: "false"               # v4 read paths (UI toggle, v2 APIs) stay off for now
+  LANGFUSE_BACKGROUND_MIGRATION_V4_ENABLE_HISTORIC_BACKFILL: "false" # it runs once; only after dual write is proven
 ---
 apiVersion: apps/v1
 kind: Deployment
@@ -83,6 +85,8 @@ spec:
       annotations:
         # web migrates on boot → hold the app until the sidecar is ready so Prisma's first Postgres dial is meshed
         proxy.istio.io/config: '{"holdApplicationUntilProxyStarts": true}'
+        # Bump with a langfuse-config change (on the worker too) so Argo rolls both pods. B276.
+        weyland.lab/langfuse-config-rev: "2026-12-24-b276-dual"
     spec:
       # On timberback (B134 plan step 3, batch 2, 2026-11-16): stateless, meshed, reached by ClusterIP / ingress
       # (litellm's NodePort is externalTrafficPolicy Cluster, so 192.168.1.243:30400 still answers). The
@@ -140,6 +144,9 @@ spec:
       labels:
         app: langfuse-worker
         sidecar.istio.io/inject: "true"
+      annotations:
+        # Bump with a langfuse-config change (on web too) so Argo rolls both pods. B276.
+        weyland.lab/langfuse-config-rev: "2026-12-24-b276-dual"
     spec:
       containers:
         - name: langfuse-worker
