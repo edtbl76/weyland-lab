@@ -60,9 +60,22 @@ the meshed web pod in plaintext, bypassing the forward-auth'd ingress. No ingest
 
 ## LiteLLM → Langfuse emitter
 
-`litellm_settings.callbacks: ["prometheus", "langfuse"]` in `k8s/litellm/configmap.yaml` (callbacks **stack** — metrics
-+ traces both fire per request). Creds in `litellm-secrets`: `LANGFUSE_PUBLIC_KEY`, `LANGFUSE_SECRET_KEY`,
+`litellm_settings.callbacks: ["prometheus", "langfuse_otel"]` in `k8s/litellm/configmap.yaml` (callbacks **stack** —
+metrics + traces both fire per request). Creds in `litellm-secrets`: `LANGFUSE_PUBLIC_KEY`, `LANGFUSE_SECRET_KEY`,
 `LANGFUSE_HOST=http://langfuse.weyland.svc:3000`.
+
+`langfuse_otel` (B276, 2026-12-23) sends OTLP to `{LANGFUSE_HOST}/api/public/otel/v1/traces`. It replaced the
+`langfuse` callback (Python SDK 2.57, legacy `/api/public/ingestion`), which Langfuse v4's `events_only` mode rejects.
+How its traces differ from the old ones (live comparison on EMA-395):
+- each request is a GENERATION `litellm_request` plus a child SPAN `raw_gen_ai_request` (was one `litellm-acompletion`);
+- the observation's model is the **model group** (`wl-default`); the deployment that served it is attribute
+  `llm.model_name`;
+- the virtual-key alias is inside the JSON attribute `metadata` (`user_api_key_alias`);
+- output tokens are split into output + `output_reasoning_tokens`; no automatic `User-Agent:` tags.
+- **GOTCHA — environment.** LiteLLM's OTel exporter labels traces `production` by default. `deployment.yaml` sets
+  `default` (where every earlier LiteLLM trace is) with TWO variables: `LANGFUSE_TRACING_ENVIRONMENT` puts
+  `langfuse.environment` on the root span only, and `OTEL_ENVIRONMENT_NAME` sets the resource's
+  `deployment.environment`, which the child span falls back to. One alone leaves part of each trace in `production`.
 
 - **GOTCHA — `litellm-secrets` is cherry-picked, not blanket `envFrom`.** `bifrost-provider-keys` is injected wholesale
   via `envFrom secretRef`, but `litellm-secrets` keys are named individually as explicit `env: valueFrom secretKeyRef`

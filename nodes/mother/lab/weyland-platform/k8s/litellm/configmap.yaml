@@ -175,13 +175,13 @@ data:
           api_key: os.environ/BIFROST_REALM_VK
 
     litellm_settings:
-      # prometheus = metrics (spend/latency/errors); langfuse = per-request traces (prompt/response/tool tree,
-      # per-VK attribution). Callbacks stack — both fire per request. Langfuse creds via envFrom litellm-secrets
+      # prometheus = metrics (spend/latency/errors); langfuse_otel = per-request traces (prompt/response, per-VK
+      # attribution). Callbacks stack — both fire per request. Langfuse creds via explicit env from litellm-secrets
       # (LANGFUSE_PUBLIC_KEY/SECRET_KEY/HOST=in-cluster svc, bypassing the forward-auth'd ingress). B103.
-      # B276 (2026-12-23): moving to `langfuse_otel` (OTLP to {LANGFUSE_HOST}/api/public/otel/v1/traces), because
-      # Langfuse v4's events_only mode rejects `langfuse` (SDK 2.57, the legacy /api/public/ingestion). For one
-      # comparison window BOTH run, so one request yields a trace from each path; `langfuse` is removed after.
-      callbacks: ["prometheus", "langfuse", "langfuse_otel"]
+      # B276 (2026-12-23): `langfuse_otel` (OTLP to {LANGFUSE_HOST}/api/public/otel/v1/traces) replaced `langfuse`
+      # (SDK 2.57, the legacy /api/public/ingestion that Langfuse v4's events_only mode rejects). Both ran for one
+      # comparison request first (EMA-395); LANGFUSE_TRACING_ENVIRONMENT in deployment.yaml keeps env `default`.
+      callbacks: ["prometheus", "langfuse_otel"]
       require_auth_for_metrics_endpoint: false   # LAN-only scrape
       drop_params: true                          # tolerate params a given model doesn't support
 

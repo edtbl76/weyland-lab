@@ -24,7 +24,7 @@ spec:
       annotations:
         # LiteLLM reads configmap.yaml only at start. Bump this with a config change so Argo rolls the pod itself
         # (no hand `rollout restart`). 2026-10-22: B222 wl-judge -> qwen3:14b, new wl-local lane.
-        weyland.lab/litellm-config-rev: "2026-12-23-b276-langfuse-otel-compare"
+        weyland.lab/litellm-config-rev: "2026-12-23-b276-langfuse-otel-only"
     spec:
       # On timberback (B134 plan step 3, batch 2, 2026-11-16): stateless, meshed, reached by ClusterIP / ingress
       # (litellm's NodePort is externalTrafficPolicy Cluster, so 192.168.1.243:30400 still answers). The
@@ -108,6 +108,14 @@ spec:
                 secretKeyRef:
                   name: litellm-secrets
                   key: LANGFUSE_HOST
+            # B276 — `langfuse_otel` otherwise tags every trace `production` (LiteLLM's OTel resource default),
+            # splitting the history: every earlier LiteLLM trace is in Langfuse's `default` environment. BOTH are
+            # needed: the first sets `langfuse.environment` on the root span only; the second sets the resource's
+            # `deployment.environment`, which the child span `raw_gen_ai_request` falls back to.
+            - name: LANGFUSE_TRACING_ENVIRONMENT
+              value: "default"
+            - name: OTEL_ENVIRONMENT_NAME
+              value: "default"
           volumeMounts:
             - name: config
               mountPath: /etc/litellm
