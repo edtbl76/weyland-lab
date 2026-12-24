@@ -365,11 +365,28 @@ def _langfuse_prompts(api: _Api, token: str) -> tuple[int, int]:
     raise RuntimeError(f"prompts_more_than_{MAX_PAGES}_pages")
 
 
+def _langfuse_root_observations(api: _Api, token: str) -> int:
+    """One project's root observations, from Metrics API v2 (needs LANGFUSE_MIGRATION_V4_ALLOW_PREVIEW_OPT_IN, which
+    the rehearsal takes from live's ConfigMap). Its reply is `{"data": [{"count_count": N}]}`, N = 0 when empty
+    (live 4.95.0, 2026-12-24); any other shape is an error, never zero."""
+    query = {"view": "observations", "metrics": [{"measure": "count", "aggregation": "count"}], "dimensions": [],
+             "filters": [{"column": "isRootObservation", "operator": "=", "value": True, "type": "boolean"}],
+             "fromTimestamp": "2020-01-01T00:00:00Z",
+             "toTimestamp": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() + 86400))}
+    rows = (api.get("/api/public/v2/metrics?query=" + urllib.parse.quote(json.dumps(query)), token=token) or {})
+    count = (rows.get("data") or [{}])[0].get("count_count")
+    if count is None:
+        raise RuntimeError("langfuse_metrics_v2_returned_no_root_observation_count")
+    return int(count)
+
+
 def langfuse(api: _Api) -> dict:
     """lines: a public key then its secret key, per project. Each pair the restored database holds (its secret is
     checked against the hash salted with SALT) reaches its project's prompts, LLM connections and traces (B272: the
-    traces come from ClickHouse, so they prove the restored ClickHouse is the one Langfuse serves; totalItems equals
-    `count() FROM traces FINAL WHERE is_deleted = 0` per project, checked on live 2026-12-21)."""
+    traces come from ClickHouse, so they prove the restored ClickHouse is the one Langfuse serves). B276: a trace is a
+    root observation of the v4 data model, counted by Metrics API v2; it equals
+    `countIf(parent_span_id = '') FROM events_full FINAL` per project (checked on live 2026-12-24). v1 /traces reads
+    the legacy table, which stops growing once Langfuse writes events only."""
     if len(api.lines) % 2:
         raise RuntimeError("langfuse_needs_public_and_secret_key_lines_in_pairs")
     api.scheme = BASIC
@@ -388,7 +405,7 @@ def langfuse(api: _Api) -> dict:
         names, versions = names + n, versions + v
         meta = (api.get("/api/public/llm-connections?limit=100", token=token) or {}).get("meta") or {}
         connections += int(meta.get("totalItems") or 0)
-        traces += int(((api.get("/api/public/traces?limit=1", token=token) or {}).get("meta") or {}).get("totalItems") or 0)
+        traces += _langfuse_root_observations(api, token)
     return {"keypairs": len(api.lines) // 2, "accepted": accepted, "projects": len(projects),
             "prompt_names": names, "prompt_versions": versions, "llm_connections": connections, "traces": traces}
 

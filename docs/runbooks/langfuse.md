@@ -189,9 +189,16 @@ kubectl -n weyland create job --from=cronjob/langfuse-clickhouse-backup langfuse
 kubectl -n weyland logs job/langfuse-clickhouse-backup-manual -c backup
 ```
 
-Expect `backup OK name=<ts> entries=<n> bytes=<n> traces=<n> observations=<n>`; the `prune` container then prints
+Expect `backup OK name=<ts> entries=<n> bytes=<n> traces=<n> observations=<n> events_full=<n>` after about 9 minutes
+(1.13 GB since the v4 backfill tripled the data, B276); the `prune` container then prints
 `prune OK kept=<n> removed=<n> newest=<ts>`. Delete the manual Job when done
 (`kubectl -n weyland delete job langfuse-clickhouse-backup-manual`); the CronJob's own Jobs expire after 72 h.
+
+GOTCHA (B276, 2026-12-24): the backup is started `ASYNC` and its `system.backups` record polled. A synchronous BACKUP
+that ran ~7 minutes twice gave the client an empty reply although the server recorded `BACKUP_CREATED` (cause not
+found; not the client's 300 s `receive_timeout`). A `FAIL: ClickHouse did not confirm backup` with `BACKUP_CREATED` in
+`system.backups` is that symptom. MinIO's intermittent `IncompleteBody` S3 error (`BACKUP_FAILED`, code 499) is retried
+by the Job's `backoffLimit: 1`.
 
 **Restore live ClickHouse from a backup** (disaster only: it replaces live's traces, observations and scores with the
 backup's). Stop Langfuse first so nothing writes during the restore:
@@ -226,11 +233,15 @@ without a ClickHouse password (a throwaway literal). The `clickhouse-restore` in
 (`scripts/lib/pg-restore-sidecar/clickhouse-restore.sh`) restores the newest backup from the replica, reached by
 ClusterIP: the pod's one egress hole. Both project key pairs in `scripts/.env` (`LANGFUSE_*`, `LANGFUSE_DIFY_*`) must be
 accepted; projects, prompt names, prompt versions and LLM connections must equal the restored rows; and the traces the
-API serves (per project, `meta.totalItems`) must equal the restored `count() FROM traces FINAL WHERE is_deleted = 0` (the
-same number on live, checked 2026-12-21). Live is not asked: its API is behind Keycloak forward-auth. Expect
+API serves must equal the restored count. Since B276 a trace is a root observation of the v4 data model: the API side
+is Metrics API v2 (`view: observations`, `count`, filter `isRootObservation = true`, summed over the projects), and the
+restored side is `SELECT countIf(parent_span_id = '') FROM events_full FINAL` (the same number on live, checked
+2026-12-24). The newest backup must therefore hold `events_full`: one taken before the historic backfill fails with
+`the restored langfuse.events_full has no root observations`. Live is not asked: its API is behind Keycloak forward-auth. Expect
 `REHEARSAL OK app=langfuse dump=<file> keypairs=2 accepted=2 … traces=<n>` and exit 0; exit 1 is
 `REHEARSAL FAIL <step>: …`, exit 2 means it could not run. Two fail-closed checks: `--break` empties `api_keys` (no key
-is accepted), and `--break-objects` empties the restored traces after counting them (the API serves 0). Both must FAIL.
+is accepted), and `--break-objects` empties the restored `events_full` and `events_core` after counting them (Metrics
+v2 serves 0). Both must FAIL.
 About 5 minutes.
 
 ## Upgrade to v4 (B272, 2026-12-22)
@@ -288,7 +299,8 @@ Postgres from a dump taken on 4.82.0 or earlier first.
 
 The order: LiteLLM onto OTLP (done, § LiteLLM → Langfuse emitter), 4.95.0 in legacy mode, then `dual` with the
 historic backfill (about 3x the ClickHouse data on disk, about 1 GB here), then `events_only`. The cutover retires
-`/api/public/traces`, so the restore rehearsal's trace count moves to the Metrics API v2 first.
+`/api/public/traces`, so every reader of it moves to the v2 APIs first: the restore rehearsal's count to Metrics API
+v2, and the trace lookups in the Dify runbook to `/api/public/v2/observations?traceId=<id>` (both done in `dual`).
 
 **Upgrade to 4.95.0, legacy mode (2026-12-24).** 4.82.0 -> 4.95.0 adds 35 Postgres migrations; reviewed on EMA-395.
 The two that delete rows (`prevent_membership_role_assignment_drift`) would delete 0 here, counted on live first.
@@ -338,17 +350,35 @@ the same 7 LiteLLM traces were in `/api/public/traces` and in `events_full`.
 `LANGFUSE_BACKGROUND_MIGRATION_V4_ENABLE_HISTORIC_BACKFILL=true`, and `LANGFUSE_MIGRATION_V4_ALLOW_PREVIEW_OPT_IN=true`
 so the v2 APIs (Metrics v2, which the restore rehearsal moves to) and the UI's v4 toggle are on; bump the config-rev
 on both Deployments. The worker runs the five `20260701_v4_step_*` background migrations once, in order: root spans
-from traces, the observations rewrite into temporary `pid_tid` tables, the `events_full` backfill from observations and
-from dataset run items, then dropping the temporary tables. Watch them finish:
+from traces, the observations rewrite into a temporary `observations_pid_tid_sorting` table, the `events_full` backfill
+from observations and from dataset run items, then dropping the temporary table. Step 5 (the drop) waits for
+`LANGFUSE_BACKGROUND_MIGRATION_V4_DROP_PID_TID_SORTING_TABLES=true`, which keeps the table for forensics until the
+cutover is proven. Watch them finish:
 
 ```
 kubectl -n weyland exec deploy/weyland-postgres -- sh -c 'PGPASSWORD=$POSTGRES_PASSWORD psql -U ${POSTGRES_USER:-postgres} -d langfuse -At -c "SELECT name, locked_at IS NOT NULL AS running, finished_at, failed_at, left(failed_reason, 120), left(state::text, 120) FROM background_migrations WHERE name LIKE '"'"'20260701_v4_step_%'"'"' ORDER BY name"'
 ```
 
 Before the backfill each row reads `<name>|f||||{}`. `running` is `t` while the worker holds the lock and `state` shows
-its progress. Done when all five have `finished_at` and none `failed_at`, and the ClickHouse count above shows `events_full` at
-least `observations` + `traces` (each trace becomes a root span). The backfill costs about 3x the ClickHouse data on
-disk (about 1 GB here).
+its progress. Done when steps 1 to 4 have `finished_at` and none `failed_at` (the worker then logs `No background
+migrations to run`), and the ClickHouse count above shows `events_full` at least `observations` + `traces` (each trace
+becomes a root span). The backfill costs about 3x the ClickHouse data on disk (about 1 GB here). Proven 2026-12-24:
+steps 1 to 4 finished in 15 minutes; `events_full` 105256 rows (363 MiB) against 75105 observations and 30133 traces.
+
+GOTCHA (upstream bug langfuse/langfuse#20249, open): a trace ingested while `dual` was on but BEFORE the backfill ran
+already has its real root in `events_full`, and the backfill adds a second, synthetic one (`span_id = 't-<trace id>'`,
+`source = 'otel-backfill'`). Each such trace is counted twice by Metrics v2, so v2's root count exceeds v1's trace
+count. Here it was 9 traces (the dual window, 2026-12-24). Find them:
+
+```
+kubectl -n weyland get secret langfuse-secret -o go-template='{{.data.CLICKHOUSE_PASSWORD | base64decode}}' | kubectl -n data-mesh exec -i deploy/clickhouse -- sh -c "read -r p; for t in events_full events_core; do echo \"== \$t\"; clickhouse-client --password \"\$p\" -d langfuse -q \"SELECT project_id, span_id FROM \$t FINAL WHERE parent_span_id = '' AND span_id LIKE 't-%' AND source = 'otel-backfill' AND trace_id IN (SELECT trace_id FROM \$t FINAL WHERE parent_span_id = '' AND span_id NOT LIKE 't-%') FORMAT TSV\"; done"
+```
+
+Before deleting, check that no span has one of them as its parent (the backfill's other `t-` roots are the ONLY root of
+a legacy trace, with its observations under them; never delete those). Then delete exactly the listed
+`(project_id, span_id)` pairs from both tables with `ALTER TABLE <t> DELETE WHERE source = 'otel-backfill' AND
+parent_span_id = '' AND (project_id, span_id) IN (...)` and `--mutations_sync 2`, and recount: v4 roots equal v1 traces
+per project. Done 2026-12-24 (owner-approved; EMA-395): 9 rows from each table, then 30125 / 30125 and 8 / 8.
 
 ## Ops & security
 

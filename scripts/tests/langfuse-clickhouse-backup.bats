@@ -7,6 +7,11 @@
 #   a failed BACKUP                 -> the client echoes the WHOLE query, secret key in clear, on stderr; the server's
 #                                      own record (system.backups.error) shows it as '[HIDDEN]'
 #   mc ls <prefix>/                 -> "[date time UTC]     0B 20261221T000000Z/" per backup
+# B276 (2026-12-24): at 3x the data (the v4 backfill) a synchronous BACKUP ran ~7 minutes and the client twice got an
+# empty reply although the server recorded BACKUP_CREATED, so the backup is started ASYNC and its record polled.
+# Observed on live ClickHouse 26.8.59.11 the same day:
+#   BACKUP ... ASYNC FORMAT TSV     -> "<id>\tCREATING_BACKUP"
+#   system.backups while it runs    -> "CREATING_BACKUP\t0\t0\t", then "BACKUP_CREATED\t<entries>\t<bytes>\t"
 # The real run is recorded in docs/dr.md, row "Langfuse".
 
 setup() {
@@ -17,7 +22,7 @@ setup() {
   export S3_ENDPOINT=http://minio.test:9000 S3_BUCKET=langfuse S3_PREFIX=clickhouse-backup
   export S3_ACCESS_KEY=s3-key-not-real S3_SECRET_KEY=s3-secret-not-real
   export BACKUP_DATABASE=langfuse BACKUP_REQUIRE="traces observations" BACKUP_KEEP=3
-  export MC_CONFIG_DIR="$T/mc"
+  export MC_CONFIG_DIR="$T/mc" BACKUP_POLL_SECONDS=0
 
   cat > "$T/bin/clickhouse-client" <<'SH'
 #!/bin/sh
@@ -28,13 +33,17 @@ for a in "$@"; do [ "$prev" = "-q" ] && q="$a"; prev="$a"; done
 case "$q" in
   "SELECT count() FROM langfuse.traces"*) echo "${STUB_TRACES-30062}";;
   "SELECT count() FROM langfuse.observations"*) echo "${STUB_OBSERVATIONS-74787}";;
-  *"FROM system.backups"*) printf '%b' "${STUB_STATUS-BACKUP_CREATED\t19\t5614\t\n}";;
+  *"FROM system.backups"*)
+    n=$(($(cat "$STUB_DIR/polls" 2>/dev/null || echo 0) + 1)); echo "$n" > "$STUB_DIR/polls"
+    [ "$n" = "${STUB_POLL_FAILS_AT:-0}" ] && { echo "Code: 210. DB::NetException: Connection reset" >&2; exit 210; }
+    if [ "$n" -le "${STUB_CREATING_POLLS-2}" ]; then printf 'CREATING_BACKUP\t0\t0\t\n'
+    else printf '%b' "${STUB_STATUS-BACKUP_CREATED\t19\t5614\t\n}"; fi;;
   "")  stdin="$(cat)"; printf '%s\n' "$stdin" >> "$STUB_DIR/stdin"
        if [ -n "${STUB_BACKUP_FAILS:-}" ]; then
          echo "Code: 598. DB::Exception: Backup already exists. (query: $stdin)" >&2; exit 598
        fi
        id="$(printf '%s' "$stdin" | sed -n "s/.*SETTINGS id = '\([^']*\)'.*/\1/p")"
-       printf '%s\tBACKUP_CREATED\n' "${STUB_REPLY_ID-$id}";;
+       printf '%s\tCREATING_BACKUP\n' "${STUB_REPLY_ID-$id}";;
 esac
 exit 0
 SH
@@ -64,7 +73,8 @@ secrets_absent() { # nothing the job prints may carry a credential
   [[ "$output" =~ backup\ OK\ name=[0-9]{8}T[0-9]{6}Z\ entries=19\ bytes=5614\ traces=30062\ observations=74787 ]]
   secrets_absent
   grep -q "BACKUP DATABASE langfuse TO S3('http://minio.test:9000/langfuse/clickhouse-backup/" "$T/stdin"
-  grep -qE "SETTINGS id = 'langfuse-[0-9]{8}T[0-9]{6}Z-[0-9a-f]{8}'" "$T/stdin"
+  grep -qE "SETTINGS id = 'langfuse-[0-9]{8}T[0-9]{6}Z-[0-9a-f]{8}' ASYNC FORMAT TSV" "$T/stdin"
+  [ "$(cat "$T/polls")" -eq 3 ]   # polled through two CREATING_BACKUP records to the created one
   ! grep -q "s3-secret-not-real" "$T/calls"   # the S3 secret goes on stdin, never on a command line
 }
 
@@ -107,6 +117,20 @@ secrets_absent() { # nothing the job prints may carry a credential
   STUB_STATUS='' run bash "$SCRIPT" backup
   [ "$status" -eq 2 ]
   [[ "$output" == *"FAIL: backup status (none)"* ]]
+}
+
+@test "backup: a backup still creating after the last poll is a failure, not a pass" {
+  STUB_CREATING_POLLS=999 BACKUP_POLLS=4 run bash "$SCRIPT" backup
+  [ "$status" -eq 2 ]
+  [[ "$output" == *"FAIL: backup "*" still CREATING_BACKUP after 4 polls"* ]]
+  [ "$(cat "$T/polls")" -eq 4 ]
+}
+
+@test "backup: a poll that fails (ClickHouse briefly unreachable) is polled again, not read as no record" {
+  STUB_POLL_FAILS_AT=2 run bash "$SCRIPT" backup
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"backup OK name="*" entries=19 "* ]]
+  secrets_absent
 }
 
 @test "backup: a created backup with no entries is not a pass" {
@@ -166,15 +190,18 @@ secrets_absent() { # nothing the job prints may carry a credential
   cmp "$BATS_TEST_TMPDIR/embedded.sh" "$SCRIPT"
 }
 
-@test "the CronJob backs up before it prunes, keeps 7, and requires traces + observations" {
+@test "the CronJob backs up before it prunes, keeps 7, and requires traces + observations + events_full" {
   M="$BATS_TEST_DIRNAME/../../nodes/mother/lab/weyland-platform/k8s/langfuse/clickhouse-backup.yaml"
   init_line=$(grep -n '^          initContainers:' "$M" | cut -d: -f1)
   backup_line=$(grep -n 'langfuse-clickhouse-backup.sh", "backup"' "$M" | cut -d: -f1)
   main_line=$(grep -n '^          containers:' "$M" | cut -d: -f1)
   prune_line=$(grep -n 'langfuse-clickhouse-backup.sh", "prune"' "$M" | cut -d: -f1)
-  [ -n "$init_line" ] && [ "$init_line" -lt "$backup_line" ] && [ "$backup_line" -lt "$main_line" ] && [ "$main_line" -lt "$prune_line" ]
+  [ -n "$init_line" ]   # one check per line: a failure on the left of && never fails a bats test
+  [ "$init_line" -lt "$backup_line" ]
+  [ "$backup_line" -lt "$main_line" ]
+  [ "$main_line" -lt "$prune_line" ]
   grep -q 'name: BACKUP_KEEP, value: "7"' "$M"
-  grep -q 'name: BACKUP_REQUIRE, value: "traces observations"' "$M"
+  grep -q 'name: BACKUP_REQUIRE, value: "traces observations events_full"' "$M"   # events_full: v4 (B276)
   grep -q 'schedule: "42 23 \* \* \*"' "$M"
 }
 

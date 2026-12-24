@@ -5,6 +5,8 @@
 # clickhouse-client; its replies are ClickHouse 24.8.14.39's, observed on rogueone 2026-12-21:
 #   SELECT max(_path) FROM s3('.../*/.backup', ...)   -> "langfuse/clickhouse-backup/20261221T204037Z/.backup"
 #   RESTORE ... SETTINGS id = 'x' FORMAT TSV           -> "x\tRESTORED"
+# B276 (2026-12-24): a trace is a root observation of the v4 data model, so the count is events_full's roots (live:
+# 30133 over both projects = Metrics API v2), and --break-objects empties events_full and events_core, which v2 reads.
 
 setup() {
   T="$BATS_TEST_TMPDIR"; mkdir -p "$T/bin"
@@ -25,9 +27,9 @@ case "$q" in
     if [ -n "${STUB_RESTORE_FAILS:-}" ]; then echo "Code: 499. S3 error (query: $q)" >&2; exit 499; fi
     id="$(printf '%s' "$q" | sed -n "s/.*SETTINGS id = '\([^']*\)'.*/\1/p")"; printf '%s\tRESTORED\n' "$id";;
   *"FROM system.backups"*) printf 'RESTORE_FAILED\tCode: 499. S3 error with key [HIDDEN], Stack trace (when copying)\n';;
-  *"FROM langfuse.traces FINAL"*) echo "${STUB_TRACES-30062}";;
-  *"FROM langfuse.observations"*) echo "74787";;
-  "TRUNCATE TABLE langfuse.traces"*) :;;
+  *"countIf(parent_span_id = '') FROM langfuse.events_full FINAL"*) echo "${STUB_TRACES-30133}";;
+  *"count() FROM langfuse.events_full FINAL"*) echo "105247";;
+  "TRUNCATE TABLE langfuse.events_full"*|"TRUNCATE TABLE langfuse.events_core"*) :;;
 esac
 exit 0
 SH
@@ -37,7 +39,7 @@ SH
 @test "restores the newest backup and prints the counts the restored Langfuse must serve" {
   run sh "$SCRIPT"
   [ "$status" -eq 0 ]
-  [[ "$output" == *"clickhouse: backup=20261221T234200Z traces=30062 observations=74787"* ]]
+  [[ "$output" == *"clickhouse: backup=20261221T234200Z traces=30133 events=105247"* ]]
   grep -q "RESTORE DATABASE langfuse FROM S3('http://10.0.0.9:9000/langfuse/clickhouse-backup/20261221T234200Z'" "$T/queries"
   grep -q "^DROP DATABASE IF EXISTS langfuse" "$T/queries"   # the empty one the image made at start
   [[ "$output" != *"replica-secret-not-real"* ]]
@@ -59,18 +61,21 @@ SH
   [[ "$output" != *"Stack trace"* ]]
 }
 
-@test "a restored database with no traces is not a restore" {
+@test "a restored database with no root observations is not a restore" {
   STUB_TRACES=0 run sh "$SCRIPT"
   [ "$status" -eq 1 ]
-  [[ "$output" == *"clickhouse: error=the restored langfuse.traces is empty"* ]]
+  [[ "$output" == *"clickhouse: error=the restored langfuse.events_full has no root observations"* ]]
 }
 
-@test "BREAK_TRACES empties the restored traces AFTER counting them, so the rehearsal must FAIL" {
+@test "BREAK_TRACES empties the restored v4 events AFTER counting them, so the rehearsal must FAIL" {
   BREAK_TRACES=1 run sh "$SCRIPT"
   [ "$status" -eq 0 ]
-  [[ "$output" == *"clickhouse: backup=20261221T234200Z traces=30062"* ]]
-  [[ "$output" == *"--break-objects: ran (langfuse.traces truncated)"* ]]
-  count_line=$(grep -n "FROM langfuse.traces FINAL" "$T/queries" | head -1 | cut -d: -f1)
-  trunc_line=$(grep -n "^TRUNCATE TABLE langfuse.traces" "$T/queries" | cut -d: -f1)
-  [ "$count_line" -lt "$trunc_line" ]
+  [[ "$output" == *"clickhouse: backup=20261221T234200Z traces=30133"* ]]
+  [[ "$output" == *"--break-objects: ran (langfuse.events_full and langfuse.events_core truncated)"* ]]
+  count_line=$(grep -n "countIf(parent_span_id = '') FROM langfuse.events_full FINAL" "$T/queries" | head -1 | cut -d: -f1)
+  for t in events_full events_core; do
+    trunc_line=$(grep -n "^TRUNCATE TABLE langfuse.$t" "$T/queries" | cut -d: -f1)
+    [ -n "$trunc_line" ]   # its own line: a failure on the left of && never fails a bats test
+    [ "$count_line" -lt "$trunc_line" ]
+  done
 }

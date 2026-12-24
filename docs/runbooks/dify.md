@@ -104,7 +104,8 @@ which Argo CD does not sync.
     (`wl-local`) and `answer_Answer`. The switch went through the console API the UI calls
     (`POST /console/api/apps/<id>/trace-config`, then `POST /console/api/apps/<id>/trace`), run inside `dify-api`.
     The smoke deletes its conversation, so that trace was found by a window starting at the run and then read by id.
-  - **Finding a trace:** look it up by id, `GET /api/public/traces/<message id without dashes>`, with the `dify`
+  - **Finding a trace:** look it up by id, `GET /api/public/v2/observations?traceId=<message id without dashes>`
+    (Langfuse's v4 data model, B276; the root is the `workflow` observation, the one with no parent), with the `dify`
     project's keys, from inside the cluster (`langfuse.weyland.svc.cluster.local:3000`; the LAN URL is behind
     forward-auth). Never through a time window alone: a wrong window looks just like a dropped trace. A missing trace
     shows in the worker log: `tasks.trace_delivery_task.deliver_trace_event`, then the export's HTTP status.

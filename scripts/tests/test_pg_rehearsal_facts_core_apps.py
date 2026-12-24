@@ -145,10 +145,20 @@ def test_glitchtip_dsn_key_unknown_to_the_restored_db_lowers_accepted():
 LF_PROJECTS = {LF_PAIRS[0]: ("p1", "weyland-platform"), LF_PAIRS[1]: ("p2", "dify")}
 
 
-LF_TRACES = {"p1": 30058, "p2": 4}   # live's per-project totals, 2026-12-21 (= traces FINAL, is_deleted = 0)
+LF_TRACES = {"p1": 30125, "p2": 8}   # live's root observations per project, 2026-12-24 (Metrics v2 = events_full)
+LF_V3_TRACES = {"p1": 30058, "p2": 4}   # the legacy traces table, which stops growing at events_only (B276)
 
 
-def _langfuse(pairs=None, prompts=150, traces=None):
+def _metrics_query(path):
+    """The Metrics v2 query a request carries, or None when it is not a count of root observations."""
+    q = json.loads(urllib.parse.parse_qs(urllib.parse.urlsplit(path).query)["query"][0])
+    roots = {"column": "isRootObservation", "operator": "=", "value": True, "type": "boolean"}
+    ok = q.get("view") == "observations" and roots in q.get("filters", []) \
+        and {"measure": "count", "aggregation": "count"} in q.get("metrics", [])
+    return q if ok else None
+
+
+def _langfuse(pairs=None, prompts=150, traces=None, metrics_reply=None):
     traces = LF_TRACES if traces is None else traces
     pairs = LF_PROJECTS if pairs is None else pairs
 
@@ -174,8 +184,14 @@ def _langfuse(pairs=None, prompts=150, traces=None):
             pages = -(-n // limit)
             return 200, {"data": rows[(page - 1) * limit: page * limit],
                          "meta": {"page": page, "limit": limit, "totalPages": pages, "totalItems": n}}
-        if path.startswith("/api/public/traces"):   # live v3's shape: meta.totalItems is the project's total
-            n = traces.get(pid, 0)
+        if path.startswith("/api/public/v2/metrics"):   # live 4.95.0's shape, observed 2026-12-24 (0 when empty)
+            if _metrics_query(path) is None:
+                return 400, {"message": "not a count of root observations"}
+            if metrics_reply is not None:
+                return 200, metrics_reply
+            return 200, {"data": [{"count_count": traces.get(pid, 0)}]}
+        if path.startswith("/api/public/traces"):   # v1 reads the legacy table: stale once v4 is the model
+            n = LF_V3_TRACES.get(pid, 0) if traces else 0
             return 200, {"data": [{"id": "t1"}] if n else [],
                          "meta": {"page": 1, "limit": 1, "totalItems": n, "totalPages": n}}
         if path.startswith("/api/public/llm-connections"):
@@ -204,7 +220,7 @@ def test_langfuse_each_key_pair_is_accepted_and_reaches_its_project():
     assert kv["prompt_names"] == "150"  # across pages of 100
     assert kv["prompt_versions"] == "151"
     assert kv["llm_connections"] == "1"
-    assert kv["traces"] == "30062"  # summed over the projects, B272: the traces the restored ClickHouse serves
+    assert kv["traces"] == "30133"  # root observations summed over the projects (B276: Metrics v2, the v4 model)
     for pk, sk in LF_PAIRS:
         assert pk not in out and sk not in out
 
@@ -227,7 +243,7 @@ def test_langfuse_traces_count_only_the_projects_whose_key_was_accepted():
         _, out = _run("langfuse", url, _lf_lines())
     finally:
         srv.shutdown()
-    assert _kv(out)["traces"] == "30058"
+    assert _kv(out)["traces"] == "30125"
 
 
 def test_langfuse_an_empty_clickhouse_serves_zero_traces():
@@ -237,6 +253,16 @@ def test_langfuse_an_empty_clickhouse_serves_zero_traces():
     finally:
         srv.shutdown()
     assert _kv(out)["traces"] == "0"
+
+
+def test_langfuse_a_metrics_reply_without_a_count_is_an_error_not_zero():
+    for reply in ({"data": [{}]}, {"data": []}, {}):
+        srv, url = _langfuse(metrics_reply=reply)
+        try:
+            _, out = _run("langfuse", url, _lf_lines())
+        finally:
+            srv.shutdown()
+        assert out.startswith("facts: error="), (reply, out)
 
 
 def test_langfuse_odd_number_of_key_lines_is_an_error():

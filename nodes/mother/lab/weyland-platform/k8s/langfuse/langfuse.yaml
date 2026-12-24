@@ -52,8 +52,8 @@ data:
   LANGFUSE_LLM_CONNECTION_WHITELISTED_HOST: litellm.weyland.svc.cluster.local
   LANGFUSE_LLM_CONNECTION_WHITELISTED_IP_SEGMENTS: "10.0.0.0/8"
   # --- v4 migration: DUAL write (B276, EMA-395; docs/runbooks/langfuse.md § The new data model) ---
-  # Every write lands in both the v3 tables and v4's `events` tables, so v3's ingestion and read paths (and the
-  # /api/public/traces the restore rehearsal counts with) keep working while the new model fills. Order: legacy
+  # Every write lands in both the v3 tables and v4's `events` tables, so v3's ingestion and read paths keep working
+  # while the new model fills (the restore rehearsal already counts v4: Metrics API v2 root observations). Order: legacy
   # (B272) -> dual -> the historic backfill (this; dual was proven writing first) -> events_only. Past 4.82.0 a rollback
   # needs the Postgres dump taken on 4.82.0 (weyland-all-20261224.sql.gz) — the 4.95.0 schema migrations are one-way.
   # These four are transition settings Langfuse removes in a later major. A change here must also bump

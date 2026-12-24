@@ -24,7 +24,7 @@ case "$*" in
       "RESTORE DATABASE"*) [ -n "${STUB_RESTORE_FAILS:-}" ] && { echo "Code: 499 (query: $q)" >&2; exit 1; }
         id="$(printf '%s' "$q" | sed -n "s/.*SETTINGS id = '\([^']*\)'.*/\1/p")"; printf '%s\tRESTORED\n' "$id";;
       *"FROM system.backups"*) printf 'RESTORE_FAILED\tCode: 499. key [HIDDEN], Stack trace (x)\n';;
-      *"traces FINAL"*) echo "${STUB_TRACES-30062}";;
+      *"countIf(parent_span_id = '') FROM langfuse.events_full FINAL"*) echo "${STUB_TRACES-30133}";;   # B276: v4 roots
     esac;;
 esac
 exit 0
@@ -49,7 +49,7 @@ SH
 @test "restores the newest backup into live, confirms it, and prints the restored traces, never a secret" {
   run bash "$SCRIPT" --yes
   [ "$status" -eq 0 ]
-  [[ "$output" == *"restore OK backup=20261221T234200Z traces=30062"* ]]
+  [[ "$output" == *"restore OK backup=20261221T234200Z traces=30133"* ]]
   grep -q "^DROP DATABASE IF EXISTS langfuse SYNC" "$T/queries"
   grep -q "RESTORE DATABASE langfuse FROM S3('http://minio.minio.svc:9000/langfuse/clickhouse-backup/20261221T234200Z'" "$T/queries"
   [[ "$output" != *"not-real"* ]]
@@ -77,8 +77,8 @@ SH
   ! grep -q "DROP DATABASE" "$T/queries"
 }
 
-@test "restored traces that are empty are a failure" {
+@test "a restored events_full with no root observations is a failure" {
   STUB_TRACES=0 run bash "$SCRIPT" --yes
   [ "$status" -eq 1 ]
-  [[ "$output" == *"FAIL: the restored langfuse.traces is empty"* ]]
+  [[ "$output" == *"FAIL: the restored langfuse.events_full has no root observations"* ]]
 }

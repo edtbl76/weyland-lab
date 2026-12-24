@@ -46,7 +46,9 @@ if [ "$reply" != "$(printf '%s\tRESTORED' "$id")" ]; then
   row="$(ch -q "SELECT status, error FROM system.backups WHERE id = '$id' FORMAT TSV" 2>/dev/null | head -1 || true)"
   fail "restore $(cut -f1 <<<"$row"): $(cut -f2 <<<"$row" | sed 's/, Stack trace.*//; s/\\n.*//' | cut -c1-300)"
 fi
-traces="$(ch -q "SELECT count() FROM langfuse.traces FINAL WHERE is_deleted = 0" 2>/dev/null || true)"
-[[ "$traces" =~ ^[0-9]+$ ]] || fail "could not count the restored langfuse.traces"
-[ "$traces" -gt 0 ] || fail "the restored langfuse.traces is empty"
+# A trace is a root observation of the v4 data model (B276): what Metrics API v2 counts, and what Langfuse serves once
+# it writes events only (the legacy traces table stops growing then).
+traces="$(ch -q "SELECT countIf(parent_span_id = '') FROM langfuse.events_full FINAL" 2>/dev/null || true)"
+[[ "$traces" =~ ^[0-9]+$ ]] || fail "could not count the root observations in the restored langfuse.events_full"
+[ "$traces" -gt 0 ] || fail "the restored langfuse.events_full has no root observations"
 echo "restore OK backup=${want} traces=${traces}"

@@ -4,8 +4,10 @@
 # Langfuse starts. It restores database $DATABASE from the NEWEST complete backup (a `.backup` metadata file, written
 # last) under s3://$S3_BUCKET/$S3_PREFIX/ in the MinIO REPLICA on timberback, the copy that survives losing mother, and
 # prints the line the rehearsal compares the restored Langfuse's API against:
-#   clickhouse: backup=<name> traces=<count() FINAL, is_deleted = 0: what Langfuse's API counts> observations=<rows>
-# BREAK_TRACES=1 (--break-objects) then empties the restored traces, so the API serves 0 against that count: FAIL.
+#   clickhouse: backup=<name> traces=<root observations of events_full FINAL: what Metrics API v2 counts> events=<rows>
+# A trace is a root observation of Langfuse's v4 data model (B276, 2026-12-24); the legacy traces table stops growing
+# once Langfuse writes events only. BREAK_TRACES=1 (--break-objects) then empties events_full and events_core, the
+# tables Metrics v2 reads, so the API serves 0 against that count: FAIL.
 # Statements carrying the key go on stdin, and the client's stderr is dropped (it echoes a failed statement, key
 # included); errors come from system.backups, which masks the key. Exit 0 restored, 1 not (the line says why).
 set -u
@@ -28,13 +30,15 @@ if [ "$reply" != "$(printf '%s\tRESTORED' "$id")" ]; then
   fail "restore $(printf '%s' "$row" | cut -f1): $(printf '%s' "$row" | cut -f2 | sed 's/, Stack trace.*//; s/\\n.*//' | cut -c1-300)"
 fi
 
-traces="$(ch -q "SELECT count() FROM $DATABASE.traces FINAL WHERE is_deleted = 0" 2>/dev/null)"
-observations="$(ch -q "SELECT count() FROM $DATABASE.observations" 2>/dev/null)"
-case "$traces" in ''|*[!0-9]*) fail "could not count the restored $DATABASE.traces" ;; esac
-[ "$traces" -gt 0 ] || fail "the restored $DATABASE.traces is empty: a match on zero proves nothing"
-say "backup=$newest traces=$traces observations=${observations:-unknown}"
+traces="$(ch -q "SELECT countIf(parent_span_id = '') FROM $DATABASE.events_full FINAL" 2>/dev/null)"
+events="$(ch -q "SELECT count() FROM $DATABASE.events_full FINAL" 2>/dev/null)"
+case "$traces" in ''|*[!0-9]*) fail "could not count the root observations in the restored $DATABASE.events_full" ;; esac
+[ "$traces" -gt 0 ] || fail "the restored $DATABASE.events_full has no root observations: a match on zero proves nothing"
+say "backup=$newest traces=$traces events=${events:-unknown}"
 
 if [ "${BREAK_TRACES:-0}" = 1 ]; then
-  ch -q "TRUNCATE TABLE $DATABASE.traces" >/dev/null 2>&1 || fail "--break-objects could not empty $DATABASE.traces"
-  echo "--break-objects: ran ($DATABASE.traces truncated)"
+  for t in events_full events_core; do
+    ch -q "TRUNCATE TABLE $DATABASE.$t" >/dev/null 2>&1 || fail "--break-objects could not empty $DATABASE.$t"
+  done
+  echo "--break-objects: ran ($DATABASE.events_full and $DATABASE.events_core truncated)"
 fi
