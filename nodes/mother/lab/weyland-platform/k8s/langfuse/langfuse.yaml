@@ -54,14 +54,14 @@ data:
   # --- v4 migration: DUAL write (B276, EMA-395; docs/runbooks/langfuse.md § The new data model) ---
   # Every write lands in both the v3 tables and v4's `events` tables, so v3's ingestion and read paths (and the
   # /api/public/traces the restore rehearsal counts with) keep working while the new model fills. Order: legacy
-  # (B272) -> dual (this) -> the historic backfill, once dual is proven writing -> events_only. Past 4.82.0 a rollback
+  # (B272) -> dual -> the historic backfill (this; dual was proven writing first) -> events_only. Past 4.82.0 a rollback
   # needs the Postgres dump taken on 4.82.0 (weyland-all-20261224.sql.gz) — the 4.95.0 schema migrations are one-way.
   # These four are transition settings Langfuse removes in a later major. A change here must also bump
   # `weyland.lab/langfuse-config-rev` on BOTH Deployments below: env is read at boot, and envFrom does not roll pods.
   LANGFUSE_MIGRATION_V4_WRITE_MODE: dual
   LANGFUSE_MIGRATION_V4_NATIVE_OTEL_BEHAVIOUR: dual_write
-  LANGFUSE_MIGRATION_V4_ALLOW_PREVIEW_OPT_IN: "false"               # v4 read paths (UI toggle, v2 APIs) stay off for now
-  LANGFUSE_BACKGROUND_MIGRATION_V4_ENABLE_HISTORIC_BACKFILL: "false" # it runs once; only after dual write is proven
+  LANGFUSE_MIGRATION_V4_ALLOW_PREVIEW_OPT_IN: "true"                # v4 read paths on: the v2 APIs the readers move to (Metrics v2), and the UI toggle
+  LANGFUSE_BACKGROUND_MIGRATION_V4_ENABLE_HISTORIC_BACKFILL: "true"  # runs once (the five 20260701_v4_step_* migrations); dual was proven first
 ---
 apiVersion: apps/v1
 kind: Deployment
@@ -86,7 +86,7 @@ spec:
         # web migrates on boot → hold the app until the sidecar is ready so Prisma's first Postgres dial is meshed
         proxy.istio.io/config: '{"holdApplicationUntilProxyStarts": true}'
         # Bump with a langfuse-config change (on the worker too) so Argo rolls both pods. B276.
-        weyland.lab/langfuse-config-rev: "2026-12-24-b276-dual"
+        weyland.lab/langfuse-config-rev: "2026-12-24-b276-dual-backfill"
     spec:
       # On timberback (B134 plan step 3, batch 2, 2026-11-16): stateless, meshed, reached by ClusterIP / ingress
       # (litellm's NodePort is externalTrafficPolicy Cluster, so 192.168.1.243:30400 still answers). The
@@ -146,7 +146,7 @@ spec:
         sidecar.istio.io/inject: "true"
       annotations:
         # Bump with a langfuse-config change (on web too) so Argo rolls both pods. B276.
-        weyland.lab/langfuse-config-rev: "2026-12-24-b276-dual"
+        weyland.lab/langfuse-config-rev: "2026-12-24-b276-dual-backfill"
     spec:
       containers:
         - name: langfuse-worker

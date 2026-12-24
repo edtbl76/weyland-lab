@@ -331,6 +331,25 @@ one without it lags up to 15 minutes):
 kubectl -n weyland get secret langfuse-secret -o go-template='{{.data.CLICKHOUSE_PASSWORD | base64decode}}' | kubectl -n data-mesh exec -i deploy/clickhouse -- sh -c "read -r p; clickhouse-client --password \"\$p\" -d langfuse -q \"SELECT name, total_rows FROM system.tables WHERE database='langfuse' AND name IN ('events_full','events_core','observations','traces') ORDER BY name FORMAT TSV\""
 ```
 
+Proven 2026-12-24: both tables went from 0 to 18 rows within a minute of a `dify-smoke` and five LiteLLM calls, and
+the same 7 LiteLLM traces were in `/api/public/traces` and in `events_full`.
+
+**Run the historic backfill** (only once `dual` is proven). Set
+`LANGFUSE_BACKGROUND_MIGRATION_V4_ENABLE_HISTORIC_BACKFILL=true`, and `LANGFUSE_MIGRATION_V4_ALLOW_PREVIEW_OPT_IN=true`
+so the v2 APIs (Metrics v2, which the restore rehearsal moves to) and the UI's v4 toggle are on; bump the config-rev
+on both Deployments. The worker runs the five `20260701_v4_step_*` background migrations once, in order: root spans
+from traces, the observations rewrite into temporary `pid_tid` tables, the `events_full` backfill from observations and
+from dataset run items, then dropping the temporary tables. Watch them finish:
+
+```
+kubectl -n weyland exec deploy/weyland-postgres -- sh -c 'PGPASSWORD=$POSTGRES_PASSWORD psql -U ${POSTGRES_USER:-postgres} -d langfuse -At -c "SELECT name, locked_at IS NOT NULL AS running, finished_at, failed_at, left(failed_reason, 120), left(state::text, 120) FROM background_migrations WHERE name LIKE '"'"'20260701_v4_step_%'"'"' ORDER BY name"'
+```
+
+Before the backfill each row reads `<name>|f||||{}`. `running` is `t` while the worker holds the lock and `state` shows
+its progress. Done when all five have `finished_at` and none `failed_at`, and the ClickHouse count above shows `events_full` at
+least `observations` + `traces` (each trace becomes a root span). The backfill costs about 3x the ClickHouse data on
+disk (about 1 GB here).
+
 ## Ops & security
 
 - **Uptime Kuma monitor** (manual UI step — monitors are UI-managed): add `langfuse.weyland.lab` to the board.
