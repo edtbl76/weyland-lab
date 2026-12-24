@@ -54,7 +54,7 @@ data:
   # --- v4 migration: LEGACY mode (B272, 2026-12-22; docs/runbooks/langfuse.md § Upgrade to v4) ---
   # v4 with v3's ingestion and read paths unchanged; the /api/public/traces the restore rehearsal counts with is a v3
   # path. B276 (EMA-395) moves off it in steps: LiteLLM already sends OTLP (`langfuse_otel`), then dual, then
-  # events_only. Past 4.82.0 a rollback needs the Postgres dump taken on 4.82.0 (weyland-all-20261223.sql.gz) — the
+  # events_only. Past 4.82.0 a rollback needs the Postgres dump taken on 4.82.0 (weyland-all-20261224.sql.gz) — the
   # 4.95.0 schema migrations are one-way. These four are transition settings Langfuse removes in a later major.
   LANGFUSE_MIGRATION_V4_WRITE_MODE: legacy
   LANGFUSE_MIGRATION_V4_NATIVE_OTEL_BEHAVIOUR: dual_write

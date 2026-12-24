@@ -299,8 +299,20 @@ The two that delete rows (`prevent_membership_role_assignment_drift`) would dele
 
 3. A fresh ClickHouse backup, then pin web and worker to 4.95.0 by digest in `k8s/langfuse/langfuse.yaml`.
 
-**Rolling back from 4.95.0** needs `weyland-all-20261223.sql.gz`, the last dump taken on 4.82.0: the 4.95.0
-migrations are one-way. The nightly rotation keeps 7 dumps, so that file is gone after about 2026-12-30.
+**Rolling back from 4.95.0** needs `weyland-all-20261224.sql.gz`, the last dump taken on 4.82.0 (the nightly at
+04:34 UTC; 4.95.0 started at about 04:49): the 4.95.0 migrations are one-way. The nightly rotation keeps 7 dumps,
+so that file is gone after about 2026-12-31.
+
+**Verified on 2026-12-24, after the rollout:**
+- Health reports `{"status":"OK","version":"4.95.0"}`. Prisma applied every migration (520 finished, none failed),
+  and the ClickHouse schema is at version 61 (was 56), not dirty.
+- The worker's health (`/api/health?failIfEventPropagationStuck=true`, port **3000** here, from inside the worker
+  pod) returns 200 with `eventPropagation.enabled:false`, as legacy mode should.
+- The public API serves the same 30,109 traces and 7,350 scores in the LiteLLM project.
+- A LiteLLM call appeared as one `litellm_request` trace, in environment `default`, within 5 seconds.
+- `dify-smoke: OK`, and the `dify` project holds its `workflow` trace with `start_Start`, `llm_LLM` and `answer_Answer`.
+- The restore rehearsal passes on the live 4.95.0 image (`REHEARSAL OK … traces=30109`), and `--break-objects` fails as
+  it must (`REHEARSAL FAIL facts: traces restored=0 dump=30109`).
 
 ## Ops & security
 
