@@ -32,13 +32,16 @@ kubectl -n weyland exec deploy/dagster-user-code -- python -c "import os,httpx; 
 ```
 ```
 kubectl -n weyland exec deploy/dagster-user-code -- python -c "
-import os,httpx
-from collections import Counter
+import os,json,httpx,datetime as d
 h=os.environ['LANGFUSE_HOST'].rstrip('/'); a=(os.environ['LANGFUSE_PUBLIC_KEY'],os.environ['LANGFUSE_SECRET_KEY'])
-s=httpx.get(h+'/api/public/v2/scores',auth=a,params={'limit':40},timeout=20).json().get('data',[])
-print(dict(Counter(x.get('name') for x in s)))
+now=d.datetime.now(d.timezone.utc)
+q={'view':'scores-numeric','dimensions':[{'field':'name'}],'metrics':[{'measure':'count','aggregation':'count'}],'fromTimestamp':(now-d.timedelta(hours=1)).isoformat(),'toTimestamp':now.isoformat()}
+print({x['name']:x['count_count'] for x in httpx.get(h+'/api/public/v2/metrics',auth=a,params={'query':json.dumps(q)},timeout=30).json()['data']})
 "
 ```
+
+It prints each evaluator's score count over the last hour, one per RAG call (9 names). Langfuse on the v4 data model
+(`events_only`) refuses `/api/public/v2/scores` with a 404, so scores are read through Metrics API v2.
 
 Or in the UI: **Langfuse → Tracing →** open a `rag-generate` trace → the 9 scores sit on the generation; **Evaluation →
 Scores** trends them over time; **Datasets → weyland-golden** is the 20-question benchmark; **Human Annotation →

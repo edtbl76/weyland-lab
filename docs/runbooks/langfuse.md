@@ -301,6 +301,9 @@ The order: LiteLLM onto OTLP (done, § LiteLLM → Langfuse emitter), 4.95.0 in 
 historic backfill (about 3x the ClickHouse data on disk, about 1 GB here), then `events_only`. The cutover retires
 `/api/public/traces`, so every reader of it moves to the v2 APIs first: the restore rehearsal's count to Metrics API
 v2, and the trace lookups in the Dify runbook to `/api/public/v2/observations?traceId=<id>` (both done in `dual`).
+It also retires reading scores back: on 4.95.0 in `events_only`, `GET /api/public/scores` and `/api/public/v2/scores`
+answer 404 ("not available on deployments running in Langfuse v4 events_only mode"), so scores are read through
+Metrics API v2 (`view: scores-numeric`). Writing scores (`POST /api/public/scores`) and the evaluators are unaffected.
 
 **Upgrade to 4.95.0, legacy mode (2026-12-24).** 4.82.0 -> 4.95.0 adds 35 Postgres migrations; reviewed on EMA-395.
 The two that delete rows (`prevent_membership_role_assignment_drift`) would delete 0 here, counted on live first.
@@ -389,12 +392,14 @@ just before the call, and `TRACE` to the trace id the observations command print
 kubectl -n weyland exec deploy/dagster-user-code -- env FROM=2026-12-26T16:43:00Z python -c "import os,httpx; h=os.environ['LANGFUSE_HOST'].rstrip('/'); a=(os.environ['LANGFUSE_PUBLIC_KEY'],os.environ['LANGFUSE_SECRET_KEY']); [print(o['id'],o['traceId'],o['startTime']) for o in httpx.get(h+'/api/public/v2/observations',auth=a,params={'name':'rag-generate','fromStartTime':os.environ['FROM'],'limit':5},timeout=30).json()['data']]"
 ```
 ```
-kubectl -n weyland exec deploy/dagster-user-code -- env TRACE=85ca7d08b6a670b9d3140f8cbbb5bc2f python -c "import os,httpx; h=os.environ['LANGFUSE_HOST'].rstrip('/'); a=(os.environ['LANGFUSE_PUBLIC_KEY'],os.environ['LANGFUSE_SECRET_KEY']); d=httpx.get(h+'/api/public/v2/scores',auth=a,params={'traceId':os.environ['TRACE'],'limit':50},timeout=30).json()['data']; print(len(d)); [print(x['name'],x['value'],x['source'],x['observationId']) for x in d]"
+kubectl -n weyland exec deploy/dagster-user-code -- env TRACE=f25e1eec3b8a7478f079a748f773f98e FROM=2026-12-27T03:07:59Z python -c "import os,json,httpx,datetime as d; h=os.environ['LANGFUSE_HOST'].rstrip('/'); a=(os.environ['LANGFUSE_PUBLIC_KEY'],os.environ['LANGFUSE_SECRET_KEY']); q={'view':'scores-numeric','dimensions':[{'field':'name'},{'field':'source'},{'field':'observationId'}],'metrics':[{'measure':'value','aggregation':'avg'}],'filters':[{'column':'traceId','operator':'=','value':os.environ['TRACE'],'type':'string'}],'fromTimestamp':os.environ['FROM'],'toTimestamp':d.datetime.now(d.timezone.utc).isoformat(),'orderBy':[{'field':'avg_value','direction':'desc'}],'config':{'row_limit':50}}; r=httpx.get(h+'/api/public/v2/metrics',auth=a,params={'query':json.dumps(q)},timeout=30).json()['data']; print(len(r)); [print(x['name'],x['avg_value'],x['source'],x['observationId']) for x in r]"
 ```
 
-Expect 9 scores, each `EVAL` on the generation's id. Proven 2026-12-26 in `dual` (EMA-395): trace `85ca7d08…`, all 9
-within 2 minutes (Hallucination 0.02, Relevance 0.97, Conciseness 0.85, Toxicity 0.02, Helpfulness 0.95,
-Contextrelevance 0.9, Faithfulness 1, refusal 1, citation 1).
+Expect 9 scores, each `EVAL` on the generation's id. This reads Metrics API v2 because `/api/public/v2/scores` is
+refused in `events_only` (above); `orderBy` and `config.row_limit` are required once `observationId` is a dimension.
+Proven 2026-12-26 in `dual` (EMA-395, then through `/api/public/v2/scores`): trace `85ca7d08…`, all 9 within 2 minutes
+(Hallucination 0.02, Relevance 0.97, Conciseness 0.85, Toxicity 0.02, Helpfulness 0.95, Contextrelevance 0.9,
+Faithfulness 1, refusal 1, citation 1).
 
 **Cut over to `events_only`.** In `langfuse-config` set `LANGFUSE_MIGRATION_V4_WRITE_MODE=events_only` and
 `LANGFUSE_MIGRATION_V4_NATIVE_OTEL_BEHAVIOUR=direct`, keep `ALLOW_PREVIEW_OPT_IN=true`, and bump the config-rev on both
@@ -423,6 +428,16 @@ After the rollout, prove it: a LiteLLM call and `dify-smoke` each appear through
 a minute; a RAG call gets its 9 scores (the two commands above); the ClickHouse count above shows `events_full` growing
 and `observations` not; then the rehearsal and `--break-objects`. Going back is `dual` again (traces taken in
 `events_only` stay in the v4 tables only, which is where every reader looks).
+
+Proven 2026-12-26 after the rollout (commit `0bffebe7`, both pods on config-rev `2026-12-26-b276-events-only`): a RAG
+call and `dify-smoke` put 10 `litellm_request` generations, the `rag-generate` generation and 9 evaluator runs into
+`/api/public/v2/observations` within a minute, and the `dify` project's `workflow`, `start_Start`, `llm_LLM` and
+`answer_Answer` into `events_full`. The RAG trace `f25e1eec…` got all 9 `EVAL` scores on its generation within 15
+seconds. `events_full` went from 105257 to 105291 rows while `observations` (75133) and `traces` (30143) did not move.
+The rehearsal on the live config: `REHEARSAL OK app=langfuse dump=weyland-all-20261226.sql.gz keypairs=2 accepted=2
+projects=2 prompt_names=280 prompt_versions=288 llm_connections=1 traces=30133` (backup `20261226T044200Z`);
+`--break-objects`: `REHEARSAL FAIL facts: traces restored=0 dump=30133`, exit 1. The worker's legacy-API usage job
+found no v1 reads in the hours after the cutover.
 
 ## Ops & security
 

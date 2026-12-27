@@ -21,7 +21,7 @@ sequenceDiagram
         J-->>W: score (numeric / categorical)
         W->>LF: attach score to the trace
     end
-    Note over LF: scores queryable at /api/public/v2/scores
+    Note over LF: scores queryable via Metrics API v2 (scores-numeric view)
 ```
 
 **Read-only** — grades live production traces. Demo: [demos/langfuse-evaluation.md](../demos/langfuse-evaluation.md).
