@@ -1,6 +1,6 @@
 # Langfuse — LLM observability (B103)
 
-Self-hosted **Langfuse v4.82.0, in legacy mode** (v3's ingestion and read paths; B272, 2026-12-22) at `langfuse.weyland.lab` (Keycloak forward-auth). Traces / scores / prompts / online
+Self-hosted **Langfuse v4.95.0, on the new data model** (`events_only`: every write and read uses the v4 `events` tables; B276, 2026-12-26; § The new data model) at `langfuse.weyland.lab` (Keycloak forward-auth). Traces / scores / prompts / online
 evals for every LLM call that routes through LiteLLM. Manifests: `k8s/langfuse/langfuse.yaml`; Argo app in
 `k8s/argocd/applications/subdir-apps.yaml`. Memory: `b103-langfuse`.
 
@@ -379,6 +379,50 @@ a legacy trace, with its observations under them; never delete those). Then dele
 `(project_id, span_id)` pairs from both tables with `ALTER TABLE <t> DELETE WHERE source = 'otel-backfill' AND
 parent_span_id = '' AND (project_id, span_id) IN (...)` and `--mutations_sync 2`, and recount: v4 roots equal v1 traces
 per project. Done 2026-12-24 (owner-approved; EMA-395): 9 rows from each table, then 30125 / 30125 and 8 / 8.
+
+**Evaluators in `dual`.** The 9 evaluation-rules on `rag-generate` must still score new traces before the cutover.
+Fire a RAG call (the first command in [demos/langfuse-evaluation.md](../demos/langfuse-evaluation.md) § See it
+yourself), find its generation through the v2 API, then read the scores on its trace (1 to 3 minutes; set `FROM` to
+just before the call, and `TRACE` to the trace id the observations command prints):
+
+```
+kubectl -n weyland exec deploy/dagster-user-code -- env FROM=2026-12-26T16:43:00Z python -c "import os,httpx; h=os.environ['LANGFUSE_HOST'].rstrip('/'); a=(os.environ['LANGFUSE_PUBLIC_KEY'],os.environ['LANGFUSE_SECRET_KEY']); [print(o['id'],o['traceId'],o['startTime']) for o in httpx.get(h+'/api/public/v2/observations',auth=a,params={'name':'rag-generate','fromStartTime':os.environ['FROM'],'limit':5},timeout=30).json()['data']]"
+```
+```
+kubectl -n weyland exec deploy/dagster-user-code -- env TRACE=85ca7d08b6a670b9d3140f8cbbb5bc2f python -c "import os,httpx; h=os.environ['LANGFUSE_HOST'].rstrip('/'); a=(os.environ['LANGFUSE_PUBLIC_KEY'],os.environ['LANGFUSE_SECRET_KEY']); d=httpx.get(h+'/api/public/v2/scores',auth=a,params={'traceId':os.environ['TRACE'],'limit':50},timeout=30).json()['data']; print(len(d)); [print(x['name'],x['value'],x['source'],x['observationId']) for x in d]"
+```
+
+Expect 9 scores, each `EVAL` on the generation's id. Proven 2026-12-26 in `dual` (EMA-395): trace `85ca7d08…`, all 9
+within 2 minutes (Hallucination 0.02, Relevance 0.97, Conciseness 0.85, Toxicity 0.02, Helpfulness 0.95,
+Contextrelevance 0.9, Faithfulness 1, refusal 1, citation 1).
+
+**Cut over to `events_only`.** In `langfuse-config` set `LANGFUSE_MIGRATION_V4_WRITE_MODE=events_only` and
+`LANGFUSE_MIGRATION_V4_NATIVE_OTEL_BEHAVIOUR=direct`, keep `ALLOW_PREVIEW_OPT_IN=true`, and bump the config-rev on both
+Deployments. Langfuse refuses to boot on any other combination (`validateV4Flags` in the 4.95.0 worker: `events_only`
+with `dual_write` would write tables it no longer reads, and `events_only` without the opt-in would read tables it no
+longer writes). From then on v3's `traces` and `observations` stop growing, and the legacy `/api/public/ingestion` is
+refused, so before the cutover check that:
+- every producer sends OpenTelemetry: LiteLLM's `langfuse_otel` callback, Dify, and the services on Langfuse Python
+  SDK 4.x (weyland-tool-server, weyland-agent, weyland-operator, realm-of-agents);
+- no reader is left on the v3 tables: the v2 APIs above, `events_full` in the restore checks, and
+  `scripts/langfuse-context-tokens.sh` (moved 2026-12-26; it names a generation by its trace's root span, because
+  `trace_name` is empty on spans ingested over OpenTelemetry. Its rows matched the v3 query exactly before the move).
+
+Rehearse it before the push: the rehearsal pod takes extra env over live's ConfigMap.
+
+[rogueone]
+```
+APP_EXTRA_ENV='LANGFUSE_MIGRATION_V4_WRITE_MODE=events_only LANGFUSE_MIGRATION_V4_NATIVE_OTEL_BEHAVIOUR=direct' bash /home/edwardmangini/IdeaProjects/weyland/scripts/pg-app-restore-rehearsal.sh langfuse
+```
+
+Proven 2026-12-26 before the push: the live image booted on these settings and served every fact,
+`REHEARSAL OK app=langfuse dump=weyland-all-20261226.sql.gz keypairs=2 accepted=2 projects=2 prompt_names=280
+prompt_versions=288 llm_connections=1 traces=30133` (ClickHouse backup `20261226T044200Z`).
+
+After the rollout, prove it: a LiteLLM call and `dify-smoke` each appear through `/api/public/v2/observations` within
+a minute; a RAG call gets its 9 scores (the two commands above); the ClickHouse count above shows `events_full` growing
+and `observations` not; then the rehearsal and `--break-objects`. Going back is `dual` again (traces taken in
+`events_only` stay in the v4 tables only, which is where every reader looks).
 
 ## Ops & security
 
