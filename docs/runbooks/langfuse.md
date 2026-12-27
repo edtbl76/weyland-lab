@@ -429,6 +429,17 @@ a minute; a RAG call gets its 9 scores (the two commands above); the ClickHouse 
 and `observations` not; then the rehearsal and `--break-objects`. Going back is `dual` again (traces taken in
 `events_only` stay in the v4 tables only, which is where every reader looks).
 
+**Drop the backfill's scratch table** (once the cutover is proven). Set
+`LANGFUSE_BACKGROUND_MIGRATION_V4_DROP_PID_TID_SORTING_TABLES=true` (the string `"true"`; default `"false"`) and bump
+the config-rev on both Deployments. The worker then runs step 5, which checks that step 4 finished and drops only
+`observations_pid_tid_sorting` (here 75105 rows, 259.5 MiB, which every nightly ClickHouse backup also carried).
+Going back to `dual` does not need it: the backfill never runs again. Done when the migrations query above shows
+step 5 with `finished_at`, and this prints nothing:
+
+```
+kubectl -n weyland get secret langfuse-secret -o go-template='{{.data.CLICKHOUSE_PASSWORD | base64decode}}' | kubectl -n data-mesh exec -i deploy/clickhouse -- sh -c "read -r p; clickhouse-client --password \"\$p\" -d langfuse -q \"SELECT name, total_rows FROM system.tables WHERE database='langfuse' AND name LIKE '%pid_tid%' FORMAT TSV\""
+```
+
 Proven 2026-12-26 after the rollout (commit `0bffebe7`, both pods on config-rev `2026-12-26-b276-events-only`): a RAG
 call and `dify-smoke` put 10 `litellm_request` generations, the `rag-generate` generation and 9 evaluator runs into
 `/api/public/v2/observations` within a minute, and the `dify` project's `workflow`, `start_Start`, `llm_LLM` and

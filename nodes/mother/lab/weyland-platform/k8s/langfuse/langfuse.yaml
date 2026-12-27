@@ -59,12 +59,13 @@ data:
   # to boot on events_only without `direct` and the opt-in (validateV4Flags, read from the 4.95.0 image). Going back is
   # `dual` again (traces taken here stay in the v4 tables only). Past 4.82.0 a rollback needs the Postgres dump taken on
   # 4.82.0 (weyland-all-20261224.sql.gz) — the 4.95.0 schema migrations are one-way.
-  # These four are transition settings Langfuse removes in a later major. A change here must also bump
+  # These five are transition settings Langfuse removes in a later major. A change here must also bump
   # `weyland.lab/langfuse-config-rev` on BOTH Deployments below: env is read at boot, and envFrom does not roll pods.
   LANGFUSE_MIGRATION_V4_WRITE_MODE: events_only
   LANGFUSE_MIGRATION_V4_NATIVE_OTEL_BEHAVIOUR: direct
   LANGFUSE_MIGRATION_V4_ALLOW_PREVIEW_OPT_IN: "true"                # required by events_only: web reads go to the v4 tables
   LANGFUSE_BACKGROUND_MIGRATION_V4_ENABLE_HISTORIC_BACKFILL: "true"  # ran once 2026-12-24 (steps 1-4 finished); leaving it on re-runs nothing
+  LANGFUSE_BACKGROUND_MIGRATION_V4_DROP_PID_TID_SORTING_TABLES: "true"  # step 5: drops the backfill's scratch table once the cutover is proven (2026-12-26)
 ---
 apiVersion: apps/v1
 kind: Deployment
@@ -89,7 +90,7 @@ spec:
         # web migrates on boot → hold the app until the sidecar is ready so Prisma's first Postgres dial is meshed
         proxy.istio.io/config: '{"holdApplicationUntilProxyStarts": true}'
         # Bump with a langfuse-config change (on the worker too) so Argo rolls both pods. B276.
-        weyland.lab/langfuse-config-rev: "2026-12-26-b276-events-only"
+        weyland.lab/langfuse-config-rev: "2026-12-26-b276-drop-scratch"
     spec:
       # On timberback (B134 plan step 3, batch 2, 2026-11-16): stateless, meshed, reached by ClusterIP / ingress
       # (litellm's NodePort is externalTrafficPolicy Cluster, so 192.168.1.243:30400 still answers). The
@@ -149,7 +150,7 @@ spec:
         sidecar.istio.io/inject: "true"
       annotations:
         # Bump with a langfuse-config change (on web too) so Argo rolls both pods. B276.
-        weyland.lab/langfuse-config-rev: "2026-12-26-b276-events-only"
+        weyland.lab/langfuse-config-rev: "2026-12-26-b276-drop-scratch"
     spec:
       containers:
         - name: langfuse-worker
