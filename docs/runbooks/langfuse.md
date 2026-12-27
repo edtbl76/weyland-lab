@@ -440,6 +440,10 @@ step 5 with `finished_at`, and this prints nothing:
 kubectl -n weyland get secret langfuse-secret -o go-template='{{.data.CLICKHOUSE_PASSWORD | base64decode}}' | kubectl -n data-mesh exec -i deploy/clickhouse -- sh -c "read -r p; clickhouse-client --password \"\$p\" -d langfuse -q \"SELECT name, total_rows FROM system.tables WHERE database='langfuse' AND name LIKE '%pid_tid%' FORMAT TSV\""
 ```
 
+Done 2026-12-26 (commit `dc0a0ffb`, config-rev `2026-12-26-b276-drop-scratch`): step 5 finished at 04:13:03 UTC
+within a minute of the worker starting (worker log `Dropped observations_pid_tid_sorting`, `Cleanup complete`), and
+the query above printed nothing. All five `20260701_v4_step_*` rows now have `finished_at`.
+
 Proven 2026-12-26 after the rollout (commit `0bffebe7`, both pods on config-rev `2026-12-26-b276-events-only`): a RAG
 call and `dify-smoke` put 10 `litellm_request` generations, the `rag-generate` generation and 9 evaluator runs into
 `/api/public/v2/observations` within a minute, and the `dify` project's `workflow`, `start_Start`, `llm_LLM` and
