@@ -63,8 +63,12 @@ for g in doc["spec"]["groups"]:
             if m and job in m.group(1).split("|"):
                 hits.append((job, r["alert"], r["labels"]["severity"]))
 print(hits)
+# Since B276 (2026-12-27) ScheduledBackupRetried also names every backup, at warning: a pod that failed and was retried.
+# The guarantee is unchanged: exactly one CRITICAL rule per backup, so one break pages once.
 sys.exit(0 if sorted(hits) == [("open-webui-backup", "ScheduledBackupFailed", "critical"),
-                               ("woodpecker-backup", "ScheduledBackupFailed", "critical")] else 1)
+                               ("open-webui-backup", "ScheduledBackupRetried", "warning"),
+                               ("woodpecker-backup", "ScheduledBackupFailed", "critical"),
+                               ("woodpecker-backup", "ScheduledBackupRetried", "warning")] else 1)
 PY
   [ "$status" -eq 0 ] || { echo "$output"; return 1; }
 }

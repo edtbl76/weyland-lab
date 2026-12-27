@@ -100,6 +100,18 @@ The `-[0-9]+` suffix matches how kube-state-metrics names a CronJob-spawned Job
 The guard asserts **exactly one** failure rule per CronJob — zero is a blind spot, two is a double
 page, and duplicate pages are how an on-call learns to ignore a rule.
 
+**A backup pages only when its retries are used up (B276, 2026-12-27).** `ScheduledBackupFailed` keyed on
+`kube_job_status_failed > 0`, which counts failed *pods*. Every backup runs `backoffLimit: 1`, so a run whose first pod
+failed and whose retry succeeded still paged critical, and did for `langfuse-clickhouse-backup-29968122` (the
+2026-12-23 nightly: S3 `IncompleteBody` on attempt one, a good backup on attempt two). It now keys on
+`kube_job_failed{condition="true"} == 1`, which kube-state-metrics sets only once the Job's `Failed` condition is true;
+a Job that succeeded on its retry exports no `kube_job_failed` series at all (observed 2026-12-27). The retry stays
+visible as **`ScheduledBackupRetried`** (warning, same job list): a pod failed and was retried. It stands down once the
+Job fails for good, so one break alerts once, at critical. The guard counts only the two `…Failed` rules, so the
+retry rule is not a second failure rule. Behaviour-tested with `promtool test rules`
+(`scripts/tests/fixtures/alert-rules/backup-failed.test.yaml`: retried success, terminal failure, the opencost
+duplicate, a hand-run Job, a clean run). `ScheduledJobFailed` still counts pods; its jobs are warnings already.
+
 ### The budgets are guarded, not trusted
 
 `scripts/check-cron-freshness-budgets.sh` (CI `repo-guards`) asserts the three surfaces agree — the

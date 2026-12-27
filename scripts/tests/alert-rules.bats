@@ -96,3 +96,7 @@ PY
 @test "the LiteLLM database alert fires on a sustained 503, not on a blip or a down gateway (promtool test rules)" {
   promtool_test litellm-db.test.yaml litellm/prometheusrule.yaml monitoring/blackbox-exporter.yaml
 }
+
+@test "a backup pages critical only once its retries are used up; a retried success warns (promtool test rules)" {
+  promtool_test backup-failed.test.yaml monitoring/cron-freshness-rules.yaml
+}

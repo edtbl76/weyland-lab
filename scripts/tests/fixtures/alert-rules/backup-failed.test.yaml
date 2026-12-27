@@ -1,0 +1,104 @@
+# promtool unit tests for ScheduledBackupFailed / ScheduledBackupRetried (B276, 2026-12-27).
+#
+# ScheduledBackupFailed used to key on kube_job_status_failed > 0, which counts failed PODS. Every backup CronJob runs
+# backoffLimit: 1, so a run whose first pod fails and whose retry succeeds still paged CRITICAL: it did for
+# langfuse-clickhouse-backup-29968122 (the 2026-12-23 nightly, an S3 IncompleteBody on attempt one, a good backup on
+# attempt two). The page now keys on kube_job_failed{condition="true"} == 1, which kube-state-metrics sets only when the
+# Job's Failed condition is true, meaning its retries are used up. Observed 2026-12-27: a terminally failed Job exports
+# three kube_job_failed series (condition true=1, false=0, unknown=0); a Job that succeeded on its retry exports none.
+# A retry is still worth seeing (it is how an intermittent IncompleteBody shows up), so ScheduledBackupRetried reports it
+# at warning, and stands down once the Job has failed for good so one break never alerts twice.
+# Run by scripts/tests/alert-rules.bats.
+rule_files:
+- rules.yaml
+evaluation_interval: 1m
+tests:
+- name: 'a backup that failed once and succeeded on its retry warns, and does not page'
+  interval: 1m
+  input_series:
+  - series: kube_job_status_failed{job="kube-state-metrics",job_name="langfuse-clickhouse-backup-29968122",namespace="weyland"}
+    values: 0x2 1x20
+  - series: kube_job_status_succeeded{job="kube-state-metrics",job_name="langfuse-clickhouse-backup-29968122",namespace="weyland"}
+    values: 0x7 1x15
+  alert_rule_test:
+  - eval_time: 15m
+    alertname: ScheduledBackupFailed
+    exp_alerts: []
+  - eval_time: 15m
+    alertname: ScheduledBackupRetried
+    exp_alerts:
+    - exp_labels:
+        severity: warning
+        source: cron-freshness
+        job: kube-state-metrics
+        job_name: langfuse-clickhouse-backup-29968122
+        namespace: weyland
+      exp_annotations:
+        summary: "Backup job langfuse-clickhouse-backup-29968122 needed a retry in weyland"
+- name: 'a backup that used up its retries pages critical, and the retry warning stands down'
+  interval: 1m
+  input_series:
+  - series: kube_job_status_failed{job="kube-state-metrics",job_name="minio-backup-29970000",namespace="minio"}
+    values: 0x2 1x3 2x17
+  - series: kube_job_failed{job="kube-state-metrics",job_name="minio-backup-29970000",namespace="minio",condition="true"}
+    values: _x5 1x17
+  - series: kube_job_failed{job="kube-state-metrics",job_name="minio-backup-29970000",namespace="minio",condition="false"}
+    values: _x5 0x17
+  - series: kube_job_failed{job="kube-state-metrics",job_name="minio-backup-29970000",namespace="minio",condition="unknown"}
+    values: _x5 0x17
+  alert_rule_test:
+  - eval_time: 20m
+    alertname: ScheduledBackupFailed
+    exp_alerts:
+    - exp_labels:
+        severity: critical
+        source: cron-freshness
+        job: kube-state-metrics
+        job_name: minio-backup-29970000
+        namespace: minio
+        condition: "true"
+      exp_annotations:
+        summary: "Backup job minio-backup-29970000 FAILED in minio"
+  - eval_time: 20m
+    alertname: ScheduledBackupRetried
+    exp_alerts: []
+- name: 'opencost duplicates of the same series never alert (job="kube-state-metrics" is load-bearing)'
+  interval: 1m
+  input_series:
+  - series: kube_job_status_failed{job="opencost",job_name="pg-backup-29970000",namespace="data-mesh"}
+    values: 1x20
+  - series: kube_job_failed{job="opencost",job_name="pg-backup-29970000",namespace="data-mesh",condition="true"}
+    values: 1x20
+  alert_rule_test:
+  - eval_time: 15m
+    alertname: ScheduledBackupFailed
+    exp_alerts: []
+  - eval_time: 15m
+    alertname: ScheduledBackupRetried
+    exp_alerts: []
+- name: 'a hand-run Job (no -<minutes> suffix) is out of scope for both rules'
+  interval: 1m
+  input_series:
+  - series: kube_job_status_failed{job="kube-state-metrics",job_name="langfuse-clickhouse-backup-manual",namespace="weyland"}
+    values: 2x20
+  - series: kube_job_failed{job="kube-state-metrics",job_name="langfuse-clickhouse-backup-manual",namespace="weyland",condition="true"}
+    values: 1x20
+  alert_rule_test:
+  - eval_time: 15m
+    alertname: ScheduledBackupFailed
+    exp_alerts: []
+  - eval_time: 15m
+    alertname: ScheduledBackupRetried
+    exp_alerts: []
+- name: 'a clean backup run is silent'
+  interval: 1m
+  input_series:
+  - series: kube_job_status_failed{job="kube-state-metrics",job_name="bifrost-backup-29970000",namespace="weyland"}
+    values: "0x20"
+  alert_rule_test:
+  - eval_time: 15m
+    alertname: ScheduledBackupFailed
+    exp_alerts: []
+  - eval_time: 15m
+    alertname: ScheduledBackupRetried
+    exp_alerts: []

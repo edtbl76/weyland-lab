@@ -151,16 +151,43 @@ spec:
         # read as background. `kube_cronjob_info`, `kube_cronjob_status_last_schedule_time` and
         # `kube_cronjob_status_last_successful_time` come from KSM alone, so the freshness rules above
         # were never affected — only these two.
+        #
+        # ⚠ TERMINAL FAILURE ONLY, since 2026-12-27 (B276). This keyed on `kube_job_status_failed > 0`, which counts
+        # failed PODS. Every backup here runs `backoffLimit: 1`, so a run whose first pod failed and whose retry then
+        # SUCCEEDED still paged critical: it did for `langfuse-clickhouse-backup-29968122` (the 2026-12-23 nightly, an S3
+        # IncompleteBody on attempt one, a good backup on attempt two). `kube_job_failed{condition="true"}` is 1 only when
+        # the Job's `Failed` condition is set, meaning its retries are used up; a Job that succeeded on its retry exports
+        # no kube_job_failed series at all (observed 2026-12-27). The retry itself is reported by ScheduledBackupRetried
+        # below, at warning. Tested by scripts/tests/fixtures/alert-rules/backup-failed.test.yaml.
         - alert: ScheduledBackupFailed
           expr: |
-            kube_job_status_failed{job="kube-state-metrics", job_name=~"(minio-backup|minio-replica-sync|minio-replica-pgdumps|pg-backup|postgres-backup|open-webui-backup|woodpecker-backup|bifrost-backup|uptime-kuma-backup|langfuse-clickhouse-backup)-[0-9]+"} > 0
+            kube_job_failed{job="kube-state-metrics", condition="true", job_name=~"(minio-backup|minio-replica-sync|minio-replica-pgdumps|pg-backup|postgres-backup|open-webui-backup|woodpecker-backup|bifrost-backup|uptime-kuma-backup|langfuse-clickhouse-backup)-[0-9]+"} == 1
           for: 10m
           labels:
             severity: critical
             source: cron-freshness
           annotations:
             summary: "Backup job {{ $labels.job_name }} FAILED in {{ $labels.namespace }}"
-            description: "A backup CronJob ran and failed. Data products, catalog metadata, the MinIO buckets (mlflow models, tofu state — both irreplaceable) Open WebUI (users, chats, settings) or Woodpecker (repos, CI secrets, the nightly cron) may now be unprotected. Freshness alerts will NOT catch this if a later run succeeds."
+            description: "A backup CronJob ran and failed, retry included. Data products, catalog metadata, the MinIO buckets (mlflow models, tofu state — both irreplaceable) Open WebUI (users, chats, settings) or Woodpecker (repos, CI secrets, the nightly cron) may now be unprotected. Freshness alerts will NOT catch this if a later run succeeds."
+
+        # The retry that ScheduledBackupFailed no longer pages on (B276, 2026-12-27). A backup whose first pod failed and
+        # whose retry succeeded is protected, so this is a warning, not a page; it stays visible because a retry that
+        # becomes routine (an intermittent S3 IncompleteBody on the Langfuse backup) is how a real failure announces
+        # itself. It stands down once the Job has failed for good, so one break alerts once, at critical. Same job list
+        # as ScheduledBackupFailed, kept in step by hand; check-cron-freshness-budgets.sh counts only the two `Failed`
+        # rules, so this one is not a second failure rule for its jobs.
+        - alert: ScheduledBackupRetried
+          expr: |
+            (kube_job_status_failed{job="kube-state-metrics", job_name=~"(minio-backup|minio-replica-sync|minio-replica-pgdumps|pg-backup|postgres-backup|open-webui-backup|woodpecker-backup|bifrost-backup|uptime-kuma-backup|langfuse-clickhouse-backup)-[0-9]+"} > 0)
+            unless on(namespace, job_name)
+            (kube_job_failed{job="kube-state-metrics", condition="true"} == 1)
+          for: 10m
+          labels:
+            severity: warning
+            source: cron-freshness
+          annotations:
+            summary: "Backup job {{ $labels.job_name }} needed a retry in {{ $labels.namespace }}"
+            description: "A backup pod failed and the Job retried it (backoffLimit 1). If the retry succeeded the backup is good; if it fails too, ScheduledBackupFailed pages instead. Read the failed pod's log before it ages out (ttlSecondsAfterFinished): a retry that recurs is a failure on its way."
 
         # THIS LIST STAYS A LIST, and that is a considered decision rather than an oversight — it was
         # briefly rewritten as a generic `kube_job_owner{owner_kind="CronJob"}` join on 2026-08-26
