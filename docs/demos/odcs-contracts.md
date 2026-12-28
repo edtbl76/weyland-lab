@@ -55,7 +55,9 @@ RUN 2026-12-28 (datacontract-cli 1.2.12) on `market_prices` and three edited cop
 (01:50). Run it now, or one contract from rogueone: [data-contracts.md § Test the live tables now](../runbooks/data-contracts.md#test-the-live-tables-now).
 
 RUN 2026-12-28 against live Trino (HTTPS, the lab CA): **10 of 10 contracts, 238 checks passed**, after the first run
-found 4 finance date columns declared `varchar` (Trino: `date`), which the old `--check-schema` had passed.
+found 4 finance date columns declared `varchar` (Trino: `date`), which the old `--check-schema` had passed. RUN 2026-12-28 in-cluster, the shipped job (`git-b6eec42e`, launched
+with the runbook command, run `a09f2ed4`): `SUCCESS`, log `ODCS contract test: 10 of 10 contracts passed`. CI's
+`odcs-breaking` step: green in pipelines 915 and 916 (`OK: 10 contract(s) lint clean and no change breaks a consumer.`).
 
 **The negative cases — prove the gates can fail:**
 
