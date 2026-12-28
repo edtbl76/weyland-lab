@@ -3,7 +3,8 @@
 
 "Generate ODCS from the substance": rather than hand-author every contract, this reads what the mesh
 already knows — the Trino physical schema (columns + types), the Soda checks (data-quality rules), and the
-dbt model/column descriptions — and emits a conformant ODCS v3 (lab-subset) contract. It is how the
+dbt model/column descriptions — and emits a standard ODCS v3.1 contract (B274: one datacontract-cli lints, diffs and
+tests; the Soda rules become ODCS quality checks on the table or the column they name). It is how the
 music/health contracts were produced and how a new product's contract is bootstrapped; a human then adds
 the prose (purpose/usage/limitations) that only a person knows. Re-running it keeps the schema + quality
 sections in lockstep with the substance.
@@ -31,6 +32,9 @@ _DAGSTER = _HERE / "nodes/mother/lab/weyland-platform/services/weyland-dagster"
 # generator reads Trino as whatever login its pod holds (TRINO_USER / TRINO_PASSWORD; dagster-user-code's is `dbt`).
 _TRINO = os.environ.get("TRINO_HTTP", "https://trino.data-mesh.svc.cluster.local:8443")
 _OWNER = "ed@timberbacklabs.com"
+# ODCS puts the store's address on the server. The contracts name Trino by its in-cluster address; a caller elsewhere
+# (CI, rogueone) overrides host/port with DATACONTRACT_TRINO_HOST / _PORT, never by editing the contract.
+_TRINO_HOST, _TRINO_PORT = "trino.data-mesh.svc.cluster.local", 8443
 
 # Trino physical type -> ODCS logicalType.
 _LOGICAL = {
@@ -44,6 +48,58 @@ _LOGICAL = {
 def _logical(physical_type):
     base = re.split(r"[(\s]", physical_type.strip().lower(), maxsplit=1)[0]
     return _LOGICAL.get(base, "string")
+
+
+# Soda comparison operator -> the ODCS quality field that expresses it.
+_MUST = {">=": "mustBeGreaterOrEqualTo", "<=": "mustBeLessOrEqualTo", ">": "mustBeGreaterThan",
+         "<": "mustBeLessThan", "=": "mustBe"}
+_NUM = r"(-?\d+(?:\.\d+)?)"
+_OP = r"(>=|<=|>|<|=)"
+
+
+def _num(text):
+    return float(text) if "." in text else int(text)
+
+
+def soda_to_odcs(rule):
+    """One Soda rule string -> (column or None, ODCS v3.1 quality check). None means a table-level check.
+
+    Raises ValueError for a form with no mapping: a rule silently dropped would leave the contract promising less than
+    the Soda scan enforces, and nothing would say so."""
+    r = rule.strip()
+    base = {"description": r}
+    if m := re.fullmatch(rf"row_count\s*{_OP}\s*{_NUM}", r):
+        return None, {"type": "library", "metric": "rowCount", _MUST[m[1]]: _num(m[2]), **base}
+    if m := re.fullmatch(r"missing_count\((\w+)\)\s*=\s*0", r):
+        return m[1], {"type": "library", "metric": "nullValues", "mustBe": 0, **base}
+    if m := re.fullmatch(rf"missing_percent\((\w+)\)\s*{_OP}\s*{_NUM}", r):
+        return m[1], {"type": "library", "metric": "nullValues", "unit": "percent", _MUST[m[2]]: _num(m[3]), **base}
+    if m := re.fullmatch(r"duplicate_count\(([\w\s,]+)\)\s*=\s*0", r):
+        cols = [c.strip() for c in m[1].split(",")]
+        if len(cols) == 1:
+            return cols[0], {"type": "library", "metric": "duplicateValues", "mustBe": 0, **base}
+        key = ", ".join(cols)
+        return None, {"type": "sql", "query": f"SELECT COUNT(*) FROM (SELECT {key} FROM {{model}} "
+                                              f"GROUP BY {key} HAVING COUNT(*) > 1) d", "mustBe": 0, **base}
+    if m := re.fullmatch(rf"(min|max)\((\w+)\)\s*{_OP}\s*{_NUM}", r):
+        return None, {"type": "sql", "query": f"SELECT {m[1].upper()}({m[2]}) FROM {{model}}",
+                      _MUST[m[3]]: _num(m[4]), **base}
+    raise ValueError(f"no ODCS mapping for Soda rule {r!r}: add one to soda_to_odcs")
+
+
+def place_quality(rules, props):
+    """Attach each rule's check to its property (in place); return the table-level checks."""
+    by_name = {p["name"]: p for p in props}
+    table = []
+    for rule in rules:
+        col, check = soda_to_odcs(rule)
+        if col is None:
+            table.append(check)
+        elif col in by_name:
+            by_name[col].setdefault("quality", []).append(check)
+        else:
+            raise ValueError(f"Soda rule {rule!r} names column {col}, which the table does not have")
+    return table
 
 
 def trino_columns(catalog, schema, table):
@@ -153,11 +209,10 @@ def build_contract(domain, product, physical, cid, layer, source):
             p["description"] = descs[name]
         props.append(p)
 
-    quality = [{"property": "table", "rule": r} for r in rules] or [
-        {"property": "table", "rule": "row_count > 0"}]
+    table_quality = place_quality(rules or ["row_count > 0"], props)
 
     return {
-        "apiVersion": "v3.0.0",
+        "apiVersion": "v3.1.0",
         "kind": "DataContract",
         "id": cid,
         "name": product,
@@ -170,10 +225,9 @@ def build_contract(domain, product, physical, cid, layer, source):
             "purpose": model_desc or f"The {product} data product of the {domain} domain.",
             "usage": f"Query the {physical} table in Trino; see docs/demos/{domain}-domain.md for worked queries and the BI surfaces.",
         },
-        "servers": [{"server": f"trino-{schema}", "type": "trino", "catalog": catalog,
-                     "schema": schema, "physicalName": physical}],
-        "schema": [{"name": table, "physicalName": physical, "properties": props}],
-        "quality": quality,
+        "servers": [{"server": f"trino-{schema}", "type": "trino", "host": _TRINO_HOST, "port": _TRINO_PORT,
+                     "catalog": catalog, "schema": schema}],
+        "schema": [{"name": table, "physicalName": table, "properties": props, "quality": table_quality}],
         "slaProperties": [{"property": "frequency", "value": "on-demand"},
                           {"property": "retention", "value": "indefinite"}],
         "team": [{"role": "owner", "username": _OWNER}],

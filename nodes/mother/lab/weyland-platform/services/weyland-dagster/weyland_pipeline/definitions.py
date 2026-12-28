@@ -10,6 +10,7 @@ from weyland_pipeline.resources import (
     Neo4jResource,
 )
 from weyland_pipeline.schedules import (
+    NEW_YORK_TZ,
     weyland_ingestion_schedule,
     weyland_ingestion_job,
     weyland_eval_job,
@@ -49,6 +50,7 @@ from weyland_pipeline.sensors import datasets_music_raw_sensor, feast_online_sto
 from weyland_pipeline.lancedb_sync import weyland_lancedb_sync_job, lancedb_sync_sensor
 from weyland_pipeline.trino_auth import subprocess_env
 from weyland_pipeline.soda_telemetry import disable_soda_telemetry
+from weyland_pipeline import odcs_contracts
 
 # B49(b) Phase 2 — start app-level tracing → Tempo (opt-in via OTEL_EXPORTER_OTLP_ENDPOINT). Called at code-location
 # import so it also initializes INSIDE each forked op subprocess (the multiprocess executor re-imports this module).
@@ -361,6 +363,27 @@ def soda_quality_job():
     soda_scan_op()
 
 
+@op
+def odcs_contract_test_op(context):
+    """B274 — every ODCS contract (/app/contracts) tested against live Trino by datacontract-cli `test`: each declared
+    column present and of its declared type, and each quality rule holding. Runs every contract, then fails the op if
+    any did not pass, naming each one. Logic and its tests: weyland_pipeline/odcs_contracts.py."""
+    from dagster import Failure
+    results = odcs_contracts.run_all()
+    passed, failures = odcs_contracts.summarize(results)
+    context.log.info(f"ODCS contract test: {passed} of {len(results)} contracts passed")
+    if failures:
+        raise Failure(description=f"{len(results) - passed} ODCS contract(s) failed datacontract test:\n{failures}")
+    return passed
+
+
+# Light: one Trino read per check, ~240 checks over 10 contracts (~1 min, measured 2026-12-28 from rogueone). The cap
+# is a backstop for a hung Trino read, far above that.
+@job(executor_def=in_process_executor, tags={"dagster/max_runtime": 1800})
+def odcs_contract_test_job():
+    odcs_contract_test_op()
+
+
 # in_process_executor: 27 dependency-free emit ops otherwise fan out under the default multiprocess executor,
 # each op-subprocess re-importing the full ~1.1 GB definitions → N-concurrent × 1.1 GB OOM'd the 12 Gi pod even
 # though every emit function is individually cheap (~1.24 GB cumulative). One process, one import, ops run
@@ -533,7 +556,7 @@ feast_materialize_schedule = ScheduleDefinition(
     # because it is cheap and, if the offline sources are ever reloaded, a stale online store is
     # exactly the invisible failure this whole item is about.
     cron_schedule="5 0 * * *",
-    execution_timezone="America/New_York",
+    execution_timezone=NEW_YORK_TZ,
     default_status=DefaultScheduleStatus.RUNNING,
 )
 
@@ -541,7 +564,7 @@ feast_materialize_schedule = ScheduleDefinition(
 datahub_catalog_emit_schedule = ScheduleDefinition(
     job=datahub_catalog_emit_job,
     cron_schedule="35 0 * * *",  # daily 00:35 — OVERNIGHT-ONLY (no mid-day auto-runs; single-node RAM guard, 2026-08-07) — per docs/schedules.md
-    execution_timezone="America/New_York",
+    execution_timezone=NEW_YORK_TZ,
     default_status=DefaultScheduleStatus.RUNNING,
 )
 
@@ -550,8 +573,18 @@ datahub_catalog_emit_schedule = ScheduleDefinition(
 soda_quality_schedule = ScheduleDefinition(
     job=soda_quality_job,
     cron_schedule="30 5 * * *",  # daily 05:30, after the nightly dbt build has republished the marts
-    execution_timezone="America/New_York",
+    execution_timezone=NEW_YORK_TZ,
     default_status=DefaultScheduleStatus.RUNNING,  # enabled in the UI after a passing run; code matched to live 2026-09-27 (B196)
+)
+
+# B274 — the nightly ODCS contract test. 01:50: free in docs/schedules.md, inside the pre-dawn window (Design Rule #5),
+# after the 00:35/00:50 catalog runs and well before the 02:17 ingestion. RUNNING from the start, with a 30h budget in
+# k8s/dagster/freshness.yaml: a contract test that ships stopped tests nothing.
+odcs_contract_test_schedule = ScheduleDefinition(
+    job=odcs_contract_test_job,
+    cron_schedule="50 1 * * *",  # daily 01:50
+    execution_timezone=NEW_YORK_TZ,
+    default_status=DefaultScheduleStatus.RUNNING,
 )
 
 # B69 Wave 4 — un-freeze the eval harness. The B4 leaderboard was manual-only, so it silently stopped being
@@ -570,7 +603,7 @@ soda_quality_schedule = ScheduleDefinition(
 weyland_eval_schedule = ScheduleDefinition(
     job=weyland_eval_job,
     cron_schedule="0 3 * * 6",  # Sat 03:00 — question-gen + run-matrix (HEAVY: RAG × 6 models)
-    execution_timezone="America/New_York",
+    execution_timezone=NEW_YORK_TZ,
     default_status=DefaultScheduleStatus.RUNNING,  # enabled in the UI; code matched to live 2026-09-27 (B196)
 )
 
@@ -579,8 +612,8 @@ weyland_eval_schedule = ScheduleDefinition(
 defs = Definitions(
     assets=[*all_assets, weyland_dbt_assets],
     asset_checks=all_asset_checks,
-    jobs=[feast_materialize_job, weyland_ingestion_job, weyland_eval_job, weyland_eval_score_job, weyland_catalog_job, weyland_aidlc_kb_job, weyland_ai_session_job, datahub_catalog_emit_job, datahub_asset_check_assertions_job, ge_validate_job, weyland_datasets_music_transform_job, weyland_datasets_music_land_job, weyland_datasets_health_land_job, weyland_datasets_health_transform_job, weyland_datasets_health_hydrate_job, weyland_datasets_music_hydrate_job, weyland_datasets_finance_land_job, weyland_datasets_finance_transform_job, weyland_datasets_finance_hydrate_job, weyland_datasets_kindle_land_job, weyland_datasets_kindle_transform_job, weyland_datasets_kindle_hydrate_job, weyland_timeseries_job, weyland_lancedb_sync_job, weyland_dbt_job, soda_quality_job, registrations_reconcile_job, linear_backup_job, linear_digest_job],
-    schedules=[feast_materialize_schedule, weyland_ingestion_schedule, weyland_catalog_schedule, weyland_ai_session_schedule, datahub_catalog_emit_schedule, weyland_timeseries_schedule, weyland_datasets_music_land_schedule, weyland_datasets_health_land_schedule, weyland_datasets_finance_land_schedule, weyland_dbt_schedule, soda_quality_schedule, weyland_eval_schedule, registrations_schedule, linear_backup_schedule, linear_digest_schedule],
+    jobs=[feast_materialize_job, weyland_ingestion_job, weyland_eval_job, weyland_eval_score_job, weyland_catalog_job, weyland_aidlc_kb_job, weyland_ai_session_job, datahub_catalog_emit_job, datahub_asset_check_assertions_job, ge_validate_job, weyland_datasets_music_transform_job, weyland_datasets_music_land_job, weyland_datasets_health_land_job, weyland_datasets_health_transform_job, weyland_datasets_health_hydrate_job, weyland_datasets_music_hydrate_job, weyland_datasets_finance_land_job, weyland_datasets_finance_transform_job, weyland_datasets_finance_hydrate_job, weyland_datasets_kindle_land_job, weyland_datasets_kindle_transform_job, weyland_datasets_kindle_hydrate_job, weyland_timeseries_job, weyland_lancedb_sync_job, weyland_dbt_job, soda_quality_job, odcs_contract_test_job, registrations_reconcile_job, linear_backup_job, linear_digest_job],
+    schedules=[feast_materialize_schedule, weyland_ingestion_schedule, weyland_catalog_schedule, weyland_ai_session_schedule, datahub_catalog_emit_schedule, weyland_timeseries_schedule, weyland_datasets_music_land_schedule, weyland_datasets_health_land_schedule, weyland_datasets_finance_land_schedule, weyland_dbt_schedule, soda_quality_schedule, odcs_contract_test_schedule, weyland_eval_schedule, registrations_schedule, linear_backup_schedule, linear_digest_schedule],
     sensors=[datasets_music_raw_sensor, lancedb_sync_sensor, feast_online_store_sensor],
     resources={
         "postgres": PostgresResource(

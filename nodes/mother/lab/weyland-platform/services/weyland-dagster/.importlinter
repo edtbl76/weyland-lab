@@ -34,6 +34,7 @@ source_modules =
     weyland_pipeline.assets.datasets_lib.linear_tables
     weyland_pipeline.assets._collect
     weyland_pipeline.feast_online_guard
+    weyland_pipeline.odcs_contracts
 forbidden_modules =
     dagster
 

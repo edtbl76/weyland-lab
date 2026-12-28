@@ -1,4 +1,10 @@
-# Data contracts on the mesh — ODCS adoption decision (B157)
+# Data contracts on the mesh — ODCS adoption decision (B157, B274)
+
+> **B274 (2026-12-28) changed three things here** ([ADR-0023](../adr/0023-adopt-datacontract-cli-and-standard-odcs-contracts.md)):
+> the contracts are now **standard ODCS v3.1**, not a lab dialect of it (the first ODCS tool to read them,
+> datacontract-cli 1.2.12, rejected all 10); CI runs datacontract-cli `breaking`, so a change that breaks a consumer
+> fails; and `datacontract test` runs nightly against live Trino, replacing `--check-schema`. Runbook:
+> [runbooks/data-contracts.md](../runbooks/data-contracts.md). The lab's stricter required fields below still hold.
 
 **Decision: adopt the Open Data Contract Standard (ODCS, Bitol / Linux Foundation) v3 as the canonical,
 declarative shape for the mesh's data contracts — a justified lab SUBSET, not the full enterprise spec —
@@ -24,7 +30,9 @@ was incomplete. A consumer had to read four places to learn what a product guara
 
 ODCS is the emerging open standard (Bitol, under the Linux Foundation) for exactly this — one YAML file per
 contract carrying fundamentals, schema (logical + physical), quality, SLAs, team, and support. Adopting the
-*standard* (rather than inventing a bespoke shape) means the contracts are portable and tool-friendly.
+*standard* (rather than inventing a bespoke shape) is meant to make the contracts portable and tool-friendly. Until
+B274 they were not: they put `quality` at the top level as Soda strings and named tables fully qualified, so no ODCS
+tool could read them. Since B274 they follow the standard exactly.
 
 The full v3 spec is broad (servers, roles with granular access, pricing, SLA micro-properties,
 custom-property namespaces). A $0 single-node lab does not need pricing or fine-grained access tiers. So we
@@ -37,9 +45,9 @@ available (ODCS is extensible; unused sections are simply absent).
 |---|---|---|
 | **Fundamentals** | `apiVersion: v3.x` · `kind: DataContract` · `id` (unique) · `name` · `version` (semver) · `status` · `domain` · `dataProduct` · `tenant` | DomainConfig + the DataHub product taxonomy |
 | **description** | `purpose` (required) · `usage` · `limitations` | dbt model descriptions + domain knowledge |
-| **servers** | ≥1 physical location (trino catalog/schema/table) | Trino / the storage grid |
-| **schema** | per table: `physicalName` + `properties[]`, each with `name` + `logicalType` (+ `physicalType`, `description`, `required`, `unique`) | Trino physical schema + dbt column docs |
-| **quality** | the DQ rules (`unique`, `not_null`, `missing_percent < 100`, `duplicate_count = 0`, `row_count > 0`) | Soda checks + dbt tests |
+| **servers** | ≥1 server: `type: trino`, `host`, `port`, `catalog`, `schema` (the in-cluster address; a caller elsewhere overrides host/port with `DATACONTRACT_TRINO_HOST` / `_PORT`) | Trino / the storage grid |
+| **schema** | per table: `physicalName` (the bare table name) + `properties[]`, each with `name` + `logicalType` (+ `physicalType`, `description`, `required`, `unique`) | Trino physical schema + dbt column docs |
+| **quality** | ODCS v3.1 checks on the table or the column they name: `library` (`nullValues`, `duplicateValues`, `rowCount`, with `mustBe…`) and `sql` (a composite key's duplicates, `MIN`/`MAX` bounds); each keeps its Soda rule as `description` | Soda checks + dbt tests, mapped by `gen_odcs_contract.soda_to_odcs` |
 | **slaProperties** | `frequency`, `retention` | the land schedule + lakeFS/Nessie versioning |
 | **team** | ≥1 member with `role: owner` | DomainConfig owner |
 | **support** | a runbook link | the demo/runbook |
@@ -59,9 +67,10 @@ complementary, not redundant — this adoption does not remove the DataHub contr
 - **Structural conformance gate** — `scripts/check-odcs-contracts.sh` validates every `*.odcs.yaml` against
   the adopted subset (fail-closed: exit 1 malformed, exit 2 could-not-run), 10 bats cases, wired into CI
   (`repo-guards`).
-- **Live schema conformance** — `check-odcs-contracts.sh --check-schema` asserts each declared column
-  actually exists in the Trino physical table (validated live: all 10 conform; a bogus column is caught).
-  Needs the cluster, so it runs at close-out / as a manual pass rather than in CI. Since B233 (2026-10-23) Trino takes
+- **Live schema conformance** — *(retired by B274)* `check-odcs-contracts.sh --check-schema` asserted each declared
+  column exists in the Trino physical table, by hand at close-out. It checked presence only, and passed four finance
+  date columns declared `varchar` that `datacontract test` caught on its first run; the nightly
+  `odcs_contract_test_job` replaced it. Since B233 (2026-10-23) Trino takes
   a password, only over HTTPS: the check and the generator below read `TRINO_USER` / `TRINO_PASSWORD` / `TRINO_CA` from
   the environment and refuse to run (exit 2 / a raised error) without a login ([runbooks/trino.md](../runbooks/trino.md)
   § Authentication).
@@ -85,3 +94,17 @@ complementary, not redundant — this adoption does not remove the DataHub contr
 
 The decision (adopt the subset), all-domain contracts, the structural + live + coverage gates, the
 generator, and dbt enforcement are done. B157 is complete.
+
+## B274: standard ODCS, compatibility in CI, a nightly live test (2026-12-28)
+
+- **Standard ODCS v3.1.** All 10 contracts moved to `apiVersion: v3.1.0`, `version: 2.0.0` (a new major: the shape
+  and four types changed); the generator emits the same shape. `datacontract lint` passes all 10 with no warning.
+- **Compatibility in CI** (`odcs-breaking`, `scripts/check_odcs_breaking.py`): `breaking` on every consecutive pair
+  of versions inside each contract's current major version, walked from git history. Breaking means a major bump.
+- **Nightly live test** (`odcs_contract_test_job`, 01:50): `datacontract test` on every contract from the Dagster
+  user-code pod, as the `dbt` login, TLS verified against the lab CA; 10 of 10, 238 checks on 2026-12-28.
+- **Two tool quirks the gate closes** (1.2.12): `lint` and `breaking` read a YAML that is not ODCS as an empty legacy
+  contract and exit 0, so the gate accepts only a lint result of `passed` and lints both versions before a diff; and
+  `lint` validates against the declared ODCS version while `breaking`/`test` use the newest, so contracts declare
+  v3.1.0.
+- Evidence and the options weighed: [ADR-0023](../adr/0023-adopt-datacontract-cli-and-standard-odcs-contracts.md).

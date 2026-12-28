@@ -85,6 +85,7 @@ spec:
                   weyland_datasets_health_land_job   108000  # daily 04:00  -> 30h
                   linear_backup_job                  108000  # daily 05:20  -> 30h (B194 Linear backup, docs/dr.md)
                   soda_quality_job                   108000  # daily 05:30  -> 30h
+                  odcs_contract_test_job             108000  # daily 01:50  -> 30h (B274 ODCS contract test)
                   registrations_reconcile_job        691200  # weekly Sun 05:00 -> 8d (unwatched until 2026-09-27, B196)
                   weyland_dbt_job                    691200  # weekly Sun 06:00 -> 8d
                   weyland_eval_job                   691200  # weekly Sat 03:00 -> 8d (now also scores; the separate score schedule is gone)

@@ -1,4 +1,4 @@
-"""Tests for gen_odcs_contract.py — builds an ODCS v3 DataContract from a live table + dbt/soda metadata (B157).
+"""Tests for gen_odcs_contract.py — builds an ODCS v3.1 DataContract from a live table + dbt/soda metadata (B157).
 
 The contract feeds the ODCS gates and the catalog, so its SHAPE is load-bearing: the right apiVersion/kind, one
 property per column with logicalType/physicalType/description, the soda rules as quality (or a safe default), and the
@@ -38,16 +38,23 @@ def test_build_contract_shape_and_properties(monkeypatch):
                   rules=["row_count > 0", "duplicate_count(track_id) = 0"])
     c = g.build_contract("music", "music_tracks", "iceberg.datasets_music.tracks", "cid-1", "gold", "spotify")
 
-    assert c["apiVersion"] == "v3.0.0" and c["kind"] == "DataContract"
+    assert c["apiVersion"] == "v3.1.0" and c["kind"] == "DataContract"   # B274: standard ODCS, what datacontract-cli reads
     assert c["id"] == "cid-1" and c["domain"] == "music" and c["dataProduct"] == "music_tracks"
     assert c["description"]["purpose"] == "Music tracks mart"           # dbt model desc wins
-    props = c["schema"][0]["properties"]
+    obj = c["schema"][0]
+    assert obj["physicalName"] == "tracks"                               # ODCS: the bare table; catalog/schema are the server's
+    props = obj["properties"]
     assert [p["name"] for p in props] == ["track_id", "name"]           # ordinal order preserved
     assert props[0]["physicalType"] == "bigint" and props[0]["description"] == "the track id"
     assert "description" not in props[1]                                 # undocumented column → no desc key
-    assert c["quality"] == [{"property": "table", "rule": "row_count > 0"},
-                            {"property": "table", "rule": "duplicate_count(track_id) = 0"}]
-    assert c["servers"][0]["physicalName"] == "iceberg.datasets_music.tracks"
+    assert "quality" not in c                                            # ODCS has no top-level quality
+    assert obj["quality"] == [{"type": "library", "metric": "rowCount", "mustBeGreaterThan": 0,
+                               "description": "row_count > 0"}]
+    assert props[0]["quality"] == [{"type": "library", "metric": "duplicateValues", "mustBe": 0,
+                                    "description": "duplicate_count(track_id) = 0"}]
+    assert c["servers"] == [{"server": "trino-datasets_music", "type": "trino",
+                             "host": "trino.data-mesh.svc.cluster.local", "port": 8443,
+                             "catalog": "iceberg", "schema": "datasets_music"}]
     cp = {x["property"]: x["value"] for x in c["customProperties"]}
     assert cp["medallion_layer"] == "gold" and cp["source_system"] == "spotify"
 
@@ -56,7 +63,51 @@ def test_build_contract_defaults_purpose_and_quality_when_metadata_absent(monkey
     _stub_sources(monkeypatch, cols=[("x", "integer")])                 # no descs, no model_desc, no soda rules
     c = g.build_contract("health", "hp", "iceberg.h.t", "cid-2", "silver", "cdc")
     assert c["description"]["purpose"] == "The hp data product of the health domain."   # fallback purpose
-    assert c["quality"] == [{"property": "table", "rule": "row_count > 0"}]              # safe default rule
+    assert c["schema"][0]["quality"] == [{"type": "library", "metric": "rowCount", "mustBeGreaterThan": 0,
+                                          "description": "row_count > 0"}]            # safe default rule
+
+
+# ── soda_to_odcs: each Soda rule form the mesh uses becomes an ODCS v3.1 quality check ───────────────
+def test_soda_rules_map_to_odcs_library_checks_on_the_column():
+    assert g.soda_to_odcs("missing_count(country) = 0") == (
+        "country", {"type": "library", "metric": "nullValues", "mustBe": 0,
+                    "description": "missing_count(country) = 0"})
+    assert g.soda_to_odcs("missing_percent(hypertension) < 100") == (
+        "hypertension", {"type": "library", "metric": "nullValues", "unit": "percent", "mustBeLessThan": 100,
+                         "description": "missing_percent(hypertension) < 100"})
+    assert g.soda_to_odcs("duplicate_count(genre_id) = 0")[0] == "genre_id"
+
+
+def test_soda_table_rules_map_to_table_checks():
+    col, chk = g.soda_to_odcs("row_count >= 10")
+    assert col is None and chk == {"type": "library", "metric": "rowCount", "mustBeGreaterOrEqualTo": 10,
+                                   "description": "row_count >= 10"}
+    col, chk = g.soda_to_odcs("duplicate_count(state, year) = 0")             # composite key → a SQL check
+    assert col is None and chk["type"] == "sql" and chk["mustBe"] == 0
+    assert chk["query"] == ("SELECT COUNT(*) FROM (SELECT state, year FROM {model} "
+                            "GROUP BY state, year HAVING COUNT(*) > 1) d")
+
+
+def test_soda_min_max_bounds_become_sql_checks_with_their_operator():
+    col, chk = g.soda_to_odcs("min(temp_anomaly) >= -5")
+    assert col is None and chk == {"type": "sql", "query": "SELECT MIN(temp_anomaly) FROM {model}",
+                                   "mustBeGreaterOrEqualTo": -5, "description": "min(temp_anomaly) >= -5"}
+    assert g.soda_to_odcs("max(tempo) <= 300")[1]["mustBeLessOrEqualTo"] == 300
+    assert g.soda_to_odcs("min(plays) > 0")[1]["mustBeGreaterThan"] == 0
+    assert g.soda_to_odcs("max(pct) <= 99.5")[1]["mustBeLessOrEqualTo"] == 99.5
+
+
+def test_an_unknown_soda_rule_fails_closed_never_silently_dropped():
+    import pytest
+    with pytest.raises(ValueError, match="no ODCS mapping for Soda rule"):
+        g.soda_to_odcs("freshness(loaded_at) < 1d")
+
+
+def test_a_column_check_on_a_column_the_table_lacks_fails_closed(monkeypatch):
+    import pytest
+    _stub_sources(monkeypatch, cols=[("x", "integer")], rules=["missing_count(y) = 0"])
+    with pytest.raises(ValueError, match="column y"):
+        g.build_contract("health", "hp", "iceberg.h.t", "cid-3", "silver", "cdc")
 
 
 # ── to_yaml: serialization round-trips ───────────────────────────────────────────────────────────────

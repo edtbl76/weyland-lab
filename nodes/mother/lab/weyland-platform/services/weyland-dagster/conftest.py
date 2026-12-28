@@ -38,6 +38,12 @@ def load_isolated(relpath, name="_isolated"):
 
 
 @pytest.fixture
+def odcs_contracts():
+    """The dagster-free ``odcs_contracts`` module (B274), loaded in isolation."""
+    return load_isolated("weyland_pipeline/odcs_contracts.py", "odcs_contracts_under_test")
+
+
+@pytest.fixture
 def parquet_read():
     """The dagster-free ``datasets_lib/parquet_read`` module, loaded in isolation."""
     return load_isolated(

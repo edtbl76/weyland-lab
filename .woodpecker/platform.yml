@@ -168,6 +168,24 @@ steps:
       - bash scripts/check-model-deprecations.sh
       - bash scripts/check-maps.sh   # B189: every pipeline step on the CI map, every LikeC4 external on the Platform Map
 
+  # ── 1b1. ODCS contracts: standard-valid, and no change breaks a consumer (B274, 2026-12-28) ──────
+  # check-odcs-contracts.sh (repo-guards) checks the lab's own required fields. This checks the STANDARD and the
+  # CHANGE: `datacontract lint` on every contract, then `datacontract breaking` on every consecutive pair of versions
+  # inside each contract's current major version, walked from git history (CI runs on main after the push, so there
+  # is no PR base to diff). A removed column or a narrowed type fails unless the major version was bumped. Needs the
+  # full history: a shallow clone is refused (exit 2), so the step unshallows first. Python 3.11, the Dagster image's,
+  # because requirements-datacontract.txt is frozen on it (the same venv the nightly odcs_contract_test_job runs).
+  # Runbook: docs/runbooks/data-contracts.md. Tests: scripts/tests/test_check_odcs_breaking.py (test-python lane).
+  - name: odcs-breaking
+    image: python:3.11.18-slim@sha256:7032841967d07aa3353905945dc186901c89b6b319c61425f4439f677a4a8a34
+    commands:
+      - sh scripts/ci/apt-install.sh -qq --no-install-recommends git >/dev/null
+      - git config --global --add safe.directory "$PWD"
+      - if [ "$(git rev-parse --is-shallow-repository)" = true ]; then git fetch --quiet --unshallow; fi
+      - python -m venv /tmp/dcv
+      - /tmp/dcv/bin/pip install --quiet --no-cache-dir -r nodes/mother/lab/weyland-platform/services/weyland-dagster/requirements-datacontract.txt
+      - DATACONTRACT_BIN=/tmp/dcv/bin/datacontract python3 scripts/check_odcs_breaking.py
+
   # ── 1b2. Port IaC coverage (B137) ───────────────────────────────────────────
   # SEPARATE from repo-guards because it is the only guard here that talks to a live API and needs
   # credentials. repo-guards is deliberately pure file analysis with no secrets, and mixing the two

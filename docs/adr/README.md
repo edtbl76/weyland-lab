@@ -32,6 +32,7 @@ checks every ADR's sections and status, the numbering, and this index.
 | [0020](./0020-golden-path-shared-code-one-source-synced-copies.md) | Golden-path shared code: one source, synced copies, a guard | accepted | 2026-11-27 |
 | [0021](./0021-jvm-golden-paths-share-one-java-module.md) | JVM golden paths share one Java module | accepted | 2026-11-29 |
 | [0022](./0022-adopt-dify-as-the-low-code-llm-app-front-door.md) | Adopt Dify as the low-code LLM-app front door, deployed thin | accepted | 2026-12-09 |
+| [0023](./0023-adopt-datacontract-cli-and-standard-odcs-contracts.md) | Adopt datacontract-cli, and move the data contracts onto standard ODCS v3.1 | accepted | 2026-12-28 |
 
 ## Status Legend
 

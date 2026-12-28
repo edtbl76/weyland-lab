@@ -67,6 +67,14 @@ COPY requirements-ge.txt .
 RUN python -m venv /opt/ge-venv && /opt/ge-venv/bin/pip install --no-cache-dir -r requirements-ge.txt
 COPY ge/ ./ge/
 
+# datacontract-cli (B274 — the nightly ODCS contract test) in its OWN isolated venv: its Trino extra pins ibis, pandas 3
+# and pyarrow, which are not dagster's. odcs_contract_test_op shells out to it, once per contract in /app/contracts.
+# requirements-datacontract.txt is the full frozen venv (every pin at least 14 days old when taken); ~0.5 GB, so it sits
+# before the contracts COPY: editing a contract won't rebuild it.
+COPY requirements-datacontract.txt .
+RUN python -m venv /opt/datacontract-venv && /opt/datacontract-venv/bin/pip install --no-cache-dir -r requirements-datacontract.txt
+COPY contracts/ ./contracts/
+
 # Ops scripts (feast_setup.py etc.) — run via `kubectl exec … python /app/scripts/<name>`. Last COPY so it never
 # invalidates the cached dbt/deps layer above.
 COPY scripts/ ./scripts/
