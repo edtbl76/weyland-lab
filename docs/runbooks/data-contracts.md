@@ -81,7 +81,7 @@ on mother (192.168.1.233), never timberback.
 | red, `Could not read model … HTTPSConnectionPool` on every check | Trino unreachable from the pod | [trino.md](trino.md); the run is a failure on purpose, never a skip |
 | red, `CERTIFICATE_VERIFY_FAILED` | the lab CA is not reaching the subprocess (`REQUESTS_CA_BUNDLE`) | check `/etc/weyland-ca/rootCA.pem` in the pod; never turn verification off |
 | red before any test, `TRINO_PASSWORD is not set` | the pod lost the `trino-dbt` Secret | [trino.md § Authentication](trino.md#authentication-b233-2026-10-23) |
-| CI `odcs-breaking` exit 2, `shallow clone` | the step's history fetch failed | re-run; the step unshallows before the check |
+| CI `odcs-breaking` exit 2, `shallow clone` | the step's history fetch failed | re-run; the step unshallows a private copy of `.git` (`/tmp/odcs-git`) before the check, never the shared workspace (unshallowing the workspace broke `sonar-gate`'s blame, pipeline 915) |
 | CI exit 2, `not a valid ODCS contract, so no diff can be trusted` | an old version inside the current major does not lint | that version was committed broken; bump the major to start a fresh baseline |
 | `lint result 'warning'` | the file is not standard ODCS (1.2.12 auto-converts a non-ODCS YAML and only warns) | fix the field the warning names; the gate accepts only `passed` |
 

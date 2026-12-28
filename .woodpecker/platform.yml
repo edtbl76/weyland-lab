@@ -173,7 +173,9 @@ steps:
   # CHANGE: `datacontract lint` on every contract, then `datacontract breaking` on every consecutive pair of versions
   # inside each contract's current major version, walked from git history (CI runs on main after the push, so there
   # is no PR base to diff). A removed column or a narrowed type fails unless the major version was bumped. Needs the
-  # full history: a shallow clone is refused (exit 2), so the step unshallows first. Python 3.11, the Dagster image's,
+  # full history: a shallow clone is refused (exit 2), so the step unshallows a PRIVATE COPY of .git (/tmp/odcs-git,
+  # used via GIT_DIR), never the shared workspace: unshallowing the workspace made the later sonar-gate run a full
+  # blame instead of skipping it, which failed on a missing blob (pipeline 915). Python 3.11, the Dagster image's,
   # because requirements-datacontract.txt is frozen on it (the same venv the nightly odcs_contract_test_job runs).
   # Runbook: docs/runbooks/data-contracts.md. Tests: scripts/tests/test_check_odcs_breaking.py (test-python lane).
   - name: odcs-breaking
@@ -181,10 +183,12 @@ steps:
     commands:
       - sh scripts/ci/apt-install.sh -qq --no-install-recommends git >/dev/null
       - git config --global --add safe.directory "$PWD"
-      - if [ "$(git rev-parse --is-shallow-repository)" = true ]; then git fetch --quiet --unshallow; fi
+      - git config --global --add safe.directory /tmp/odcs-git
+      - cp -a .git /tmp/odcs-git
+      - if [ "$(GIT_DIR=/tmp/odcs-git git rev-parse --is-shallow-repository)" = true ]; then GIT_DIR=/tmp/odcs-git git fetch --quiet --unshallow; fi
       - python -m venv /tmp/dcv
       - /tmp/dcv/bin/pip install --quiet --no-cache-dir -r nodes/mother/lab/weyland-platform/services/weyland-dagster/requirements-datacontract.txt
-      - DATACONTRACT_BIN=/tmp/dcv/bin/datacontract python3 scripts/check_odcs_breaking.py
+      - GIT_DIR=/tmp/odcs-git GIT_WORK_TREE="$PWD" DATACONTRACT_BIN=/tmp/dcv/bin/datacontract python3 scripts/check_odcs_breaking.py
 
   # ── 1b2. Port IaC coverage (B137) ───────────────────────────────────────────
   # SEPARATE from repo-guards because it is the only guard here that talks to a live API and needs
