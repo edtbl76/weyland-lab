@@ -657,3 +657,39 @@ def test_rag_generate_carries_the_question_and_context_as_metadata(client, monke
     assert md == {"query": "how are backups taken?",
                   "context": main._build_context([{"content": "c", "source": "s", "chunk_index": 0}])}
     assert md["context"] in lf.kwargs["input"][1]["content"]   # the same text the model received, not a copy that drifts
+
+
+# --- B276 (2026-12-27): rag-generate is the ROOT of its Langfuse trace -----------------------------------------------
+# FastAPIInstrumentor makes the request's server span current, and the Langfuse SDK parents the generation on it; but
+# Langfuse exports only its own spans, so the parent never arrived and every tool-server trace had NO root in v4's
+# events_full (Metrics v2 trace counts and langfuse-context-tokens.sh both name a trace by its root, so both skipped
+# them). Observed with the real SDK 2026-12-27: inherited context -> parent = the server span's id; an empty context ->
+# parent None, session.id/user.id unchanged. This test uses the REAL pinned SDK with an in-memory exporter, because a
+# fake cannot show which parent a span gets.
+def test_rag_generate_is_the_root_of_its_langfuse_trace_not_a_child_of_the_fastapi_span(monkeypatch):
+    from langfuse import Langfuse
+    from opentelemetry import trace
+    from opentelemetry.sdk.trace import TracerProvider
+    from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
+
+    exported = InMemorySpanExporter()
+    lf = Langfuse(public_key="pk-lf-test", secret_key="sk-lf-test", host="http://127.0.0.1:9", span_exporter=exported)
+    monkeypatch.setattr(lf, "get_prompt", lambda *a, **k: None)   # no network: the prompt link is not under test here
+    monkeypatch.setattr(main, "_lf", lf)
+    server = TracerProvider().get_tracer("opentelemetry.instrumentation.fastapi")   # stands in for FastAPIInstrumentor
+    try:
+        with server.start_as_current_span("POST /context/ask") as request_span:
+            with main._lf_generation("rag-generate", "m", [], "rag_system", "s1", "u1",
+                                     metadata={"query": "q"}) as gen:
+                gen.update(output="a")
+            assert trace.get_current_span() is request_span   # the request's own context comes back afterwards
+        tempo_id = format(request_span.get_span_context().trace_id, "032x")
+        spans = [s for s in exported.get_finished_spans() if s.name == "rag-generate"]
+        assert len(spans) == 1
+        g = spans[0]
+        assert g.parent is None, f"rag-generate is parented on unexported span {g.parent.span_id:016x}"
+        assert g.attributes["session.id"] == "s1" and g.attributes["user.id"] == "u1"
+        assert g.attributes["langfuse.observation.metadata.query"] == "q"
+        assert g.attributes["langfuse.observation.metadata.tempo_trace_id"] == tempo_id   # the jump to Tempo survives
+    finally:
+        lf.shutdown()

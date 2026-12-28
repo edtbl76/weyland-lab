@@ -280,6 +280,41 @@ def _span(name: str, span_type: str = "UNKNOWN"):
                 pass
 
 
+def _lf_detach_from_request(metadata: dict | None):
+    """B276 (2026-12-27): attach an EMPTY OpenTelemetry context, so the Langfuse generation started next is the ROOT of
+    its trace. FastAPIInstrumentor makes the request's server span current, the SDK parents on whatever is current, and
+    Langfuse exports only its own spans: the parent never arrived, so every tool-server trace had no root in v4's
+    events_full and Metrics v2 trace counts skipped it. The request's Tempo trace id goes into the metadata instead, so
+    the Langfuse trace still leads to the request in Tempo. Returns (token for _lf_restore_request, metadata)."""
+    from opentelemetry import context as otel_context, trace as otel_trace
+    request_ctx = otel_trace.get_current_span().get_span_context()
+    if request_ctx.is_valid:
+        metadata = {**(metadata or {}), "tempo_trace_id": format(request_ctx.trace_id, "032x")}
+    return otel_context.attach(otel_context.Context()), metadata
+
+
+def _lf_close(gen_cm, prop_cm, root_token) -> None:
+    """End the generation, then the session attributes, then give the request its own OTel context back (LIFO, the
+    order they were entered), then flush. Each step is fail-safe on its own, so a broken SDK call never leaves the
+    request running in the detached context."""
+    for cm in (gen_cm, prop_cm):
+        if cm is not None:
+            try:
+                cm.__exit__(None, None, None)
+            except Exception:
+                pass
+    if root_token is not None:
+        try:
+            from opentelemetry import context as otel_context
+            otel_context.detach(root_token)
+        except Exception:
+            pass
+    try:
+        _lf.flush()
+    except Exception:
+        pass
+
+
 @contextmanager
 def _lf_generation(name: str, model: str, input_messages, prompt_name: str,
                    session_id: str | None = None, user_id: str | None = None, enabled: bool = True,
@@ -287,12 +322,14 @@ def _lf_generation(name: str, model: str, input_messages, prompt_name: str,
     """B103 — a fail-safe Langfuse generation LINKED to the Langfuse prompt version (SDK v4), running ALONGSIDE the
     MLflow span. Yields a generation handle (call `.update(output=...)`), or None if Langfuse is off/broken. A tracing
     failure never interrupts the request; flushes on exit so the trace lands on this request/response server. Setup and
-    yield are separated so a broken SDK call can't double-yield. `session_id` groups related asks into one session."""
+    yield are separated so a broken SDK call can't double-yield. `session_id` groups related asks into one session.
+    The generation is the root of its Langfuse trace (B276; see _lf_detach_from_request)."""
     if _lf is None or not enabled:
         yield None
         return
-    prop_cm = gen_cm = gen = None
+    prop_cm = gen_cm = gen = root_token = None
     try:
+        root_token, metadata = _lf_detach_from_request(metadata)   # first, so propagate_attributes lands in it
         prompt = None
         try:
             prompt = _lf.get_prompt(prompt_name, type="chat")   # object carries the version -> links the trace
@@ -316,14 +353,7 @@ def _lf_generation(name: str, model: str, input_messages, prompt_name: str,
     try:
         yield gen
     finally:
-        try:
-            if gen_cm is not None:
-                gen_cm.__exit__(None, None, None)
-            if prop_cm is not None:
-                prop_cm.__exit__(None, None, None)
-            _lf.flush()
-        except Exception:
-            pass
+        _lf_close(gen_cm, prop_cm, root_token)
 
 
 @asynccontextmanager

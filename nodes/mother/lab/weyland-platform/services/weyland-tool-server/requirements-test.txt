@@ -8,3 +8,7 @@ httpx
 prometheus_client
 # grkit: the guard wire contract (grkit.verdict) the code imports. Same pin as the Dockerfile (grkit-pin.bats).
 grkit @ https://github.com/edtbl76/grkit/archive/0d0797785c3e802d801cc1185dad7a41f473d72e.tar.gz#subdirectory=python
+# langfuse + opentelemetry-sdk (B276): the trace-root test runs the REAL pinned SDK with an in-memory exporter, since a
+# fake cannot show which parent a span gets. Same pins as requirements.txt.
+langfuse==4.15.6
+opentelemetry-sdk==1.45.2

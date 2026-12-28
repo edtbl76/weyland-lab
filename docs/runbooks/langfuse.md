@@ -116,6 +116,18 @@ request_id) · agent = per-run request_id (`AgentState.session_id`) · tool-serv
 realm = per-dispatch uuid. Two wirings:
 - **Manual-span apps** (tool-server v19 / operator v23 / agent v7): `_lf_generation` wraps each generation in
   `propagate_attributes(session_id=…, user_id=…)`.
+- **A generation must be the root of its trace (B276, 2026-12-27).** The SDK parents a span on whatever OpenTelemetry
+  span is current, and exports only its own. tool-server also runs `FastAPIInstrumentor` (spans to Tempo), so its
+  `rag-generate` was parented on the request's server span, which Langfuse never received: the trace had no root in
+  `events_full`, and Metrics v2 trace counts and `langfuse-context-tokens.sh` (both name a trace by its root) skipped
+  it. `_lf_generation` now starts the generation in an empty OTel context, so it is the root, and records the request's
+  Tempo trace id as `metadata.tempo_trace_id`. The same applies to any service that adds OTel auto-instrumentation.
+  Passing `trace_context={"trace_id": …}` does NOT fix it: with no `parent_span_id` the SDK invents a random parent.
+  Check that recent `rag-generate` generations are roots (`roots` should equal `total`):
+
+```
+kubectl -n weyland get secret langfuse-secret -o go-template='{{.data.CLICKHOUSE_PASSWORD | base64decode}}' | kubectl -n data-mesh exec -i deploy/clickhouse -- sh -c "read -r p; clickhouse-client --password \"\$p\" -d langfuse -q \"SELECT countIf(parent_span_id = '') AS roots, count() AS total FROM events_full FINAL WHERE name = 'rag-generate' AND start_time > now() - INTERVAL 1 HOUR FORMAT TSV\""
+```
 - **Realm** (v21): langchain `CallbackHandler` + `metadata={"langfuse_session_id": <dispatch id>}`, with a contextvar
   (`obs.set_session`/`lf_config`) carrying the id through the nested delegation.
 
