@@ -285,7 +285,7 @@ def _lf_detach_from_request(metadata: dict | None):
     its trace. FastAPIInstrumentor makes the request's server span current, the SDK parents on whatever is current, and
     Langfuse exports only its own spans: the parent never arrived, so every tool-server trace had no root in v4's
     events_full and Metrics v2 trace counts skipped it. The request's Tempo trace id goes into the metadata instead, so
-    the Langfuse trace still leads to the request in Tempo. Returns (token for _lf_restore_request, metadata)."""
+    the Langfuse trace still leads to the request in Tempo. Returns (token for _lf_close, metadata)."""
     from opentelemetry import context as otel_context, trace as otel_trace
     request_ctx = otel_trace.get_current_span().get_span_context()
     if request_ctx.is_valid:

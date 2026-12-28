@@ -128,6 +128,10 @@ realm = per-dispatch uuid. Two wirings:
 ```
 kubectl -n weyland get secret langfuse-secret -o go-template='{{.data.CLICKHOUSE_PASSWORD | base64decode}}' | kubectl -n data-mesh exec -i deploy/clickhouse -- sh -c "read -r p; clickhouse-client --password \"\$p\" -d langfuse -q \"SELECT countIf(parent_span_id = '') AS roots, count() AS total FROM events_full FINAL WHERE name = 'rag-generate' AND start_time > now() - INTERVAL 1 HOUR FORMAT TSV\""
 ```
+
+  Proven 2026-12-27 on `git-5db73c2d`: one `/context/ask` with `session_id` `b276-root-check` gave roots 1 of total 1;
+  its generation `63eafedf…` (trace `eb5931a3…`) has an empty parent, the session id, the `rag_system` v1 prompt link
+  and `tempo_trace_id`, and got all 9 `EVAL` scores within 2 minutes.
 - **Realm** (v21): langchain `CallbackHandler` + `metadata={"langfuse_session_id": <dispatch id>}`, with a contextvar
   (`obs.set_session`/`lf_config`) carrying the id through the nested delegation.
 

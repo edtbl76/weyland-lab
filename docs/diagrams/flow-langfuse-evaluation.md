@@ -13,13 +13,13 @@ sequenceDiagram
     participant J as wl-judge-oss<br/>(gpt-oss:20b via LiteLLM)
     U->>T: POST /context/ask {query, backend}
     T->>T: retrieve then generate (rag-generate)
-    T->>LF: emit trace + rag-generate observation
+    T->>LF: rag-generate over OTLP, as its trace's root (B276, Tempo id in metadata)
     T-->>U: answer
     LF->>W: enqueue evaluation rules (async)
     loop 9 evaluators (7 managed + citation + refusal)
         W->>J: judge the observation
         J-->>W: score (numeric / categorical)
-        W->>LF: attach score to the trace
+        W->>LF: attach score to the rag-generate observation
     end
     Note over LF: scores queryable via Metrics API v2 (scores-numeric view)
 ```
