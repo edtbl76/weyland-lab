@@ -121,6 +121,17 @@ spec:
             # (X-Bifrost-Setup-Token). Callers read the same Secret (runbooks/mcp-gateway.md § Bifrost setup token).
             - name: BIFROST_SETUP_TOKEN
               valueFrom: { secretKeyRef: { name: bifrost-setup-token, key: BIFROST_SETUP_TOKEN } }
+            # B217 — Anthropic workload identity: the Anthropic key `anthropic-wif` names these as env.* references
+            # (register_bifrost_anthropic_wif.py), so the organization and rule IDs stay out of this public repo.
+            # Sealed: seal_bifrost_anthropic_wif.sh. Optional: without them that key cannot exchange, nothing else breaks.
+            - name: ANTHROPIC_WIF_RULE_ID
+              valueFrom: { secretKeyRef: { name: bifrost-anthropic-wif, key: ANTHROPIC_WIF_RULE_ID, optional: true } }
+            - name: ANTHROPIC_WIF_ORG_ID
+              valueFrom: { secretKeyRef: { name: bifrost-anthropic-wif, key: ANTHROPIC_WIF_ORG_ID, optional: true } }
+            - name: ANTHROPIC_WIF_SERVICE_ACCOUNT_ID
+              valueFrom: { secretKeyRef: { name: bifrost-anthropic-wif, key: ANTHROPIC_WIF_SERVICE_ACCOUNT_ID, optional: true } }
+            - name: ANTHROPIC_WIF_WORKSPACE_ID
+              valueFrom: { secretKeyRef: { name: bifrost-anthropic-wif, key: ANTHROPIC_WIF_WORKSPACE_ID, optional: true } }
             # B111 — expose the initContainer-staged stdio MCP runtime (node + chromium) to Bifrost's process spawner.
             - { name: PATH, value: "/runtime/bin:/runtime/usr/bin:/usr/local/bin:/usr/bin:/bin:/sbin" }
             - { name: LD_LIBRARY_PATH, value: "/runtime/usr/lib:/runtime/usr/lib/pulseaudio:/runtime/lib" }  # pulseaudio subdir = chromium's libpulse
@@ -149,11 +160,50 @@ spec:
           volumeMounts:
             - { name: data, mountPath: /app/data }
             - { name: mcp-runtime, mountPath: /runtime }   # node + chromium staged by the initContainer
+            - { name: anthropic-wif, mountPath: /var/run/secrets/anthropic-wif, readOnly: true }   # B217: JWT from the writer
+        # B217 — keeps a fresh Keycloak JWT (client bifrost-anthropic) in /var/run/secrets/anthropic-wif/token for
+        # Bifrost's Anthropic workload identity exchange. Script: anthropic-wif-writer.yaml (= scripts/
+        # anthropic_wif_token_writer.py). NO probes and no exit on bad config, on purpose: a sidecar that crash-loops
+        # or fails a probe marks this pod not ready and takes Bifrost out of its Service. A failure shows in its
+        # metrics (:9464, scraped by servicemonitor.yaml) and pages through AnthropicWIFTokenStale (prometheusrule.yaml).
+        - name: anthropic-wif-token
+          image: python:3.12.16-alpine3.24@sha256:c5ba3deef00c7758561a0f03c26f44f10589263d40e732b8748e0d1f38f6dd89
+          command: ["python3", "/opt/writer/anthropic_wif_token_writer.py"]
+          env:
+            # In-cluster HTTP. Keycloak pins KC_HOSTNAME, so the token's iss is still https://keycloak.weyland.lab/...
+            - { name: KC_TOKEN_URL, value: "http://keycloak.weyland.svc.cluster.local:8080/realms/weyland/protocol/openid-connect/token" }
+            - { name: KC_CLIENT_ID, value: "bifrost-anthropic" }
+            - name: KC_CLIENT_SECRET
+              valueFrom: { secretKeyRef: { name: bifrost-anthropic-wif, key: KC_CLIENT_SECRET, optional: true } }
+            - { name: TOKEN_PATH, value: "/var/run/secrets/anthropic-wif/token" }
+            - { name: EXPECTED_ISS, value: "https://keycloak.weyland.lab/realms/weyland" }
+            - { name: EXPECTED_AUD, value: "https://api.anthropic.com" }
+            # The realm signing key pasted inline into the Console issuer `weyland-keycloak` (2026-12-29). After a
+            # Keycloak key rotation: re-paste the new key there, then add its kid here (comma list during overlap).
+            - { name: EXPECTED_KIDS, value: "6uyRaxzHFU3Jxr2WKD-1aksXoN6A90ziXUef3f4j6Fk" }
+            - { name: PYTHONDONTWRITEBYTECODE, value: "1" }
+          ports:
+            - { name: wif-metrics, containerPort: 9464 }
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: { drop: ["ALL"] }
+            seccompProfile: { type: RuntimeDefault }
+          resources:
+            requests: { memory: 24Mi, cpu: 5m }
+            limits: { memory: 64Mi }
+          volumeMounts:
+            - { name: anthropic-wif, mountPath: /var/run/secrets/anthropic-wif }
+            - { name: anthropic-wif-writer, mountPath: /opt/writer, readOnly: true }
       volumes:
         - name: data
           persistentVolumeClaim: { claimName: bifrost-data }
         - name: mcp-runtime
           emptyDir: { sizeLimit: 1536Mi }   # apk chromium+node tree (~400-600 MB); re-staged fresh each pod start
+        - name: anthropic-wif                # B217: the Keycloak JWT, in memory only (never on the node's disk)
+          emptyDir: { medium: Memory, sizeLimit: 1Mi }
+        - name: anthropic-wif-writer
+          configMap: { name: anthropic-wif-writer }
 ---
 apiVersion: v1
 kind: Service
@@ -166,6 +216,7 @@ spec:
   selector: { app: bifrost }
   ports:
     - { name: http, port: 8080, targetPort: 8080 }
+    - { name: wif-metrics, port: 9464, targetPort: wif-metrics }   # B217: token writer metrics (servicemonitor.yaml)
 ---
 # UI router — Keycloak forward-auth (browser SSO), like every other lab UI.
 apiVersion: networking.k8s.io/v1

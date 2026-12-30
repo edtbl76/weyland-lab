@@ -18,3 +18,7 @@ spec:
     - port: http
       path: /metrics
       interval: 30s
+    # B217 — the Anthropic workload identity token writer sidecar (AnthropicWIFTokenStale in prometheusrule.yaml).
+    - port: wif-metrics
+      path: /metrics
+      interval: 30s

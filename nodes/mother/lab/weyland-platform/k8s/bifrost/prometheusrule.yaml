@@ -20,6 +20,23 @@ spec:
           annotations:
             summary: "Bifrost is DOWN (0 available replicas)"
             description: "The agent edge (/mcp fleet) + provider egress is unavailable. Coding agents lose the lab. Check: kubectl -n weyland rollout status deploy/bifrost"
+        # B217 — the Anthropic workload identity token writer (sidecar in the Bifrost pod). Without a fresh Keycloak JWT
+        # on disk, Bifrost's federated Anthropic key fails once its access token (<= 600 s) runs out. The sidecar has no
+        # probes on purpose (a failing one would take Bifrost out of its Service), so its metrics are the signal:
+        # stale (> 5 min, it writes every minute), never written, misconfigured, or gone. Aggregated so every branch
+        # carries the same labels. Fixture: scripts/tests/fixtures/alert-rules/anthropic-wif-token.test.yaml.
+        - alert: AnthropicWIFTokenStale
+          expr: |
+            (max(anthropic_wif_token_age_seconds) > 300)
+            or (min(anthropic_wif_config_ok) == 0)
+            or (max(anthropic_wif_token_present) == 0)
+            or absent(anthropic_wif_config_ok)
+          for: 5m
+          labels:
+            severity: critical
+          annotations:
+            summary: "Bifrost's Anthropic workload identity token is stale or not being written"
+            description: "The anthropic-wif-token sidecar has not written a fresh Keycloak JWT for 5+ minutes, is misconfigured, or its metrics are gone; Bifrost's federated Anthropic key fails as its access token expires. Check: kubectl -n weyland logs deploy/bifrost -c anthropic-wif-token --tail=20. Runbook: docs/runbooks/mcp-gateway.md § Anthropic workload identity."
         # Spend: sum across all provider/model series. Feeds B112 (Port cost tracking).
         - alert: BifrostSpendObserved
           expr: sum(increase(bifrost_cost_total[24h])) > 1

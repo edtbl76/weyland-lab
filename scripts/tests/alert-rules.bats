@@ -100,3 +100,7 @@ PY
 @test "a backup pages critical only once its retries are used up; a retried success warns (promtool test rules)" {
   promtool_test backup-failed.test.yaml monitoring/cron-freshness-rules.yaml
 }
+
+@test "AnthropicWIFTokenStale pages on a stale, unwritten, misconfigured or missing token writer (promtool test rules)" {
+  promtool_test anthropic-wif-token.test.yaml bifrost/prometheusrule.yaml
+}

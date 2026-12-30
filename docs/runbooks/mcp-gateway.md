@@ -541,6 +541,65 @@ kubectl -n weyland create job bifrost-mcp-watchdog-drill --from=cronjob/bifrost-
 `kubectl -n weyland rollout restart deploy/bifrost` (§ Fleet server reliability, rule 3). The alert repeats each morning
 while the client stays unhealthy.
 
+## Anthropic workload identity — no stored Anthropic key (B217, 2026-12-29)
+
+Bifrost reaches Anthropic with short-lived tokens instead of a stored API key. Its Anthropic key `anthropic-wif` carries
+`anthropic_key_config.workload_identity`: Bifrost exchanges a Keycloak JWT at `https://api.anthropic.com/v1/oauth/token`
+for an `sk-ant-oat01` token (at most 600 s), caches it, and re-exchanges 120 s before it expires, sending it as
+`Authorization: Bearer` (Anthropic refuses these tokens as `x-api-key`, measured: 401). The pieces:
+
+| Piece | Where | What |
+|---|---|---|
+| Keycloak client `bifrost-anthropic` | `tofu/keycloak/anthropic-wif.tf` | client_credentials, audience `https://api.anthropic.com` |
+| Console issuer `weyland-keycloak` | Claude Console → Workload identity | issuer `https://keycloak.weyland.lab/realms/weyland`, the realm's RS256 key pasted **inline** (Keycloak is LAN-only) |
+| Console rule `bifrost-anthropic` + service account `bifrost` | same | `workspace:inference`, 600 s, sub = the client's service-account user, `claims.azp == 'bifrost-anthropic'` |
+| Token writer sidecar `anthropic-wif-token` | `k8s/bifrost/bifrost.yaml` + `anthropic-wif-writer.yaml` (= `scripts/anthropic_wif_token_writer.py`) | writes a fresh JWT to `/var/run/secrets/anthropic-wif/token` (memory volume) every 60 s |
+| Secret `bifrost-anthropic-wif` | `seal_bifrost_anthropic_wif.sh` | the client secret and the four Anthropic IDs (`ANTHROPIC_WIF_*`, read by Bifrost as `env.` references) |
+| Bifrost key `anthropic-wif` | `register_bifrost_anthropic_wif.py` | the key's definition (it lives only in `config.db`) |
+| Alert `AnthropicWIFTokenStale` | `k8s/bifrost/prometheusrule.yaml` | the writer's metrics (`:9464`) show a stale, unwritten, misconfigured or missing token for 5 min |
+
+**Why a fresh JWT every minute:** Anthropic refuses a JWT whose `jti` it has already exchanged, and Bifrost re-reads
+the file before each exchange, waiting for it to change. **Why the sidecar has no probes:** a sidecar that crash-loops
+or fails a probe marks the whole pod not ready and takes Bifrost out of its Service; it keeps running even when
+misconfigured and reports through its metrics instead.
+
+**Check** (expect `OK: anthropic-wif as owned, ...`):
+
+[rogueone]
+```
+kubectl -n weyland exec -i deploy/weyland-guard -c weyland-guard -- env BIFROST_URL=http://bifrost.weyland.svc.cluster.local:8080 python - check < /home/edwardmangini/IdeaProjects/weyland/nodes/mother/lab/weyland-platform/scripts/register_bifrost_anthropic_wif.py
+```
+
+Writer state (expect a line `wrote token, expires in 2xx s` within the last minute):
+```
+kubectl -n weyland logs deploy/bifrost -c anthropic-wif-token --tail=5
+```
+
+Other modes, same command with the mode swapped: `add` (create or repair the key; after a rebuild), `purge-static`
+(delete the static `anthropic-env` key; refuses unless `check` passes), `remove` (rollback before the purge: delete
+`anthropic-wif`, refusing if it is the only Anthropic key).
+
+**Seal the Secret** after changing a value in `scripts/.env` (`BIFROST_ANTHROPIC_KC_CLIENT_SECRET` from
+`tofu output -raw bifrost_anthropic_client_secret`, and `ANTHROPIC_WIF_RULE_ID`, `_ORG_ID`, `_SERVICE_ACCOUNT_ID`,
+`_WORKSPACE_ID` from the Console), then push the file it writes and restart Bifrost:
+
+[rogueone]
+```
+bash /home/edwardmangini/IdeaProjects/weyland/nodes/mother/lab/weyland-platform/scripts/seal_bifrost_anthropic_wif.sh
+```
+
+**When `AnthropicWIFTokenStale` fires**, read the writer's last lines (above):
+- `FAIL fetch: keycloak answered HTTP 401`: the client secret changed; re-seal it.
+- `FAIL token refused ... kid '...' is not registered with Anthropic`: Keycloak rotated its signing key. Paste the
+  realm's new signing key into the Console issuer `weyland-keycloak` (inline JWKS, `use: sig` keys only, from
+  `https://keycloak.weyland.lab/realms/weyland/protocol/openid-connect/certs`), then add its `kid` to `EXPECTED_KIDS` in
+  `bifrost.yaml` (comma list while both keys are live) and push.
+- `FAIL bad configuration`: the Secret is missing a key; re-seal it.
+- No metrics at all: the sidecar is gone; check the pod spec synced.
+
+A failed exchange at Anthropic answers only "Authentication failed"; the reason is in the Console under
+`https://platform.claude.com/keys/workload-identity?tab=history`.
+
 ## Ship transaction key (`ship-txn`, 2026-10-16)
 
 The ship's compositor transaction (`scripts/bifrost-fleet-txn.py`, called by `ship-images.sh`) makes one real fleet call

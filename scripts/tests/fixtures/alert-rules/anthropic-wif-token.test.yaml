@@ -1,0 +1,88 @@
+# promtool unit tests for AnthropicWIFTokenStale (B217, 2026-12-29). Bifrost's Anthropic workload identity key needs
+# a fresh Keycloak JWT on disk from the writer sidecar; without one, Anthropic calls on that key fail once the current
+# access token (at most 600 s) runs out. The sidecar has no probes (a failing one would take Bifrost out of its
+# Service), so its metrics are the only signal: the alert pages on a stale token, a bad configuration, a token never
+# written, or the metrics vanishing, and stays silent for a healthy writer and a short blip.
+# Run by scripts/tests/alert-rules.bats (CI).
+rule_files:
+- rules.yaml
+evaluation_interval: 1m
+tests:
+- name: 'AnthropicWIFTokenStale: a healthy writer stays silent'
+  interval: 1m
+  input_series:
+  - series: anthropic_wif_token_age_seconds{job="bifrost",endpoint="wif-metrics"}
+    values: '30x15'
+  - series: anthropic_wif_token_present{job="bifrost",endpoint="wif-metrics"}
+    values: '1x15'
+  - series: anthropic_wif_config_ok{job="bifrost",endpoint="wif-metrics"}
+    values: '1x15'
+  alert_rule_test:
+  - eval_time: 15m
+    alertname: AnthropicWIFTokenStale
+    exp_alerts: []
+- name: 'AnthropicWIFTokenStale: a token not rewritten for over 5 minutes pages'
+  interval: 1m
+  input_series:
+  - series: anthropic_wif_token_age_seconds{job="bifrost",endpoint="wif-metrics"}
+    values: '0+60x15'
+  - series: anthropic_wif_token_present{job="bifrost",endpoint="wif-metrics"}
+    values: '1x15'
+  - series: anthropic_wif_config_ok{job="bifrost",endpoint="wif-metrics"}
+    values: '1x15'
+  alert_rule_test:
+  - eval_time: 15m
+    alertname: AnthropicWIFTokenStale
+    exp_alerts:
+    - exp_labels:
+        severity: critical
+- name: 'AnthropicWIFTokenStale: a short stale blip under 5 minutes stays silent'
+  interval: 1m
+  input_series:
+  - series: anthropic_wif_token_age_seconds{job="bifrost",endpoint="wif-metrics"}
+    values: '30x9 400x3 30x3'
+  - series: anthropic_wif_token_present{job="bifrost",endpoint="wif-metrics"}
+    values: '1x15'
+  - series: anthropic_wif_config_ok{job="bifrost",endpoint="wif-metrics"}
+    values: '1x15'
+  alert_rule_test:
+  - eval_time: 15m
+    alertname: AnthropicWIFTokenStale
+    exp_alerts: []
+- name: 'AnthropicWIFTokenStale: a misconfigured writer pages'
+  interval: 1m
+  input_series:
+  - series: anthropic_wif_token_present{job="bifrost",endpoint="wif-metrics"}
+    values: '0x15'
+  - series: anthropic_wif_config_ok{job="bifrost",endpoint="wif-metrics"}
+    values: '0x15'
+  alert_rule_test:
+  - eval_time: 10m
+    alertname: AnthropicWIFTokenStale
+    exp_alerts:
+    - exp_labels:
+        severity: critical
+- name: 'AnthropicWIFTokenStale: a writer that never wrote a token pages'
+  interval: 1m
+  input_series:
+  - series: anthropic_wif_token_present{job="bifrost",endpoint="wif-metrics"}
+    values: '0x15'
+  - series: anthropic_wif_config_ok{job="bifrost",endpoint="wif-metrics"}
+    values: '1x15'
+  alert_rule_test:
+  - eval_time: 10m
+    alertname: AnthropicWIFTokenStale
+    exp_alerts:
+    - exp_labels:
+        severity: critical
+- name: 'AnthropicWIFTokenStale: the writer metrics vanishing entirely pages (absent)'
+  interval: 1m
+  input_series:
+  - series: up{job="bifrost",endpoint="http"}
+    values: '1x15'
+  alert_rule_test:
+  - eval_time: 10m
+    alertname: AnthropicWIFTokenStale
+    exp_alerts:
+    - exp_labels:
+        severity: critical
