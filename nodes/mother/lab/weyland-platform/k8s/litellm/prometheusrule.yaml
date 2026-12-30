@@ -25,16 +25,17 @@ spec:
         # failover), anthropic/*, gemini/*, gemini-pro, openrouter/* — which LiteLLM prices correctly. So the two
         # alerts PARTITION paid egress: this one sums every series EXCEPT the Bifrost hop (api_provider="openai") and
         # the local Ollama lane, at the same $1/24h. Measured baseline: direct $0.26 in the 14d to 2026-10-02.
-        # Tested in scripts/tests/fixtures/alert-rules/spend.test.yaml. The api_provider="openai" ⇒ Bifrost mapping
-        # is guarded by scripts/tests/litellm-routes.bats (no direct openai route may exist).
+        # Tested in scripts/tests/fixtures/alert-rules/spend.test.yaml. The api_provider="openai" and (B217,
+        # 2026-12-30) "anthropic" ⇒ Bifrost mappings are guarded by scripts/tests/litellm-routes.bats (no direct openai
+        # or anthropic route may exist), so excluding them never hides spend Bifrost cannot see.
         - alert: LiteLLMSpendObserved
-          expr: sum(increase(litellm_spend_metric_total{api_provider!~"openai|ollama_chat"}[24h])) > 1
+          expr: sum(increase(litellm_spend_metric_total{api_provider!~"openai|anthropic|ollama_chat"}[24h])) > 1
           for: 0m
           labels:
             severity: warning
           annotations:
             summary: "LiteLLM direct-to-provider routes spent > $1 in 24h (spend Bifrost cannot see)"
-            description: "Paid spend on a LiteLLM route that bypasses Bifrost (claude-haiku, anthropic/*, gemini/*, gemini-pro, openrouter/*). The usual source is the operator's Telegram chat failing over to claude-haiku while rogueone's Ollama is busy or down (check operator_brain_selected_total{brain=\"haiku\"}). Break it down: sum by (requested_model) (increase(litellm_spend_metric_total{api_provider!~\"openai|ollama_chat\"}[24h]))"
+            description: "Paid spend on a LiteLLM route that bypasses Bifrost (gemini/*, gemini-pro, openrouter/*; claude-haiku and anthropic/* go through Bifrost since B217). The operator's claude-haiku failover now shows on BifrostSpendObserved instead. Break it down: sum by (requested_model) (increase(litellm_spend_metric_total{api_provider!~\"openai|anthropic|ollama_chat\"}[24h]))"
     # B234 (2026-10-30) — LiteLLM keeps virtual keys + spend logs in the `litellm` DB on core Postgres. The pod's
     # readinessProbe is /health/liveliness, so a Postgres outage does NOT pull the gateway out of service (the master key
     # and already-cached keys keep working; unknown keys are refused 503). This keeps that outage visible: the litellm-db

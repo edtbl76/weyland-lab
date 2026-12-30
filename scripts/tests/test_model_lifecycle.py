@@ -252,25 +252,51 @@ def test_live_check_exits_2_on_a_response_of_the_wrong_shape(manifest):
     assert ml.live_check(_fetch({"mlflow": {"unexpected": []}}), manifest, TODAY).exit_code == 2
 
 
-@pytest.mark.parametrize("missing", ["MLFLOW_URL", "BIFROST_URL", "BIFROST_SETUP_TOKEN", "ANTHROPIC_API_KEY"])
+@pytest.mark.parametrize("missing", ["MLFLOW_URL", "BIFROST_URL", "BIFROST_SETUP_TOKEN", "BIFROST_MODEL_WATCH_VK"])
 def test_live_main_exits_2_when_a_source_is_not_configured(missing, capsys):
     env = {"MODEL_MANIFEST": MANIFEST_PATH, "MODEL_GUARD_TODAY": "2026-10-19", "MLFLOW_URL": "http://127.0.0.1:9",
-           "BIFROST_URL": "http://127.0.0.1:9", "BIFROST_SETUP_TOKEN": "t", "ANTHROPIC_API_KEY": "k"}
+           "BIFROST_URL": "http://127.0.0.1:9", "BIFROST_SETUP_TOKEN": "t", "BIFROST_MODEL_WATCH_VK": "vk"}
     del env[missing]
     fetch = ml._live_fetcher(env)
     source = {"MLFLOW_URL": "mlflow", "BIFROST_URL": "bifrost_keys", "BIFROST_SETUP_TOKEN": "bifrost_vks",
-              "ANTHROPIC_API_KEY": "anthropic"}[missing]
+              "BIFROST_MODEL_WATCH_VK": "anthropic"}[missing]
     with pytest.raises(ml.LiveError, match=missing):
         fetch(source)
 
 
-def test_anthropic_listing_pages_until_has_more_is_false():
-    pages = [{"data": [{"id": "claude-opus-4-8"}], "has_more": True, "last_id": "claude-opus-4-8"},
-             {"data": [{"id": "claude-haiku-5-5"}], "has_more": False}]
+# B217 (2026-12-30): the watch lists Anthropic's live models THROUGH Bifrost (GET /v1/models?provider=anthropic with its
+# own virtual key `anthropic-model-watch`), since no stored Anthropic key is left to call the API with. Shape observed on
+# Bifrost v2.5.1: {"data": [{"id": "anthropic/claude-…", …}], "extra_fields": {…}, "key_statuses": [{"key_id", "status":
+# "success", "provider"}]}; Bifrost follows Anthropic's pages itself and ignores `limit` (16 models either way).
+BIFROST_MODELS = {"data": [{"id": "anthropic/claude-opus-4-8", "name": "Claude Opus 4.8"},
+                           {"id": "anthropic/claude-haiku-5-5", "name": "Claude Haiku 5.5"}],
+                  "extra_fields": {"provider": "anthropic"},
+                  "key_statuses": [{"key_id": "k1", "status": "success", "provider": "anthropic"}]}
+
+
+def test_anthropic_listing_goes_through_bifrost_with_the_watch_key():
     seen = []
 
     def get_json(url, headers):
-        seen.append(url)
-        return pages[len(seen) - 1]
-    assert ml.list_anthropic_models(get_json, "https://api.anthropic.com", "k") == ["claude-opus-4-8", "claude-haiku-5-5"]
-    assert "after_id=claude-opus-4-8" in seen[1]
+        seen.append((url, headers))
+        return BIFROST_MODELS
+    ids = ml.list_anthropic_models(get_json, "http://bifrost:8080", "vk-watch")
+    assert ids == ["anthropic/claude-opus-4-8", "anthropic/claude-haiku-5-5"]   # parse_model_id drops the prefix
+    assert seen == [("http://bifrost:8080/v1/models?provider=anthropic", {"x-bf-vk": "vk-watch"})]
+
+
+@pytest.mark.parametrize("statuses", [
+    [{"key_id": "k1", "status": "error", "provider": "anthropic"}],
+    [{"key_id": "k1", "status": "success", "provider": "anthropic"}, {"key_id": "k2", "status": "error"}],
+    [],
+    None,
+])
+def test_anthropic_listing_fails_closed_unless_every_key_listed(statuses):
+    # A key that failed upstream can still come back 200 with a short or empty list; that is not "nothing retired".
+    page = {**BIFROST_MODELS, "key_statuses": statuses}
+    with pytest.raises(ml.LiveError, match="anthropic"):
+        ml.list_anthropic_models(lambda url, h: page, "http://bifrost:8080", "vk-watch")
+
+
+def test_bifrost_ids_still_match_the_manifest():
+    assert ml.parse_model_id("anthropic/claude-haiku-5-5") == ml.parse_model_id("claude-haiku-5-5")

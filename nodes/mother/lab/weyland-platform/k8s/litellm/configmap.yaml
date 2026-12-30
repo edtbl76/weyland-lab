@@ -21,15 +21,20 @@ data:
           model: "openrouter/*"
           api_key: os.environ/OPENROUTER_API_KEY
       # Anthropic — the agentic lane (operator, coding agents) routes tool-calling here (transparent passthrough).
+      # B217 (2026-12-30): through Bifrost's native /anthropic route, which egresses on workload identity — no stored
+      # Anthropic key in LiteLLM. LiteLLM appends /v1/messages and sends the realm-llm virtual key as x-api-key. Keep
+      # api_key explicit: without it LiteLLM falls back to ANTHROPIC_API_KEY from the envFrom secret.
       - model_name: "anthropic/*"
         litellm_params:
           model: "anthropic/*"
-          api_key: os.environ/LITELLM_ANTHROPIC_API_KEY   # LiteLLM's own key, not Bifrost's (2026-10-17)
+          api_base: http://bifrost.weyland.svc.cluster.local:8080/anthropic
+          api_key: os.environ/BIFROST_REALM_VK
       # --- Friendly aliases (existing convenience names — consumers depend on these) ---
       - model_name: claude-haiku
         litellm_params:
           model: anthropic/claude-haiku-4-5-20251001
-          api_key: os.environ/LITELLM_ANTHROPIC_API_KEY   # LiteLLM's own key, not Bifrost's (2026-10-17)
+          api_base: http://bifrost.weyland.svc.cluster.local:8080/anthropic   # B217, as above
+          api_key: os.environ/BIFROST_REALM_VK
       - model_name: gemini-flash      # B17: via Bifrost (free fallback rung across many chains)
         litellm_params:
           model: openai/gemini/gemini-2.5-flash

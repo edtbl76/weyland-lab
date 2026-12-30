@@ -4,6 +4,7 @@
 #   KC_CLIENT_SECRET (from BIFROST_ANTHROPIC_KC_CLIENT_SECRET) — read by the token writer sidecar
 #   ANTHROPIC_WIF_RULE_ID / _ORG_ID / _SERVICE_ACCOUNT_ID / _WORKSPACE_ID — read by Bifrost as env.* references
 #     (identifiers, not credentials, but the repo is public, so they are sealed too)
+#   BIFROST_MODEL_WATCH_VK — phase 2 (2026-12-30): the anthropic-model-watch CronJob's Bifrost virtual key
 # Fail closed: a missing or empty value stops the run naming it, and seals nothing. Values go through stdin, never
 # the command line, and are never printed. kubectl/kubeseal are stubs that record what they were given.
 
@@ -29,10 +30,11 @@ teardown() { rm -rf "$T"; }
 
 full_env() {
   printf '%s\n' 'BIFROST_ANTHROPIC_KC_CLIENT_SECRET=kc-secret-1' 'ANTHROPIC_WIF_RULE_ID=fdrl_x' \
-    'ANTHROPIC_WIF_ORG_ID=org-uuid' 'ANTHROPIC_WIF_SERVICE_ACCOUNT_ID=svac_y' 'ANTHROPIC_WIF_WORKSPACE_ID=wrkspc_z' > "$T/.env"
+    'ANTHROPIC_WIF_ORG_ID=org-uuid' 'ANTHROPIC_WIF_SERVICE_ACCOUNT_ID=svac_y' 'ANTHROPIC_WIF_WORKSPACE_ID=wrkspc_z' \
+    'BIFROST_MODEL_WATCH_VK=sk-bf-watch' > "$T/.env"
 }
 
-@test "seals one secret with all five keys through stdin, prints no value" {
+@test "seals one secret with all six keys through stdin, prints no value" {
   full_env
   run bash "$SCRIPT"
   [ "$status" -eq 0 ] || { echo "$output"; return 1; }
@@ -41,11 +43,11 @@ full_env() {
   grep -q "secret generic bifrost-anthropic-wif" "$T/kubectl.args"
   grep -q -- "--from-env-file=/dev/stdin" "$T/kubectl.args"
   for kv in KC_CLIENT_SECRET=kc-secret-1 ANTHROPIC_WIF_RULE_ID=fdrl_x ANTHROPIC_WIF_ORG_ID=org-uuid \
-            ANTHROPIC_WIF_SERVICE_ACCOUNT_ID=svac_y ANTHROPIC_WIF_WORKSPACE_ID=wrkspc_z; do
+            ANTHROPIC_WIF_SERVICE_ACCOUNT_ID=svac_y ANTHROPIC_WIF_WORKSPACE_ID=wrkspc_z BIFROST_MODEL_WATCH_VK=sk-bf-watch; do
     grep -qx "$kv" "$T/kubectl.stdin" || { echo "stdin lacks $kv"; return 1; }
   done
-  ! grep -q "kc-secret-1\|fdrl_x\|org-uuid" "$T/kubectl.args"     # never on a command line
-  [[ "$output" != *"kc-secret-1"* && "$output" != *"fdrl_x"* ]]      # never printed
+  ! grep -q "kc-secret-1\|fdrl_x\|org-uuid\|sk-bf-watch" "$T/kubectl.args"     # never on a command line
+  [[ "$output" != *"kc-secret-1"* && "$output" != *"fdrl_x"* && "$output" != *"sk-bf-watch"* ]]   # never printed
 }
 
 @test "a missing value stops the run, names it, and seals nothing" {
@@ -75,4 +77,12 @@ full_env() {
   run bash "$SCRIPT"
   [ "$status" -eq 2 ]
   [[ "$output" == *".env"* ]]
+}
+
+@test "the model watch's virtual key is required too" {
+  full_env; sed -i '/BIFROST_MODEL_WATCH_VK/d' "$T/.env"
+  run bash "$SCRIPT"
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"BIFROST_MODEL_WATCH_VK"* ]]
+  [ ! -e "$T/out/weyland__bifrost-anthropic-wif.yaml" ]
 }

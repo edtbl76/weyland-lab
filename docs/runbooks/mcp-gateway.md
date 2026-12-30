@@ -563,7 +563,8 @@ the file before each exchange, waiting for it to change. **Why the sidecar has n
 or fails a probe marks the whole pod not ready and takes Bifrost out of its Service; it keeps running even when
 misconfigured and reports through its metrics instead.
 
-**Check** (expect `OK: anthropic-wif as owned, ...`):
+**Check** (expect `OK: anthropic-wif as owned, ...; consumer keys mlflow-gateway, anthropic-model-watch scoped to
+Anthropic only`):
 
 [rogueone]
 ```
@@ -599,6 +600,34 @@ bash /home/edwardmangini/IdeaProjects/weyland/nodes/mother/lab/weyland-platform/
 
 A failed exchange at Anthropic answers only "Authentication failed"; the reason is in the Console under
 `https://platform.claude.com/keys/workload-identity?tab=history`.
+
+### Every Anthropic caller goes through Bifrost (phase 2, 2026-12-30)
+
+Bifrost is the lab's only Anthropic egress. The static `anthropic-env` key was deleted (`purge-static`, after a 4-round
+refresh soak: 36/36 calls, every round a fresh exchange), and the other callers reach Anthropic through Bifrost's native
+`/anthropic` route with their own Bifrost virtual key, sent as `x-api-key`:
+
+| Caller | Route | Virtual key | Guard |
+|---|---|---|---|
+| LiteLLM `anthropic/*`, `claude-haiku` | `api_base: http://bifrost.weyland.svc.cluster.local:8080/anthropic` (LiteLLM appends `/v1/messages`) | `realm-llm` (`BIFROST_REALM_VK`; its Anthropic budget, $5/day, now covers this lane too — 0 LiteLLM Anthropic requests in the 30 days before) | `scripts/tests/litellm-routes.bats` |
+| MLflow gateway secret `anthropic` | `auth_config.api_base: .../anthropic/v1` (MLflow appends `/messages`) | `mlflow-gateway` (`BIFROST_MLFLOW_VK`) | `test_register_gateway_endpoints.py` |
+| `anthropic-model-watch` CronJob | `GET /v1/models?provider=anthropic` (fails closed unless every key in `key_statuses` succeeded) | `anthropic-model-watch` (`BIFROST_MODEL_WATCH_VK`, Secret `bifrost-anthropic-wif`) | `test_model_lifecycle.py` |
+
+The two consumer keys are scoped to Anthropic only and open to every Anthropic key (a POST stores `allow_all_keys`
+false; `ensure-vk` then PUTs the config with `key_ids: ["*"]`). Measured on both: Anthropic 200, OpenAI 403. `check`
+reports either key missing or scoped wrongly. Create or recover one — the value goes straight into `.env`, never shown:
+
+[rogueone]
+```
+kubectl -n weyland exec -i deploy/weyland-guard -c weyland-guard -- env BIFROST_URL=http://bifrost.weyland.svc.cluster.local:8080 python - ensure-vk mlflow-gateway < /home/edwardmangini/IdeaProjects/weyland/nodes/mother/lab/weyland-platform/scripts/register_bifrost_anthropic_wif.py >> /home/edwardmangini/IdeaProjects/weyland/scripts/.env
+```
+
+(`ensure-vk anthropic-model-watch` the same way, then re-seal with the command above. Delete a stale line from `.env`
+first: the command appends.) Then for MLflow, `register_gateway_endpoints.py` repoints the `anthropic` secret in place.
+
+**Never re-add Anthropic to `register_bifrost_providers.py`.** It would re-create the static key, and its `--purge`
+deletes every `plain_text` key — which includes `anthropic-wif` (an empty value is stored as `plain_text`).
+`scripts/tests/test_register_bifrost_providers.py` guards it.
 
 ## Ship transaction key (`ship-txn`, 2026-10-16)
 

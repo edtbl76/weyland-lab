@@ -16,6 +16,14 @@ Modes:
                 (`allow_all_keys`, or it lists `anthropic-wif`); says whether the static key is still there. Exit 1 on drift.
   purge-static  delete the static `anthropic-env`, only when `check` passes (else nothing changes).
   remove        rollback before the purge: delete `anthropic-wif`, refusing if it is the only Anthropic key.
+  ensure-vk <consumer>
+                phase 2 (2026-12-30): the consumer's own virtual key exists, scoped to Anthropic ONLY and open to every
+                Anthropic key (so it reaches `anthropic-wif`). Consumers: CONSUMER_VKS. Prints ONLY one line,
+                `<ENV_VAR>=<value>`, meant to be appended to scripts/.env; never run it without redirecting the output.
+                Bifrost generates the value and returns it on read under the setup token.
+
+`check` also reports a consumer key that is missing or scoped wrongly; `purge-static` does not wait on them (it guards
+only that every Anthropic caller can reach the federated key).
 
 Runbook: docs/runbooks/mcp-gateway.md § Anthropic workload identity.
 """
@@ -35,6 +43,13 @@ REFS = {
 ID_FIELDS = tuple(REFS)
 KEYS_PATH = f"/api/providers/{PROVIDER}/keys"
 VKS_PATH = "/api/governance/virtual-keys"
+# The callers that reach Anthropic through Bifrost's /anthropic route with their own key (B217 phase 2), each key's
+# value kept in scripts/.env under the named variable. realm-llm (LiteLLM) predates this and is not owned here.
+CONSUMER_VKS = {"mlflow-gateway": "BIFROST_MLFLOW_VK", "anthropic-model-watch": "BIFROST_MODEL_WATCH_VK"}
+CONSUMER_DESCRIPTIONS = {
+    "mlflow-gateway": "B217: the MLflow AI Gateway's Anthropic endpoint, through Bifrost /anthropic (federated)",
+    "anthropic-model-watch": "B217: anthropic-model-watch lists Anthropic's live models through Bifrost (federated)",
+}
 BASE_ENV = "BIFROST_URL"   # required, passed by the run command; no default, so a missing URL fails loudly
 
 
@@ -90,15 +105,75 @@ def drift(key: dict) -> list:
 
 def _unreachable(client) -> list:
     """Virtual keys that use Anthropic but would not select anthropic-wif (they bind keys one by one without it)."""
-    vks = _ok(client.get(VKS_PATH), f"GET {VKS_PATH}").get("virtual_keys") or []
     out = []
-    for vk in vks:
+    for vk in _vks(client):
         for pc in vk.get("provider_configs") or []:
             if pc.get("provider") != PROVIDER or pc.get("allow_all_keys"):
                 continue
             if KEY_NAME not in {k.get("name") for k in pc.get("keys") or []}:
                 out.append(vk.get("name"))
     return out
+
+
+def _vks(client):
+    return _ok(client.get(VKS_PATH), f"GET {VKS_PATH}").get("virtual_keys") or []
+
+
+def vk_scope_drift(vk: dict) -> list:
+    """Why a consumer key is not 'Anthropic only, every Anthropic key', or [] when it is."""
+    out = []
+    if vk.get("allow_all_providers"):
+        out.append("allows every provider")
+    pcs = vk.get("provider_configs") or []
+    others = sorted({pc.get("provider") for pc in pcs if pc.get("provider") != PROVIDER})
+    if others:
+        out.append(f"also allows {', '.join(others)}")
+    mine = [pc for pc in pcs if pc.get("provider") == PROVIDER]
+    if not mine:
+        return out + ["no anthropic provider config"]
+    if not mine[0].get("allow_all_keys"):
+        out.append("cannot reach the Anthropic keys (allow_all_keys is off)")
+    return out
+
+
+def _consumer_problems(client) -> list:
+    vks = {v.get("name"): v for v in _vks(client)}
+    out = []
+    for name in CONSUMER_VKS:
+        if name not in vks:
+            out.append(f"no {name} virtual key (run ensure-vk {name})")
+        else:
+            out += [f"virtual key {name}: {d}" for d in vk_scope_drift(vks[name])]
+    return out
+
+
+def _readable(value) -> bool:
+    return bool(value) and "*" not in value and "REDACT" not in value.upper()
+
+
+def ensure_vk(client, name: str) -> None:
+    if name not in CONSUMER_VKS:
+        raise SystemExit(f"unknown consumer {name!r}: one of {', '.join(CONSUMER_VKS)}")
+    vk = next((v for v in _vks(client) if v.get("name") == name), None)
+    if vk is None:
+        created = _ok(client.post(VKS_PATH, json={
+            "name": name, "description": CONSUMER_DESCRIPTIONS[name],
+            "provider_configs": [{"provider": PROVIDER, "allowed_models": ["*"], "weight": 1}]}), f"POST {VKS_PATH}")
+        vk = created.get("virtual_key") or created
+    if vk_scope_drift(vk):
+        # A POST stores allow_all_keys false (observed 2026-12-30); only a PUT of the config with key_ids ["*"] opens it.
+        pc = next((p for p in vk.get("provider_configs") or [] if p.get("provider") == PROVIDER), {})
+        body = {"provider": PROVIDER, "allowed_models": ["*"], "weight": 1, "key_ids": ["*"]}
+        if pc.get("id") is not None:
+            body = {"id": pc["id"], **body}
+        _ok(client.put(f"{VKS_PATH}/{vk['id']}", json={"provider_configs": [body]}), f"PUT {VKS_PATH}/{vk['id']}")
+        vk = next((v for v in _vks(client) if v.get("name") == name), {})
+        left = vk_scope_drift(vk)
+        if left:
+            raise SystemExit(f"read-back {name}: " + "; ".join(left))
+    if not _readable(vk.get("value") or ""):
+        raise SystemExit(f"the {name} key's value is not readable (got a masked or empty value); nothing printed")
+    print(f"{CONSUMER_VKS[name]}={vk['value']}")
 
 
 def _problems(client, keys) -> list:
@@ -126,12 +201,13 @@ def add(client) -> str:
 
 def check(client) -> int:
     keys = _keys(client)
-    problems = _problems(client, keys)
+    problems = _problems(client, keys) + _consumer_problems(client)
     if problems:
         print("DRIFT: " + "; ".join(problems))
         return 1
     static = "; static key anthropic-env still present (purge pending)" if _named(keys, STATIC_NAME) else ""
-    print(f"OK: {KEY_NAME} as owned, reachable by every virtual key that uses Anthropic{static}")
+    print(f"OK: {KEY_NAME} as owned, reachable by every virtual key that uses Anthropic; consumer keys "
+          f"{', '.join(CONSUMER_VKS)} scoped to Anthropic only{static}")
     return 0
 
 
@@ -160,9 +236,10 @@ def remove(client) -> str:
 
 def main(argv=None) -> int:
     argv = sys.argv[1:] if argv is None else argv
-    modes = {"add", "check", "purge-static", "remove"}
-    if len(argv) != 1 or argv[0] not in modes:
-        raise SystemExit(f"usage: python - {{{'|'.join(sorted(modes))}}} < register_bifrost_anthropic_wif.py")
+    modes = {"add", "check", "purge-static", "remove", "ensure-vk"}
+    if not argv or argv[0] not in modes or len(argv) != (2 if argv[0] == "ensure-vk" else 1):
+        raise SystemExit(f"usage: python - {{{'|'.join(sorted(modes))}}} [consumer, for ensure-vk] "
+                         "< register_bifrost_anthropic_wif.py")
     base = os.getenv(BASE_ENV) or ""
     if not base:
         raise SystemExit(f"{BASE_ENV} is not set (see the run command in this script's docstring)")
@@ -172,6 +249,9 @@ def main(argv=None) -> int:
     mode = argv[0]
     if mode == "check":
         return check(client)
+    if mode == "ensure-vk":
+        ensure_vk(client, argv[1])
+        return 0
     print({"add": add, "purge-static": purge_static, "remove": remove}[mode](client))
     return 0
 

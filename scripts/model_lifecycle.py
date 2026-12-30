@@ -11,7 +11,9 @@ TWO MODES, ONE SET OF DECISIONS (the manifest scripts/anthropic-models.json, cop
                a notebook (an output that lists models is not a use).
   live         the anthropic-model-watch CronJob (03:55 NY): the IDs the running gateways hold — the MLflow gateway's
                Anthropic model definitions and Bifrost's key / virtual-key model lists — checked against the manifest
-               and against Anthropic's free GET /v1/models (an ID the API no longer offers counts as retired).
+               and against Anthropic's live model list (an ID it no longer offers counts as retired), read
+               through Bifrost's GET /v1/models?provider=anthropic with the `anthropic-model-watch` virtual key
+               (B217: no stored Anthropic key; Bifrost lists with its workload-identity key).
 
 VERDICTS: retired, or deprecated with the retirement date inside `fail_within_days` (30) -> FAIL. Deprecated with more
 time (or no date yet), or an ID the manifest does not know -> WARN. Every spelling of one model is one model: aliases
@@ -20,7 +22,7 @@ prefixes (`anthropic/`, `openai/anthropic/`) and `-latest` / `-v1:0` suffixes ar
 
 EXIT: 0 clean · 1 a retired / retiring model is in use (named: file:line, or gateway + entry) · 2 COULD NOT CHECK —
 no or malformed manifest, nothing scanned, a live source unreadable, or the API listing no models. Never a silent pass.
-Secrets: the Bifrost setup token and the Anthropic key are read from the environment and never printed.
+Secrets: the Bifrost setup token and the watch's virtual key are read from the environment and never printed.
 Stdlib only, so the CronJob runs it on python:3.12-alpine as nobody. Runbook: docs/runbooks/model-deprecations.md.
 """
 import datetime as dt
@@ -257,18 +259,17 @@ def collect_live_refs(fetch):
     return refs
 
 
-def list_anthropic_models(get_json, base, api_key):
-    """Every model ID `api_key` can call (GET /v1/models, free), following has_more pages."""
-    ids, after = [], None
-    for _ in range(20):
-        url = f"{base.rstrip('/')}/v1/models?limit=1000" + (f"&after_id={urllib.parse.quote(after)}" if after else "")
-        page = get_json(url, {"x-api-key": api_key, "anthropic-version": "2023-06-01"})
-        batch = [m["id"] for m in _list_of(page, "data", "anthropic") if isinstance(m, dict) and m.get("id")]
-        ids.extend(batch)
-        if not page.get("has_more") or not batch:
-            return ids
-        after = page.get("last_id") or batch[-1]
-    raise LiveError("anthropic: /v1/models kept paging past 20 pages")
+def list_anthropic_models(get_json, bifrost, vk):
+    """Every Anthropic model ID Bifrost's Anthropic key can call, from GET /v1/models?provider=anthropic (free).
+
+    B217 (2026-12-30): there is no stored Anthropic key left to call Anthropic's API with, so the watch asks Bifrost,
+    which lists with its own (workload identity) key and follows Anthropic's pages itself. Fails closed unless every
+    key Bifrost tried reports success: a key that failed upstream can still yield a 200 with a short list."""
+    page = get_json(f"{bifrost.rstrip('/')}/v1/models?provider=anthropic", {"x-bf-vk": vk})
+    statuses = page.get("key_statuses") if isinstance(page, dict) else None
+    if not statuses or any(st.get("status") != "success" for st in statuses):
+        raise LiveError(f"anthropic: Bifrost did not list models with every Anthropic key (key_statuses {statuses!r})")
+    return [m["id"] for m in _list_of(page, "data", "anthropic") if isinstance(m, dict) and m.get("id")]
 
 
 def live_check(fetch, manifest, today):
@@ -315,7 +316,7 @@ def _live_fetcher(env):
     """fetch(source) over the real sources. Every URL comes from the environment (the CronJob sets the in-cluster
     ones); one that is missing is a source that cannot be read, never a default."""
     mlflow, bifrost = env.get("MLFLOW_URL", "").rstrip("/"), env.get("BIFROST_URL", "").rstrip("/")
-    token, key = env.get("BIFROST_SETUP_TOKEN", ""), env.get("ANTHROPIC_API_KEY", "")
+    token, vk = env.get("BIFROST_SETUP_TOKEN", ""), env.get("BIFROST_MODEL_WATCH_VK", "")
 
     def need(source, **values):
         missing = [name for name, v in values.items() if not v]
@@ -331,9 +332,8 @@ def _live_fetcher(env):
         return _http_json(bifrost + path, {"X-Bifrost-Setup-Token": token}, source)
 
     def from_anthropic():
-        need("anthropic", ANTHROPIC_API_KEY=key)
-        base = env.get("ANTHROPIC_BASE", "https://api.anthropic.com")
-        ids = list_anthropic_models(lambda url, h: _http_json(url, h, "anthropic"), base, key)
+        need("anthropic", BIFROST_URL=bifrost, BIFROST_MODEL_WATCH_VK=vk)
+        ids = list_anthropic_models(lambda url, h: _http_json(url, h, "anthropic"), bifrost, vk)
         return {"data": [{"id": i} for i in ids], "has_more": False}
 
     sources = {"mlflow": from_mlflow, "anthropic": from_anthropic,

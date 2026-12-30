@@ -8,7 +8,7 @@ answer that question, and they fail on their own if the answer changes.
 | Check | What it reads | When | Fails on |
 |---|---|---|---|
 | **Repo guard** `scripts/check-model-deprecations.sh` | every Anthropic model ID in config and code in git | CI `repo-guards`, every build | a retired model, or one retiring within 30 days, named `file:line` with its replacement |
-| **Live check** CronJob `anthropic-model-watch` (`k8s/bifrost/anthropic-model-watch.yaml`) | the MLflow AI Gateway's model definitions; Bifrost's Anthropic key and virtual-key model lists; Anthropic's `GET /v1/models` with Bifrost's key | daily 03:55 NY | the same, plus any ID the API no longer offers, so a retirement not yet copied into the manifest still fails |
+| **Live check** CronJob `anthropic-model-watch` (`k8s/bifrost/anthropic-model-watch.yaml`) | the MLflow AI Gateway's model definitions; Bifrost's Anthropic key and virtual-key model lists; Anthropic's live model list, through Bifrost (`GET /v1/models?provider=anthropic` with the watch's virtual key `anthropic-model-watch`; B217) | daily 03:55 NY | the same, plus any ID the API no longer offers, so a retirement not yet copied into the manifest still fails |
 
 Both read **`scripts/anthropic-models.json`**: every row of the "Model status" and "Deprecation history" tables on
 Anthropic's [model deprecations page](https://platform.claude.com/docs/en/about-claude/model-deprecations). The logic
@@ -72,7 +72,8 @@ Pinning a specific Anthropic model in Bifrost adds it to the check automatically
 | `WARN the manifest was last checked <date> (over 90 days)` | the manifest is stale | re-read the page (step 1) |
 | `CANNOT CHECK: mlflow: unreachable` / `HTTP 4xx` | the source could not be read; this is not a pass | MLflow's front-door policy must admit `app: anthropic-model-watch` (`k8s/mlflow/netpol.yaml`) |
 | `CANNOT CHECK: bifrost_keys: HTTP 401` | the setup token was rejected | `bifrost-setup-token` Secret (`mcp-gateway.md`) |
-| `CANNOT CHECK: anthropic: HTTP 401` / `listed no models` | Bifrost's Anthropic key is revoked or wrong | `bifrost-provider-keys` (`secrets-map.md`); the key rotation runbook |
+| `CANNOT CHECK: anthropic: HTTP 401` / `listed no models` | the watch's virtual key is wrong or deleted | `BIFROST_MODEL_WATCH_VK` in Secret `bifrost-anthropic-wif` (`secrets-map.md`; `ensure-vk` in `mcp-gateway.md` § Anthropic workload identity) |
+| `CANNOT CHECK: anthropic: Bifrost did not list models with every Anthropic key` | Bifrost's own Anthropic key failed upstream (a stale workload-identity token, or Anthropic refusing it) | `AnthropicWIFTokenStale` and the writer's log (`mcp-gateway.md` § Anthropic workload identity) |
 
 As of 2026-10-19 the lab uses one Anthropic model, `claude-haiku-4-5-20251001`: Active, with a "not sooner than"
 date of 2026-10-15. That date has passed, so its deprecation notice can come at any time. Its manifest replacement

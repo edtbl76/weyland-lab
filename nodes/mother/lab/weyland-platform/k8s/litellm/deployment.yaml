@@ -24,7 +24,7 @@ spec:
       annotations:
         # LiteLLM reads configmap.yaml only at start. Bump this with a config change so Argo rolls the pod itself
         # (no hand `rollout restart`). 2026-10-22: B222 wl-judge -> qwen3:14b, new wl-local lane.
-        weyland.lab/litellm-config-rev: "2026-12-23-b276-langfuse-otel-only"
+        weyland.lab/litellm-config-rev: "2026-12-30-b217-anthropic-via-bifrost"
     spec:
       # On timberback (B134 plan step 3, batch 2, 2026-11-16): stateless, meshed, reached by ClusterIP / ingress
       # (litellm's NodePort is externalTrafficPolicy Cluster, so 192.168.1.243:30400 still answers). The
@@ -64,14 +64,8 @@ spec:
             # B211 (2026-10-22): rogueone's Ollama front door asks remote callers for this bearer token.
             - name: OLLAMA_API_KEY
               valueFrom: { secretKeyRef: { name: ollama-proxy-token, key: token } }
-            # LiteLLM's OWN Anthropic key (2026-10-17, after the OpenCode exposure). It used to read ANTHROPIC_API_KEY from
-            # the envFrom above — Bifrost's secret — so the two gateways shared one key. The litellm-secrets
-            # ANTHROPIC_API_KEY slot (set from ANTHROPIC_LITELLM_KEY in .env) is LiteLLM's own. docs/runbooks/secrets-map.md.
-            - name: LITELLM_ANTHROPIC_API_KEY
-              valueFrom:
-                secretKeyRef:
-                  name: litellm-secrets
-                  key: ANTHROPIC_API_KEY
+            # No Anthropic key of LiteLLM's own since B217 (2026-12-30): its Anthropic entries go through Bifrost's
+            # /anthropic route with the realm-llm virtual key, and Bifrost egresses on workload identity.
             - name: LITELLM_MASTER_KEY
               valueFrom:
                 secretKeyRef:

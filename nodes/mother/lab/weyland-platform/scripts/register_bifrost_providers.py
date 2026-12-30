@@ -19,8 +19,11 @@ import os, sys, httpx
 BASE = os.getenv("BIFROST_URL", "http://bifrost.weyland.svc.cluster.local:8080")
 PURGE = "--purge" in sys.argv
 
+# NO `anthropic` (B217, 2026-12-30): Bifrost's Anthropic key is `anthropic-wif` on workload identity, owned by
+# register_bifrost_anthropic_wif.py. An entry here would re-add the static `anthropic-env` key, and --purge would delete
+# `anthropic-wif` (its empty value is stored as plain_text). scripts/tests/test_register_bifrost_providers.py guards it.
 MAP = {  # bifrost provider -> env var (must be present as env on the Bifrost pod via the SealedSecret)
-    "anthropic": "ANTHROPIC_API_KEY", "openai": "OPENAI_API_KEY", "gemini": "GEMINI_API_KEY",
+    "openai": "OPENAI_API_KEY", "gemini": "GEMINI_API_KEY",
     "cohere": "COHERE_API_KEY", "mistral": "MISTRAL_API_KEY", "deepseek": "DEEPSEEK_API_KEY",
     "openrouter": "OPENROUTER_API_KEY", "perplexity": "PERPLEXITY_API_KEY", "fireworks": "FIREWORKS_API_KEY",
     "xai": "XAI_API_KEY", "cerebras": "CEREBRAS_API_KEY", "groq": "GROQ_API_KEY",

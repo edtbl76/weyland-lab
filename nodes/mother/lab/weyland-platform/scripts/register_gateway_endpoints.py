@@ -89,14 +89,23 @@ _NATIVE = [
     ("OPENROUTER_API_KEY", "openrouter", "openrouter", "meta-llama/llama-3.3-70b-instruct:free"),
     ("XAI_API_KEY",        "xai",        "xai",        "grok-3-mini"),
 ]
-# PER-CONSUMER KEYS (2026-10-17, after the OpenCode exposure): the gateway's own Anthropic and OpenAI keys are
-# ANTHROPIC_MLFLOW_KEY / OPENAI_MLFLOW_KEY in .env, never a name another consumer reads. docs/runbooks/secrets-map.md.
-_OWN = {"ANTHROPIC_API_KEY": "ANTHROPIC_MLFLOW_KEY", "OPENAI_API_KEY": "OPENAI_MLFLOW_KEY"}
+# PER-CONSUMER KEYS (2026-10-17, after the OpenCode exposure): the gateway's own OpenAI key is OPENAI_MLFLOW_KEY in
+# .env, never a name another consumer reads. docs/runbooks/secrets-map.md.
+# ANTHROPIC (B217, 2026-12-30): no stored Anthropic key. The gateway reaches Anthropic through Bifrost's native
+# /anthropic route with its own Bifrost virtual key `mlflow-gateway` (BIFROST_MLFLOW_VK; made by
+# register_bifrost_anthropic_wif.py ensure-vk), and Bifrost egresses on workload identity. MLflow POSTs to
+# f"{api_base}/messages" with the key as x-api-key, so the base ends in /v1.
+BIFROST_ANTHROPIC_BASE = "http://bifrost.weyland.svc.cluster.local:8080/anthropic/v1"
+_OWN = {"ANTHROPIC_API_KEY": "BIFROST_MLFLOW_VK", "OPENAI_API_KEY": "OPENAI_MLFLOW_KEY"}
+_BASE = {"anthropic": BIFROST_ANTHROPIC_BASE}
 for env_var, secret_name, provider, default_models in _NATIVE:
     key = os.environ.get(_OWN.get(env_var, env_var))
     if not key:
         continue
-    SECRETS.append({"secret_name": secret_name, "provider": provider, "api_key": key})  # no api_base — native
+    spec = {"secret_name": secret_name, "provider": provider, "api_key": key}  # no api_base — native ...
+    if provider in _BASE:
+        spec["api_base"] = _BASE[provider]                                      # ... except via Bifrost
+    SECRETS.append(spec)
     models = os.environ.get(f"{secret_name.upper()}_MODELS", default_models)
     for mn in [m for m in models.split(",") if m.strip()]:
         slug = mn.strip().replace("/", "-").replace(":", "-").replace(".", "-")
@@ -138,25 +147,39 @@ ROTATE = {n.strip() for n in os.environ.get("GATEWAY_ROTATE_SECRETS", "").split(
 ROTATED = set()
 
 
+def _auth_config(spec):
+    auth_config = {"auth_mode": "api_key"}
+    if spec.get("api_base"):  # Ollama/LiteLLM/Groq-via-openai, and Anthropic via Bifrost; else the provider default
+        auth_config["api_base"] = spec["api_base"]
+    return auth_config
+
+
 def ensure_secret(spec):
     def find():
-        return next((s["secret_id"] for s in _list("/secrets/list") if s["secret_name"] == spec["secret_name"]), None)
-    if (sid := find()):
-        if spec["secret_name"] in ROTATE:
+        return next((s for s in _list("/secrets/list") if s["secret_name"] == spec["secret_name"]), None)
+    if (found := find()):
+        sid = found["secret_id"]
+        if (found.get("auth_config") or {}).get("api_base") != spec.get("api_base"):
+            # The endpoint moved (B217: Anthropic from api.anthropic.com to Bifrost). The key and base change together,
+            # in place: same secret_id, so the model definitions linked to it keep working. The value is never printed.
+            _req("POST", "/secrets/update", {"secret_id": sid, "secret_value": {"api_key": spec["api_key"]},
+                                             "auth_config": _auth_config(spec)})
+            print(f"  repointed secret {spec['secret_name']} to {spec.get('api_base') or 'the provider default'} "
+                  f"(id {sid}, value not shown)")
+            ROTATED.add(spec["secret_name"])
+        elif spec["secret_name"] in ROTATE:
             _req("POST", "/secrets/update", {"secret_id": sid, "secret_value": {"api_key": spec["api_key"]}})
             print(f"  rotated secret {spec['secret_name']} (id {sid}, value not shown)")
             ROTATED.add(spec["secret_name"])
         return sid
-    auth_config = {"auth_mode": "api_key"}
-    if spec.get("api_base"):  # only Ollama/LiteLLM/Groq-via-openai; native cloud providers use their default endpoint
-        auth_config["api_base"] = spec["api_base"]
+    auth_config = _auth_config(spec)
     _req("POST", "/secrets/create", {
         "secret_name": spec["secret_name"], "provider": spec["provider"],
         "secret_value": {"api_key": spec["api_key"]},
         "auth_config": auth_config,
     })
-    if (sid := find()):
-        return sid
+    if (found := find()):
+        return found["secret_id"]
     raise RuntimeError(f"secret {spec['secret_name']} missing after create")
 
 

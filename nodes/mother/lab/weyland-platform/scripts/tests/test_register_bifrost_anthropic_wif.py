@@ -150,7 +150,7 @@ def test_an_owned_key_has_no_drift():
 # ---- check ----------------------------------------------------------------------------------------------------------
 
 def test_check_ok_reports_the_static_key_still_present(capsys):
-    assert r.check(_Fake(keys=[STATIC, OWNED], vks=[_vk("realm-llm")])) == 0
+    assert r.check(_Fake(keys=[STATIC, OWNED], vks=[_vk("realm-llm"), *_consumers()])) == 0
     out = capsys.readouterr().out
     assert out.startswith("OK") and "anthropic-env still present" in out
 
@@ -168,12 +168,12 @@ def test_check_fails_when_a_virtual_key_cannot_reach_the_federated_key(capsys):
 
 
 def test_check_ignores_virtual_keys_without_anthropic():
-    fake = _Fake(keys=[STATIC, OWNED], vks=[_vk("realm-llm"), _vk("groq-only", allow_all=False, provider="groq")])
+    fake = _Fake(keys=[STATIC, OWNED], vks=[_vk("realm-llm"), _vk("groq-only", allow_all=False, provider="groq"), *_consumers()])
     assert r.check(fake) == 0
 
 
 def test_check_accepts_a_virtual_key_that_lists_the_federated_key():
-    fake = _Fake(keys=[STATIC, OWNED], vks=[_vk("pinned", allow_all=False, keys=["anthropic-wif"])])
+    fake = _Fake(keys=[STATIC, OWNED], vks=[_vk("pinned", allow_all=False, keys=["anthropic-wif"]), *_consumers()])
     assert r.check(fake) == 0
 
 
@@ -232,3 +232,126 @@ def test_main_requires_the_bifrost_url(monkeypatch):
     with pytest.raises(SystemExit) as e:
         r.main(["check"])
     assert "BIFROST_URL" in str(e.value)
+
+
+# ---- ensure-vk: the per-consumer virtual keys (phase 2, 2026-12-30) --------------------------------------------------
+# Observed on production creating mlflow-gateway: a POST with an anthropic provider_config stores allow_all_keys
+# FALSE (and no keys, so the key could call nothing); a PUT of that config with its `id` and `key_ids: ["*"]` sets it
+# true. Bifrost generates the value; it reads back unmasked under the setup token.
+
+class _VkFake:
+    def __init__(self, vks=(), value="sk-bf-generated"):
+        self.vks, self.value, self.writes = [dict(v) for v in vks], value, []
+        self.keys = [OWNED]
+
+    def get(self, path):
+        if path == "/api/governance/virtual-keys":
+            return _Resp(200, {"virtual_keys": self.vks})
+        if path == "/api/providers/anthropic/keys":
+            return _Resp(200, {"keys": self.keys})
+        raise AssertionError(path)
+
+    def post(self, path, json):
+        self.writes.append(("POST", path, json))
+        assert path == "/api/governance/virtual-keys"
+        pcs = [{"id": 90 + i, "provider": p["provider"], "allowed_models": p.get("allowed_models"),
+                "allow_all_keys": False, "keys": []} for i, p in enumerate(json.get("provider_configs") or [])]
+        vk = {"id": f"vk-{json['name']}", "name": json["name"], "value": self.value, "allow_all_providers": False,
+              "provider_configs": pcs}
+        self.vks.append(vk)
+        return _Resp(200, {"virtual_key": vk})
+
+    def put(self, path, json):
+        self.writes.append(("PUT", path, json))
+        vid = path.rsplit("/", 1)[1]
+        for vk in self.vks:
+            if vk["id"] == vid:
+                vk["provider_configs"] = [{"id": p.get("id"), "provider": p["provider"],
+                                           "allowed_models": p.get("allowed_models"),
+                                           "allow_all_keys": p.get("key_ids") == ["*"], "keys": []}
+                                          for p in json["provider_configs"]]
+        return _Resp(200, {})
+
+
+def _consumers():
+    return [_scoped(n) for n in ("mlflow-gateway", "anthropic-model-watch")]
+
+
+def _scoped(name, value="sk-bf-generated"):
+    return {"id": f"vk-{name}", "name": name, "value": value, "allow_all_providers": False,
+            "provider_configs": [{"id": 7, "provider": "anthropic", "allowed_models": ["*"], "allow_all_keys": True,
+                                  "keys": []}]}
+
+
+def test_consumer_keys_are_named_with_their_env_vars():
+    assert r.CONSUMER_VKS == {"mlflow-gateway": "BIFROST_MLFLOW_VK", "anthropic-model-watch": "BIFROST_MODEL_WATCH_VK"}
+
+
+def test_ensure_vk_creates_an_anthropic_only_key_then_opens_it_to_every_anthropic_key(capsys):
+    fake = _VkFake()
+    r.ensure_vk(fake, "mlflow-gateway")
+    assert [w[0] for w in fake.writes] == ["POST", "PUT"]
+    assert [p["provider"] for p in fake.writes[0][2]["provider_configs"]] == ["anthropic"]
+    put = fake.writes[1][2]["provider_configs"]
+    assert put == [{"id": 90, "provider": "anthropic", "allowed_models": ["*"], "weight": 1, "key_ids": ["*"]}]
+    assert capsys.readouterr().out == "BIFROST_MLFLOW_VK=sk-bf-generated\n"   # the ONLY line: it is appended to .env
+
+
+def test_ensure_vk_on_an_already_scoped_key_writes_nothing(capsys):
+    fake = _VkFake(vks=[_scoped("anthropic-model-watch")])
+    r.ensure_vk(fake, "anthropic-model-watch")
+    assert fake.writes == []
+    assert capsys.readouterr().out == "BIFROST_MODEL_WATCH_VK=sk-bf-generated\n"
+
+
+def test_ensure_vk_repairs_a_key_that_cannot_reach_anthropic_keys():
+    drifted = _scoped("mlflow-gateway")
+    drifted["provider_configs"][0]["allow_all_keys"] = False
+    fake = _VkFake(vks=[drifted])
+    r.ensure_vk(fake, "mlflow-gateway")
+    assert [w[:2] for w in fake.writes] == [("PUT", "/api/governance/virtual-keys/vk-mlflow-gateway")]
+
+
+@pytest.mark.parametrize("value", ["", "sk-bf-****abcd", "<REDACTED>"])
+def test_ensure_vk_refuses_to_print_a_masked_or_empty_value(value, capsys):
+    fake = _VkFake(vks=[_scoped("mlflow-gateway", value=value)])
+    with pytest.raises(SystemExit) as e:
+        r.ensure_vk(fake, "mlflow-gateway")
+    assert "not readable" in str(e.value) and capsys.readouterr().out == ""
+
+
+def test_ensure_vk_rejects_an_unknown_consumer():
+    with pytest.raises(SystemExit) as e:
+        r.ensure_vk(_VkFake(), "someone-else")
+    assert "mlflow-gateway" in str(e.value)
+
+
+@pytest.mark.parametrize("change,word", [
+    (lambda v: v.update(allow_all_providers=True), "every provider"),
+    (lambda v: v["provider_configs"].append({"id": 8, "provider": "openai", "allowed_models": ["*"],
+                                             "allow_all_keys": True, "keys": []}), "openai"),
+    (lambda v: v["provider_configs"][0].update(allow_all_keys=False), "reach"),
+    (lambda v: v.update(provider_configs=[]), "no anthropic"),
+])
+def test_vk_scope_drift_names_what_is_wrong(change, word):
+    v = _scoped("mlflow-gateway")
+    change(v)
+    assert any(word in p for p in r.vk_scope_drift(v))
+
+
+def test_check_reports_a_missing_or_drifted_consumer_key(capsys):
+    fake = _VkFake(vks=[_vk("realm-llm"), _scoped("mlflow-gateway")])
+    assert r.check(fake) == 1
+    assert "anthropic-model-watch" in capsys.readouterr().out
+
+
+def test_check_ok_with_both_consumer_keys_scoped(capsys):
+    fake = _VkFake(vks=[_vk("realm-llm"), _scoped("mlflow-gateway"), _scoped("anthropic-model-watch")])
+    assert r.check(fake) == 0
+    assert capsys.readouterr().out.startswith("OK")
+
+
+def test_main_ensure_vk_needs_a_consumer_name():
+    with pytest.raises(SystemExit) as e:
+        r.main(["ensure-vk"])
+    assert "usage" in str(e.value)
