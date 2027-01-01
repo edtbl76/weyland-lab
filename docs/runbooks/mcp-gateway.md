@@ -605,7 +605,9 @@ A failed exchange at Anthropic answers only "Authentication failed"; the reason 
 
 Bifrost is the lab's only Anthropic egress. The static `anthropic-env` key was deleted (`purge-static`, after a 4-round
 refresh soak: 36/36 calls, every round a fresh exchange), and the other callers reach Anthropic through Bifrost's native
-`/anthropic` route with their own Bifrost virtual key, sent as `x-api-key`:
+`/anthropic` route with their own Bifrost virtual key, sent as `x-api-key`. The three static Anthropic keys were
+disabled in the Console on 2026-12-30, archived on 2026-12-31, and removed from `.env` and both Secrets on 2027-01-01
+(secrets-map.md), so no stored Anthropic key is left to fall back on:
 
 | Caller | Route | Virtual key | Guard |
 |---|---|---|---|

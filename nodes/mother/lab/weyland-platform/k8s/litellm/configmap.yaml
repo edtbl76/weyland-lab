@@ -23,7 +23,8 @@ data:
       # Anthropic — the agentic lane (operator, coding agents) routes tool-calling here (transparent passthrough).
       # B217 (2026-12-30): through Bifrost's native /anthropic route, which egresses on workload identity — no stored
       # Anthropic key in LiteLLM. LiteLLM appends /v1/messages and sends the realm-llm virtual key as x-api-key. Keep
-      # api_key explicit: without it LiteLLM falls back to ANTHROPIC_API_KEY from the envFrom secret.
+      # api_key explicit: without it LiteLLM falls back to env ANTHROPIC_API_KEY, which no secret holds since
+      # the B217 archive step (2027-01-01), so the call would fail.
       - model_name: "anthropic/*"
         litellm_params:
           model: "anthropic/*"

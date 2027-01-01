@@ -13,10 +13,8 @@ per consumer**, so a leak means revoking one key and touching one system.
 
 | Variable (`scripts/.env`) | Provider · owner type | Used by | How it gets there | Rotate |
 |---|---|---|---|---|
-| `ANTHROPIC_BIFROST_KEY` | Anthropic · user-bound | **nobody since B217 (2026-12-30)** — kept only as the rollback until the keys are archived | still sealed into `weyland/bifrost-provider-keys` as `ANTHROPIC_API_KEY`, but Bifrost's static `anthropic-env` key was deleted (`register_bifrost_anthropic_wif.py purge-static`) and `register_bifrost_providers.py` no longer registers Anthropic; the `anthropic-model-watch` CronJob no longer reads it. Rollback: re-add `anthropic-env` (`env.ANTHROPIC_API_KEY`) in Bifrost | archive (B217) |
+| `ANTHROPIC_BIFROST_KEY` / `ANTHROPIC_LITELLM_KEY` / `ANTHROPIC_MLFLOW_KEY` | Anthropic · user-bound | **removed (B217)** — nobody since 2026-12-30 | disabled in the Console 2026-12-30, archived 2026-12-31; removed from `.env`, `weyland/bifrost-provider-keys` and `weyland/litellm-secrets` on 2027-01-01. `seal_bifrost_keys.sh` no longer seals `ANTHROPIC_API_KEY` (`scripts/tests/seal-bifrost-keys.bats`). Anthropic access is workload identity, rows below | nothing to rotate |
 | `OPENAI_BIFROST_KEY` | OpenAI · service account `weyland-bifrost` (project `weyland`, Restricted: List models read, Chat completions + Responses write) | **Bifrost** | same, sealed as `OPENAI_API_KEY` | § Bifrost |
-| `ANTHROPIC_LITELLM_KEY` | Anthropic · user-bound | **nobody since B217 (2026-12-30)** | still in SealedSecret `weyland/litellm-secrets` key `ANTHROPIC_API_KEY`, but nothing reads it: LiteLLM's `anthropic/*` and `claude-haiku` go through Bifrost `/anthropic` with the `realm-llm` virtual key (`BIFROST_REALM_VK`), guarded by `scripts/tests/litellm-routes.bats` | archive (B217) |
-| `ANTHROPIC_MLFLOW_KEY` | Anthropic · user-bound | **nobody since B217 (2026-12-30)** | no longer read by `register_gateway_endpoints.py`; the gateway secret `anthropic` now holds `BIFROST_MLFLOW_VK` (below) | archive (B217) |
 | `OPENAI_MLFLOW_KEY` | OpenAI · service account (project `weyland`, Restricted: Chat completions + Responses write) | **MLflow AI Gateway** | same, gateway secret `openai` | § MLflow gateway |
 | `BIFROST_ANTHROPIC_KC_CLIENT_SECRET` | lab-owned · Keycloak client `bifrost-anthropic` (tofu output `bifrost_anthropic_client_secret`, `tofu/keycloak/anthropic-wif.tf`) · B217 | **Bifrost's `anthropic-wif-token` sidecar** (signs in to Keycloak for the JWT Bifrost exchanges with Anthropic) | `seal_bifrost_anthropic_wif.sh` → SealedSecret `weyland/bifrost-anthropic-wif` key `KC_CLIENT_SECRET` | regenerate the client secret in tofu, update `.env`, re-seal, restart Bifrost ([mcp-gateway.md](mcp-gateway.md) § Anthropic workload identity) |
 | `ANTHROPIC_WIF_RULE_ID` / `_ORG_ID` / `_SERVICE_ACCOUNT_ID` / `_WORKSPACE_ID` | Anthropic Console identifiers (federation rule `bifrost-anthropic`, service account `bifrost`) · not credentials · B217 | **Bifrost** (`anthropic-wif` reads them as `env.*` references) | same SealedSecret; sealed because the repo is public | change in the Console, update `.env`, re-seal |
@@ -82,8 +80,9 @@ Edit the new value into `scripts/.env` yourself — never paste a key into chat.
 ```
 bash /home/edwardmangini/IdeaProjects/weyland/nodes/mother/lab/weyland-platform/scripts/seal_bifrost_keys.sh
 ```
-It stops (exit 1) if `ANTHROPIC_BIFROST_KEY` or `OPENAI_BIFROST_KEY` is missing rather than sealing a secret without
-it. Commit + push the changed `k8s/sealed-secrets/sealed/weyland__bifrost-provider-keys.yaml`, wait for Argo to show
+It stops (exit 1) if `OPENAI_BIFROST_KEY` is missing rather than sealing a secret without it, and never seals an
+Anthropic key (B217).
+Commit + push the changed `k8s/sealed-secrets/sealed/weyland__bifrost-provider-keys.yaml`, wait for Argo to show
 `sealed-secrets-manifests` Synced on that commit, then restart (env is read at start):
 ```
 kubectl -n weyland rollout restart deploy/bifrost deploy/litellm
@@ -92,8 +91,8 @@ kubectl -n weyland rollout restart deploy/bifrost deploy/litellm
 
 ### LiteLLM (its Anthropic key) — retired by B217 (2026-12-30)
 LiteLLM holds no Anthropic key: its `anthropic/*` and `claude-haiku` entries go through Bifrost's `/anthropic` route with
-the `realm-llm` virtual key, and Bifrost egresses on workload identity. Nothing to rotate. The `ANTHROPIC_API_KEY` slot in
-`litellm-secrets` stays only until the B217 archive step removes it.
+the `realm-llm` virtual key, and Bifrost egresses on workload identity. Nothing to rotate. The `ANTHROPIC_API_KEY` slot was
+removed from `litellm-secrets` on 2027-01-01.
 
 ### Anthropic workload identity (Bifrost, B217)
 No long-lived Anthropic key exists to rotate: Bifrost exchanges a 300 s Keycloak JWT for a 600 s Anthropic token. What can

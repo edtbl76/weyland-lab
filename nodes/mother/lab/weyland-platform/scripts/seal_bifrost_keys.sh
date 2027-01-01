@@ -13,7 +13,7 @@ set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ENV_FILE="${BIFROST_ENV_FILE:-$HOME/IdeaProjects/weyland/scripts/.env}"
-OUT="$SCRIPT_DIR/../k8s/sealed-secrets/sealed/weyland__bifrost-provider-keys.yaml"
+OUT="${SEAL_OUT:-$SCRIPT_DIR/../k8s/sealed-secrets/sealed/weyland__bifrost-provider-keys.yaml}"  # SEAL_OUT: tests only
 NS=weyland
 NAME=bifrost-provider-keys
 CTRL_NS="${SEALED_SECRETS_CONTROLLER_NS:-kube-system}"
@@ -21,16 +21,19 @@ CTRL_NAME="${SEALED_SECRETS_CONTROLLER_NAME:-sealed-secrets-controller}"
 
 set -a; . "$ENV_FILE"; set +a
 
-VARS="ANTHROPIC_API_KEY OPENAI_API_KEY GEMINI_API_KEY COHERE_API_KEY MISTRAL_API_KEY DEEPSEEK_API_KEY \
+VARS="OPENAI_API_KEY GEMINI_API_KEY COHERE_API_KEY MISTRAL_API_KEY DEEPSEEK_API_KEY \
 OPENROUTER_API_KEY PERPLEXITY_API_KEY FIREWORKS_API_KEY XAI_API_KEY CEREBRAS_API_KEY GROQ_API_KEY \
 HUGGING_FACE_API_KEY OPENCODE_ZEN_API_KEY REPLICATE_API_KEY RUNWAY_API_KEY RUNWARE_API_KEY \
 ELEVEN_LABS_API_KEY TOGETHER_API_KEY"
 
-# PER-CONSUMER KEYS (2026-10-17, after the OpenCode exposure): Bifrost's own Anthropic and OpenAI keys live in .env as
-# ANTHROPIC_BIFROST_KEY / OPENAI_BIFROST_KEY and are sealed under the names Bifrost already reads (ANTHROPIC_API_KEY /
-# OPENAI_API_KEY), so bifrost.yaml and the env.VAR provider refs are unchanged. Both are REQUIRED — a missing one stops
-# the run instead of sealing a secret without it (which would silently drop that provider). docs/runbooks/secrets-map.md.
-declare -A SOURCE=( [ANTHROPIC_API_KEY]=ANTHROPIC_BIFROST_KEY [OPENAI_API_KEY]=OPENAI_BIFROST_KEY )
+# PER-CONSUMER KEYS (2026-10-17, after the OpenCode exposure): Bifrost's own OpenAI key lives in .env as
+# OPENAI_BIFROST_KEY and is sealed under the name Bifrost already reads (OPENAI_API_KEY), so bifrost.yaml and the env.VAR
+# provider refs are unchanged. It is REQUIRED: a missing one stops the run instead of sealing a secret without it
+# (which would silently drop that provider). docs/runbooks/secrets-map.md.
+# NO ANTHROPIC KEY (B217, 2027-01-01): Bifrost reaches Anthropic on workload identity (bifrost-anthropic-wif, sealed by
+# seal_bifrost_anthropic_wif.sh) and the static Anthropic keys are archived. ANTHROPIC_API_KEY is deliberately absent
+# from VARS, so an old ANTHROPIC_BIFROST_KEY line left in .env is never sealed (scripts/tests/seal-bifrost-keys.bats).
+declare -A SOURCE=( [OPENAI_API_KEY]=OPENAI_BIFROST_KEY )
 args=()
 for var in $VARS; do
   src="${SOURCE[$var]:-$var}"
