@@ -39,14 +39,17 @@ sequenceDiagram
     participant J as anthropic-model-watch Job
     participant ML as MLflow AI Gateway
     participant B as Bifrost admin API
-    participant A as Anthropic GET v1 models
+    participant V as Bifrost GET v1 models
+    participant A as Anthropic (workload identity)
     participant K as kube-state-metrics rules
     J->>ML: model-definitions list (admitted by the MLflow front-door policy)
     ML-->>J: model definitions, the anthropic ones kept
     J->>B: anthropic keys + virtual keys (setup token)
     B-->>J: model lists, a star names no model
-    J->>A: list models with Bifrost's key, every page
-    A-->>J: the IDs that key can still call
+    J->>V: provider anthropic, with the anthropic-model-watch virtual key (B217)
+    V->>A: list models with the anthropic-wif key (federated token)
+    A-->>V: the IDs that key can still call
+    V-->>J: the IDs, and a status per key (fails closed unless every key succeeded)
     alt a source unreadable, or the API lists nothing
         J-->>K: exit 2, Job fails, ScheduledJobFailed pages
     else every source read

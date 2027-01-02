@@ -243,6 +243,18 @@ RBAC (`KSV-0046`) → `/.trivyignore` (each documented). See [[cve-remediation-m
 **Accepted residuals:** `KSV-0118`/`KSV-0014` (readOnlyRootFilesystem, ~195 high) + `run-as-non-root` on root
 third-party images — systemic, blanket-applying breaks writers; documented, not per-item fixed.
 
+**2027-01-01 triage (B217 DoD, scan `2027-01-01T21-05-39Z` diff vs `2026-12-27T09-23-17Z`, weyland-lab):** bandit,
+semgrep, hadolint and gitleaks 0 new. **kubescape 3 new, all on B217 manifests, all false positives:** `C-0012` and
+`C-0259` on `Deployment/bifrost` point at `containers[1].env[0]`, the sidecar's `KC_TOKEN_URL`, matched by the word
+`TOKEN` in its name; its value is Keycloak's in-cluster token URL, not a credential (the client secret comes from the
+`bifrost-anthropic-wif` Secret via `secretKeyRef`). `C-0012` on `ConfigMap/anthropic-wif-writer` matches the writer
+script's source text (variable names such as `client_secret`); it holds no value. **trivy 30 new / osv 173 new /
+trivy-images 583 new, 167 gone:** advisories published since 12-27 against pins B217 did not touch (its 38 files
+include no lockfile, requirements file, manifest of dependencies or Dockerfile): pyarrow `CVE-2026-111497` (critical)
+in seven service requirements files, and golden-path lockfiles (react-native, rails, sinatra, angular, the shared Go
+module). **`osv standing in production lockfiles: 640`** (610 on the 12-27 run, before any B217 commit): a standing
+backlog outside B217, raised to the owner at B217's close-out, not triaged here.
+
 **2026-11-19 triage (B200 DoD, scan `2026-11-19T04-57-46Z` diff vs `2026-11-17T19-45-23Z`, weyland-lab; critical/high
 only):** trivy, semgrep, bandit, hadolint, gitleaks 0 new; osv 0 new, 9 gone. **kubescape +11:** 5 on the new
 `woodpecker/agent-timberback.yaml` StatefulSet (C-0009/C-0050/C-0270 CPU limits, C-0211 security context, C-0237 image

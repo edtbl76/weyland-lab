@@ -56,6 +56,82 @@ claude plugin install bifrost-weyland-conventions@bifrost-skills
 ```
 (Every skill installs as `bifrost-<name>` — e.g. `bifrost-deploy-via-argo`, `bifrost-systematic-debugging`, `bifrost-ct-bcg-matrix`.)
 
+## Anthropic through Bifrost, with no stored key (B217, RUN 2027-01-01)
+
+Bifrost is the lab's only Anthropic egress. Its key `anthropic-wif` trades a Keycloak JWT for an Anthropic token of at
+most 600 s; LiteLLM and the MLflow gateway call Bifrost's `/anthropic` route with their own virtual keys. No Anthropic
+API key exists in `scripts/.env`, in any Secret, or in the Console (the three were archived). Decision:
+[ADR-0024](../adr/0024-bifrost-is-the-only-anthropic-egress-on-workload-identity.md); runbook:
+[mcp-gateway.md](../runbooks/mcp-gateway.md) § Anthropic workload identity.
+
+### UI walkthrough
+
+No UI is the deliverable here; these pages show the same facts as the CLI below.
+1. `https://bifrost.weyland.lab` → **Logs**: recent Anthropic requests show the key `anthropic-wif` and the virtual key
+   that sent them (`realm-llm`, `mlflow-gateway`, `anthropic-model-watch`). No entry names `anthropic-env`.
+2. `https://platform.claude.com/keys/workload-identity?tab=history`: successful exchanges for the rule
+   `bifrost-anthropic` whenever Anthropic traffic flows (a token lasts 600 s; Bifrost renews it 120 s early).
+3. Claude Console → **API keys**: `weyland-bifrost`, `weyland-litellm` and `weyland-mlflow` are archived.
+
+### CLI walkthrough (the test)
+
+The wiring (expect the `OK:` line):
+```
+kubectl -n weyland exec -i deploy/weyland-guard -c weyland-guard -- env BIFROST_URL=http://bifrost.weyland.svc.cluster.local:8080 python - check < /home/edwardmangini/IdeaProjects/weyland/nodes/mother/lab/weyland-platform/scripts/register_bifrost_anthropic_wif.py
+```
+```
+OK: anthropic-wif as owned, reachable by every virtual key that uses Anthropic; consumer keys mlflow-gateway, anthropic-model-watch scoped to Anthropic only
+```
+
+The token writer, a fresh JWT every minute:
+```
+kubectl -n weyland logs deploy/bifrost -c anthropic-wif-token --tail=2
+```
+```
+2027-01-01T20:40:12Z wrote token, expires in 299 s
+2027-01-01T20:41:12Z wrote token, expires in 299 s
+```
+
+No stored key in either gateway (prints nothing):
+```
+for d in bifrost litellm; do kubectl -n weyland exec deploy/$d -c $d -- env | cut -d= -f1 | grep -x ANTHROPIC_API_KEY; done
+```
+
+A real call through LiteLLM, whose Anthropic lane now goes through Bifrost (expect `200`):
+
+[rogueone]
+```
+cd /home/edwardmangini/IdeaProjects/weyland && set -a && . /home/edwardmangini/IdeaProjects/weyland/scripts/.env && set +a && curl -s -o /dev/null -w '%{http_code}\n' http://192.168.1.243:30400/v1/chat/completions -H "Authorization: Bearer $LITELLM_API_KEY" -H 'content-type: application/json' -d '{"model":"claude-haiku","max_tokens":5,"messages":[{"role":"user","content":"Reply: ok"}]}'
+```
+```
+200
+```
+
+And through the MLflow gateway (expect `200`; it holds no Anthropic key either):
+
+[rogueone]
+```
+curl -s -o /dev/null -w '%{http_code}\n' http://192.168.1.243:30500/gateway/mlflow/v1/chat/completions -H 'content-type: application/json' -d '{"model":"anthropic-claude-haiku-4-5","max_tokens":5,"messages":[{"role":"user","content":"Reply: ok"}]}'
+```
+```
+200
+```
+
+**Negative case:** Bifrost's `/anthropic` route without a virtual key is refused, so the federated key cannot be used
+by anything that has not been given one:
+```
+kubectl -n weyland exec deploy/litellm -c litellm -- python -c "import json,urllib.request as u,urllib.error as e; r=u.Request('http://bifrost.weyland.svc.cluster.local:8080/anthropic/v1/messages',data=json.dumps({'model':'claude-haiku-4-5','max_tokens':5,'messages':[{'role':'user','content':'ok'}]}).encode(),headers={'content-type':'application/json','anthropic-version':'2023-06-01'})
+try: u.urlopen(r,timeout=30); print('no key: 200')
+except e.HTTPError as h: print('no key:',h.code)"
+```
+```
+no key: 401
+```
+
+RUN 2027-01-01 after the gateways restarted without the keys: also Bifrost 2 of 2 calls 200 with `realm-llm`, the
+on-demand model watch `succeeded=1` (16 models), and Bifrost's log since the restart `anthropic-wif` success=6 (plus the
+watch's `list_models`, which carries no key).
+
 ## A compositor rollout no longer needs a Bifrost restart (B231, RUN 2026-10-22)
 
 The last open point of the 2.3.1 upgrade: restart both compositors, leave Bifrost alone, and the fleet path through

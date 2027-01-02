@@ -39,7 +39,7 @@ The real admin API base is **`/api/3.0/mlflow/gateway/…`** (not `/api/2.0/…`
 | Kind | Endpoints |
 |---|---|
 | Local (Ollama, keyless — base **must** include `/v1`) | `ollama-{gpt-oss-20b, qwen3-14b, qwen3-30b-a3b, mistral-small-24b, qwen3-coder-30b, deepseek-coder-16b}` |
-| Hosted (keys from `scripts/.env`) | `openai-gpt-5-mini` · `anthropic-claude-haiku-4-5` · `gemini-gemini-2-5-flash` · `mistral-mistral-small-latest` · `cohere-command-r` · `deepseek-deepseek-chat` · `together-…-Llama-3-3-70B` · `openrouter-…-70b-instruct-free` · `xai-grok-3-mini` |
+| Hosted (keys from `scripts/.env`; `anthropic-claude-haiku-4-5` goes through Bifrost's `/anthropic/v1` with the virtual key `mlflow-gateway` since B217, with no Anthropic key) | `openai-gpt-5-mini` · `anthropic-claude-haiku-4-5` · `gemini-gemini-2-5-flash` · `mistral-mistral-small-latest` · `cohere-command-r` · `deepseek-deepseek-chat` · `together-…-Llama-3-3-70B` · `openrouter-…-70b-instruct-free` · `xai-grok-3-mini` |
 | Small local (ex-judges, guarded like any model) | `ollama-llama32-3b` (too eager — retired as judge) · `ollama-qwen25-7b` (judge until B215) |
 | **The judge** (unguarded, excluded from guarding) | **`ollama-qwen3-14b-judge`** — `qwen3:14b`, the guard + eval judge since B215 (2026-10-18). Its own endpoint so it stays unguarded while `ollama-qwen3-14b` keeps its guards. |
 
