@@ -23,7 +23,7 @@ httplib2==0.22.0
 idna==3.19
 numpy==1.24.4
 objsize==0.6.1
-orjson==3.12.0
+orjson==3.13.0
 pandas==2.2.3
 pemja==0.5.6
 proto-plus==1.27.1
